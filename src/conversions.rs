@@ -75,6 +75,28 @@ use crate::{Dt, DatetimeArray, TemporalArray, TimeUnit};
 
 #[cfg(feature = "scalar_type")]
 use crate::Scalar;
+#[cfg(all(feature = "scalar_type", feature = "views"))]
+use crate::{ArrayV, TableV};
+#[cfg(all(feature = "scalar_type", feature = "chunked"))]
+use crate::{SuperArray, SuperTable};
+#[cfg(all(feature = "scalar_type", feature = "chunked", feature = "views"))]
+use crate::{SuperArrayV, SuperTableV};
+#[cfg(all(feature = "scalar_type", feature = "cube"))]
+use crate::Cube;
+#[cfg(all(feature = "scalar_type", feature = "matrix"))]
+use crate::Matrix;
+#[cfg(all(feature = "scalar_type", feature = "ndarray"))]
+use crate::{Float, NdArray};
+#[cfg(all(feature = "scalar_type", feature = "xarray"))]
+use crate::XArray;
+#[cfg(all(feature = "scalar_type", feature = "matrix", feature = "views"))]
+use crate::MatrixV;
+#[cfg(all(feature = "scalar_type", feature = "ndarray", feature = "views"))]
+use crate::NdArrayV;
+#[cfg(all(feature = "scalar_type", feature = "ndarray", feature = "chunked"))]
+use crate::SuperNdArray;
+#[cfg(all(feature = "scalar_type", feature = "ndarray", feature = "chunked", feature = "views"))]
+use crate::SuperNdArrayV;
 
 // Integer <-> Float
 
@@ -1514,6 +1536,346 @@ impl TryFrom<Array> for Scalar {
     }
 }
 
+#[cfg(all(feature = "scalar_type", feature = "views"))]
+impl TryFrom<ArrayV> for Scalar {
+    type Error = MinarrowError;
+
+    /// Converts the sole element of an array view to a scalar.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MinarrowError::TypeError` if the view does not contain exactly
+    /// one element or the element cannot be read as a scalar.
+    fn try_from(value: ArrayV) -> Result<Self, Self::Error> {
+        match value.len() {
+            1 => value.get_scalar(0).ok_or_else(|| MinarrowError::TypeError {
+                from: "ArrayV",
+                to: "Scalar",
+                message: Some("the element could not be read as a scalar".to_owned()),
+            }),
+            n => Err(MinarrowError::TypeError {
+                from: "ArrayV",
+                to: "Scalar",
+                message: Some(format!(
+                    "a single value is needed, the array view held {n} elements"
+                )),
+            }),
+        }
+    }
+}
+
+#[cfg(all(feature = "scalar_type", feature = "views"))]
+impl TryFrom<TableV> for Scalar {
+    type Error = MinarrowError;
+
+    /// Converts a 1 × 1 table view to a scalar. A null cell yields `Scalar::Null`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MinarrowError::TypeError` if the view is not 1 × 1.
+    fn try_from(value: TableV) -> Result<Self, Self::Error> {
+        match (value.n_cols(), value.n_rows()) {
+            (1, 1) => Ok(value
+                .col_window(0)
+                .and_then(|column| column.get_scalar(0))
+                .unwrap_or(Scalar::Null)),
+            (cols, rows) => Err(MinarrowError::TypeError {
+                from: "TableV",
+                to: "Scalar",
+                message: Some(format!(
+                    "Expected a table view with one column and one row, found {cols} columns and {rows} rows"
+                )),
+            }),
+        }
+    }
+}
+
+#[cfg(all(feature = "scalar_type", feature = "chunked"))]
+impl TryFrom<SuperArray> for Scalar {
+    type Error = MinarrowError;
+
+    /// Converts a chunked array with exactly one element across all chunks to a scalar.
+    fn try_from(value: SuperArray) -> Result<Self, Self::Error> {
+        match value.len() {
+            1 => match value.into_chunks().into_iter().find(|chunk| chunk.len() == 1) {
+                Some(chunk) => Scalar::try_from(chunk),
+                None => Err(MinarrowError::TypeError {
+                    from: "SuperArray",
+                    to: "Scalar",
+                    message: Some("the element could not be read as a scalar".to_owned()),
+                }),
+            },
+            n => Err(MinarrowError::TypeError {
+                from: "SuperArray",
+                to: "Scalar",
+                message: Some(format!(
+                    "a single value is needed, the chunked array held {n} elements"
+                )),
+            }),
+        }
+    }
+}
+
+#[cfg(all(feature = "scalar_type", feature = "chunked", feature = "views"))]
+impl TryFrom<SuperArrayV> for Scalar {
+    type Error = MinarrowError;
+
+    /// Converts a chunked array view with exactly one element across all slices
+    /// to a scalar.
+    fn try_from(value: SuperArrayV) -> Result<Self, Self::Error> {
+        match value.len() {
+            1 => match value.slices.into_iter().find(|slice| slice.len() == 1) {
+                Some(slice) => Scalar::try_from(slice),
+                None => Err(MinarrowError::TypeError {
+                    from: "SuperArrayV",
+                    to: "Scalar",
+                    message: Some("the element could not be read as a scalar".to_owned()),
+                }),
+            },
+            n => Err(MinarrowError::TypeError {
+                from: "SuperArrayV",
+                to: "Scalar",
+                message: Some(format!(
+                    "a single value is needed, the chunked array view held {n} elements"
+                )),
+            }),
+        }
+    }
+}
+
+#[cfg(all(feature = "scalar_type", feature = "chunked"))]
+impl TryFrom<SuperTable> for Scalar {
+    type Error = MinarrowError;
+
+    /// Converts a chunked table with one column and one row across all batches
+    /// to a scalar.
+    fn try_from(value: SuperTable) -> Result<Self, Self::Error> {
+        match (value.n_cols(), value.n_rows()) {
+            (1, 1) => match value.batches.into_iter().find(|batch| batch.n_rows() == 1) {
+                Some(batch) => Scalar::try_from(Arc::unwrap_or_clone(batch)),
+                None => Err(MinarrowError::TypeError {
+                    from: "SuperTable",
+                    to: "Scalar",
+                    message: Some("the cell could not be read as a scalar".to_owned()),
+                }),
+            },
+            (cols, rows) => Err(MinarrowError::TypeError {
+                from: "SuperTable",
+                to: "Scalar",
+                message: Some(format!(
+                    "Expected a chunked table with one column and one row, found {cols} columns and {rows} rows"
+                )),
+            }),
+        }
+    }
+}
+
+#[cfg(all(feature = "scalar_type", feature = "chunked", feature = "views"))]
+impl TryFrom<SuperTableV> for Scalar {
+    type Error = MinarrowError;
+
+    /// Converts a chunked table view with one column and one row across all slices
+    /// to a scalar.
+    fn try_from(value: SuperTableV) -> Result<Self, Self::Error> {
+        match (value.n_cols(), value.n_rows()) {
+            (1, 1) => match value.slices.into_iter().find(|slice| slice.n_rows() == 1) {
+                Some(slice) => Scalar::try_from(slice),
+                None => Err(MinarrowError::TypeError {
+                    from: "SuperTableV",
+                    to: "Scalar",
+                    message: Some("the cell could not be read as a scalar".to_owned()),
+                }),
+            },
+            (cols, rows) => Err(MinarrowError::TypeError {
+                from: "SuperTableV",
+                to: "Scalar",
+                message: Some(format!(
+                    "Expected a chunked table view with one column and one row, found {cols} columns and {rows} rows"
+                )),
+            }),
+        }
+    }
+}
+
+#[cfg(all(feature = "scalar_type", feature = "matrix"))]
+impl TryFrom<Matrix> for Scalar {
+    type Error = MinarrowError;
+
+    /// Converts the sole element of a 1 × 1 matrix to `Scalar::Float64`.
+    fn try_from(value: Matrix) -> Result<Self, Self::Error> {
+        match (value.n_rows(), value.n_cols()) {
+            (1, 1) => Ok(Scalar::Float64(value.get(0, 0))),
+            (rows, cols) => Err(MinarrowError::TypeError {
+                from: "Matrix",
+                to: "Scalar",
+                message: Some(format!(
+                    "Expected a matrix with one row and one column, found {rows} rows and {cols} columns"
+                )),
+            }),
+        }
+    }
+}
+
+#[cfg(all(feature = "scalar_type", feature = "ndarray"))]
+impl<T: Float> TryFrom<NdArray<T>> for Scalar
+where
+    Scalar: From<T>,
+{
+    type Error = MinarrowError;
+
+    /// Converts the sole element of an n-dimensional array to a scalar.
+    fn try_from(value: NdArray<T>) -> Result<Self, Self::Error> {
+        match value.len() {
+            1 => Ok(Scalar::from(value.get(&vec![0; value.ndim()]))),
+            _ => Err(MinarrowError::TypeError {
+                from: "NdArray",
+                to: "Scalar",
+                message: Some(format!(
+                    "a single value is needed, the array has shape {:?}",
+                    value.shape()
+                )),
+            }),
+        }
+    }
+}
+
+#[cfg(all(feature = "scalar_type", feature = "matrix", feature = "views"))]
+impl TryFrom<MatrixV> for Scalar {
+    type Error = MinarrowError;
+
+    /// Converts the sole element of a 1 × 1 matrix view to `Scalar::Float64`.
+    fn try_from(value: MatrixV) -> Result<Self, Self::Error> {
+        match (value.n_rows(), value.n_cols()) {
+            (1, 1) => Ok(Scalar::Float64(value.get(0, 0))),
+            (rows, cols) => Err(MinarrowError::TypeError {
+                from: "MatrixV",
+                to: "Scalar",
+                message: Some(format!(
+                    "Expected a matrix view with one row and one column, found {rows} rows and {cols} columns"
+                )),
+            }),
+        }
+    }
+}
+
+#[cfg(all(feature = "scalar_type", feature = "ndarray", feature = "views"))]
+impl<T: Float> TryFrom<NdArrayV<T>> for Scalar
+where
+    Scalar: From<T>,
+{
+    type Error = MinarrowError;
+
+    /// Converts the sole element in an n-dimensional array view to a scalar.
+    fn try_from(value: NdArrayV<T>) -> Result<Self, Self::Error> {
+        match value.len() {
+            1 => Ok(Scalar::from(value.get(&vec![0; value.ndim()]))),
+            _ => Err(MinarrowError::TypeError {
+                from: "NdArrayV",
+                to: "Scalar",
+                message: Some(format!(
+                    "a single value is needed, the array view has shape {:?}",
+                    value.shape()
+                )),
+            }),
+        }
+    }
+}
+
+#[cfg(all(feature = "scalar_type", feature = "ndarray", feature = "chunked"))]
+impl<T: Float> TryFrom<SuperNdArray<T>> for Scalar
+where
+    Scalar: From<T>,
+{
+    type Error = MinarrowError;
+
+    /// Converts a chunked n-dimensional array with exactly one element across all
+    /// batches to a scalar.
+    fn try_from(value: SuperNdArray<T>) -> Result<Self, Self::Error> {
+        let shape = value.shape();
+        match value.len() {
+            1 => match value.into_batches().into_iter().find(|batch| batch.len() == 1) {
+                Some(batch) => Scalar::try_from(batch),
+                None => Err(MinarrowError::TypeError {
+                    from: "SuperNdArray",
+                    to: "Scalar",
+                    message: Some("the element could not be read as a scalar".to_owned()),
+                }),
+            },
+            _ => Err(MinarrowError::TypeError {
+                from: "SuperNdArray",
+                to: "Scalar",
+                message: Some(format!(
+                    "a single value is needed, the chunked array has shape {shape:?}"
+                )),
+            }),
+        }
+    }
+}
+
+#[cfg(all(feature = "scalar_type", feature = "ndarray", feature = "chunked", feature = "views"))]
+impl<T: Float> TryFrom<SuperNdArrayV<T>> for Scalar
+where
+    Scalar: From<T>,
+{
+    type Error = MinarrowError;
+
+    /// Converts a chunked n-dimensional array view with exactly one element across
+    /// all slices to a scalar.
+    fn try_from(value: SuperNdArrayV<T>) -> Result<Self, Self::Error> {
+        let shape = value.shape();
+        match value.len() {
+            1 => match value.slices.into_iter().find(|slice| slice.len() == 1) {
+                Some(slice) => Scalar::try_from(slice),
+                None => Err(MinarrowError::TypeError {
+                    from: "SuperNdArrayV",
+                    to: "Scalar",
+                    message: Some("the element could not be read as a scalar".to_owned()),
+                }),
+            },
+            _ => Err(MinarrowError::TypeError {
+                from: "SuperNdArrayV",
+                to: "Scalar",
+                message: Some(format!(
+                    "a single value is needed, the chunked array view has shape {shape:?}"
+                )),
+            }),
+        }
+    }
+}
+
+#[cfg(all(feature = "scalar_type", feature = "xarray"))]
+impl<T: Float> TryFrom<XArray<T>> for Scalar
+where
+    Scalar: From<T>,
+{
+    type Error = MinarrowError;
+
+    /// Converts the sole element of a labelled n-dimensional array to a scalar.
+    fn try_from(value: XArray<T>) -> Result<Self, Self::Error> {
+        Scalar::try_from(value.into_ndarray())
+    }
+}
+
+#[cfg(all(feature = "scalar_type", feature = "cube"))]
+impl TryFrom<Cube> for Scalar {
+    type Error = MinarrowError;
+
+    /// Converts a cube with exactly one table of one row and one column to a scalar.
+    fn try_from(value: Cube) -> Result<Self, Self::Error> {
+        let n_tables = value.n_tables();
+        match value.tables.into_iter().next() {
+            Some(table) if n_tables == 1 => Scalar::try_from(Arc::unwrap_or_clone(table)),
+            _ => Err(MinarrowError::TypeError {
+                from: "Cube",
+                to: "Scalar",
+                message: Some(format!(
+                    "Expected a cube with one table, found {n_tables} tables"
+                )),
+            }),
+        }
+    }
+}
+
 // Primitive numerics -> Array for a one-element array.
 // This matches broadcasting pattern requirements.
 
@@ -1680,5 +2042,285 @@ mod tests {
         let strings = StringArray::<u32>::from_slice(&["a", "b", "c"]);
         let result = CategoricalArray::<Code>::try_from((&strings, 2, 2));
         assert!(matches!(result, Err(MinarrowError::IndexError(_))));
+    }
+}
+
+#[cfg(all(test, feature = "scalar_type"))]
+mod scalar_tests {
+    use super::*;
+    #[cfg(feature = "views")]
+    use crate::traits::masked_array::MaskedArray;
+    use crate::{FieldArray, Table};
+
+    fn ints(values: &[i64]) -> Array {
+        Array::from_int64(IntegerArray::<i64>::from_slice(values))
+    }
+
+    #[cfg(any(feature = "views", feature = "chunked", feature = "cube"))]
+    fn int_table(values: &[i64]) -> Table {
+        Table::new("t", Some(vec![FieldArray::from_arr("v", ints(values))]))
+    }
+
+    fn type_error_message(err: MinarrowError) -> String {
+        match err {
+            MinarrowError::TypeError { message, .. } => message.unwrap_or_default(),
+            other => panic!("expected a type error, received {other:?}"),
+        }
+    }
+
+    #[test]
+    fn one_element_array_converts() {
+        assert_eq!(Scalar::try_from(ints(&[7])).unwrap(), Scalar::Int64(7));
+    }
+
+    #[test]
+    fn several_element_array_fails() {
+        let message = type_error_message(Scalar::try_from(ints(&[7, 8])).unwrap_err());
+        assert!(message.contains("2 elements"), "{message}");
+    }
+
+    #[test]
+    fn one_cell_field_array_converts() {
+        let field_array = FieldArray::from_arr("v", ints(&[4]));
+        assert_eq!(Scalar::try_from(field_array.array).unwrap(), Scalar::Int64(4));
+    }
+
+    #[cfg(feature = "views")]
+    #[test]
+    fn one_element_array_view_converts() {
+        let view = ArrayV::new(ints(&[1, 2, 3]), 1, 1);
+        assert_eq!(Scalar::try_from(view).unwrap(), Scalar::Int64(2));
+    }
+
+    #[cfg(feature = "views")]
+    #[test]
+    fn several_element_array_view_fails() {
+        let view = ArrayV::new(ints(&[1, 2, 3]), 0, 3);
+        let message = type_error_message(Scalar::try_from(view).unwrap_err());
+        assert!(message.contains("3 elements"), "{message}");
+    }
+
+    #[cfg(feature = "views")]
+    #[test]
+    fn one_cell_table_view_converts() {
+        let view = int_table(&[1, 2, 3]).slice(2, 1);
+        assert_eq!(Scalar::try_from(view).unwrap(), Scalar::Int64(3));
+    }
+
+    #[cfg(feature = "views")]
+    #[test]
+    fn null_cell_table_view_converts_to_null() {
+        let mut column = IntegerArray::<i64>::from_slice(&[5]);
+        column.set_null(0);
+        let table = Table::new("t", Some(vec![FieldArray::from_arr("v", Array::from_int64(column))]));
+        assert_eq!(Scalar::try_from(table.slice(0, 1)).unwrap(), Scalar::Null);
+    }
+
+    #[cfg(feature = "views")]
+    #[test]
+    fn several_row_table_view_fails() {
+        let view = int_table(&[1, 2, 3]).slice(0, 2);
+        let message = type_error_message(Scalar::try_from(view).unwrap_err());
+        assert!(message.contains("1 columns and 2 rows"), "{message}");
+    }
+
+    #[cfg(feature = "chunked")]
+    #[test]
+    fn one_element_super_array_converts() {
+        let chunked = SuperArray::from_arrays(vec![ints(&[]), ints(&[5])]);
+        assert_eq!(Scalar::try_from(chunked).unwrap(), Scalar::Int64(5));
+    }
+
+    #[cfg(feature = "chunked")]
+    #[test]
+    fn several_element_super_array_fails() {
+        let chunked = SuperArray::from_arrays(vec![ints(&[1]), ints(&[5])]);
+        let message = type_error_message(Scalar::try_from(chunked).unwrap_err());
+        assert!(message.contains("2 elements"), "{message}");
+    }
+
+    #[cfg(feature = "chunked")]
+    #[test]
+    fn one_cell_super_table_converts() {
+        let chunked = SuperTable::from_batches(vec![Arc::new(int_table(&[6]))], None);
+        assert_eq!(Scalar::try_from(chunked).unwrap(), Scalar::Int64(6));
+    }
+
+    #[cfg(feature = "chunked")]
+    #[test]
+    fn several_row_super_table_fails() {
+        let batches = vec![Arc::new(int_table(&[6])), Arc::new(int_table(&[7]))];
+        let chunked = SuperTable::from_batches(batches, None);
+        let message = type_error_message(Scalar::try_from(chunked).unwrap_err());
+        assert!(message.contains("1 columns and 2 rows"), "{message}");
+    }
+
+    #[cfg(all(feature = "chunked", feature = "views"))]
+    #[test]
+    fn one_element_super_array_view_converts() {
+        let view = SuperArray::from_arrays(vec![ints(&[1, 2]), ints(&[3])]).slice(2, 1);
+        assert_eq!(Scalar::try_from(view).unwrap(), Scalar::Int64(3));
+    }
+
+    #[cfg(all(feature = "chunked", feature = "views"))]
+    #[test]
+    fn several_element_super_array_view_fails() {
+        let view = SuperArray::from_arrays(vec![ints(&[1, 2]), ints(&[3])]).slice(0, 3);
+        let message = type_error_message(Scalar::try_from(view).unwrap_err());
+        assert!(message.contains("3 elements"), "{message}");
+    }
+
+    #[cfg(all(feature = "chunked", feature = "views"))]
+    #[test]
+    fn one_cell_super_table_view_converts() {
+        let batches = vec![Arc::new(int_table(&[1, 2])), Arc::new(int_table(&[3]))];
+        let view = SuperTable::from_batches(batches, None).view(1, 1);
+        assert_eq!(Scalar::try_from(view).unwrap(), Scalar::Int64(2));
+    }
+
+    #[cfg(all(feature = "chunked", feature = "views"))]
+    #[test]
+    fn several_row_super_table_view_fails() {
+        let batches = vec![Arc::new(int_table(&[1, 2])), Arc::new(int_table(&[3]))];
+        let view = SuperTable::from_batches(batches, None).view(0, 3);
+        let message = type_error_message(Scalar::try_from(view).unwrap_err());
+        assert!(message.contains("1 columns and 3 rows"), "{message}");
+    }
+
+    #[cfg(feature = "matrix")]
+    #[test]
+    fn one_cell_matrix_converts() {
+        let matrix = Matrix::fill(1, 1, 2.5, None::<String>);
+        assert_eq!(Scalar::try_from(matrix).unwrap(), Scalar::Float64(2.5));
+    }
+
+    #[cfg(feature = "matrix")]
+    #[test]
+    fn several_cell_matrix_fails() {
+        let matrix = Matrix::fill(2, 3, 2.5, None::<String>);
+        let message = type_error_message(Scalar::try_from(matrix).unwrap_err());
+        assert!(message.contains("2 rows and 3 columns"), "{message}");
+    }
+
+    #[cfg(feature = "ndarray")]
+    #[test]
+    fn one_element_ndarray_converts() {
+        let array = NdArray::from_slice(&[4.5_f64], &[1, 1, 1]);
+        assert_eq!(Scalar::try_from(array).unwrap(), Scalar::Float64(4.5));
+    }
+
+    #[cfg(feature = "ndarray")]
+    #[test]
+    fn several_element_ndarray_fails() {
+        let array = NdArray::from_slice(&[1.0_f64, 2.0], &[2, 1]);
+        let message = type_error_message(Scalar::try_from(array).unwrap_err());
+        assert!(message.contains("[2, 1]"), "{message}");
+    }
+
+    #[cfg(feature = "xarray")]
+    #[test]
+    fn one_element_xarray_converts() {
+        let array = XArray::new(NdArray::from_slice(&[3.5_f64], &[1, 1]), &["time", "asset"]);
+        assert_eq!(Scalar::try_from(array).unwrap(), Scalar::Float64(3.5));
+    }
+
+    #[cfg(feature = "xarray")]
+    #[test]
+    fn several_element_xarray_fails() {
+        let array = XArray::new(NdArray::from_slice(&[1.0_f64, 2.0], &[1, 2]), &["time", "asset"]);
+        let message = type_error_message(Scalar::try_from(array).unwrap_err());
+        assert!(message.contains("[1, 2]"), "{message}");
+    }
+
+    #[cfg(feature = "cube")]
+    #[test]
+    fn one_cell_cube_converts() {
+        let cube = Cube::from_tables(vec![int_table(&[8])], "c".to_string(), None);
+        assert_eq!(Scalar::try_from(cube).unwrap(), Scalar::Int64(8));
+    }
+
+    #[cfg(feature = "cube")]
+    #[test]
+    fn several_table_cube_fails() {
+        let mut second = int_table(&[9]);
+        second.name = "u".to_string();
+        let cube = Cube::from_tables(vec![int_table(&[8]), second], "c".to_string(), None);
+        let message = type_error_message(Scalar::try_from(cube).unwrap_err());
+        assert!(message.contains("2 tables"), "{message}");
+    }
+
+    #[cfg(all(feature = "matrix", feature = "views"))]
+    #[test]
+    fn one_cell_matrix_view_converts() {
+        let mut matrix = Matrix::fill(3, 1, 0.0, None::<String>);
+        matrix.set(1, 0, 6.5);
+        let view = MatrixV::from_matrix(matrix, 1, 1);
+        assert_eq!(Scalar::try_from(view).unwrap(), Scalar::Float64(6.5));
+    }
+
+    #[cfg(all(feature = "matrix", feature = "views"))]
+    #[test]
+    fn several_cell_matrix_view_fails() {
+        let view = MatrixV::from_matrix(Matrix::fill(3, 2, 0.0, None::<String>), 0, 2);
+        let message = type_error_message(Scalar::try_from(view).unwrap_err());
+        assert!(message.contains("2 rows and 2 columns"), "{message}");
+    }
+
+    #[cfg(all(feature = "ndarray", feature = "views"))]
+    #[test]
+    fn one_element_ndarray_view_converts() {
+        let source = NdArray::from_slice(&[1.0_f64, 2.0, 3.0], &[3]);
+        let view = NdArrayV::new(source, 1, &[1], &[1]);
+        assert_eq!(Scalar::try_from(view).unwrap(), Scalar::Float64(2.0));
+    }
+
+    #[cfg(all(feature = "ndarray", feature = "views"))]
+    #[test]
+    fn several_element_ndarray_view_fails() {
+        let view = NdArrayV::from_ndarray(NdArray::from_slice(&[1.0_f64, 2.0, 3.0], &[3]));
+        let message = type_error_message(Scalar::try_from(view).unwrap_err());
+        assert!(message.contains("[3]"), "{message}");
+    }
+
+    #[cfg(all(feature = "ndarray", feature = "chunked"))]
+    #[test]
+    fn one_element_super_ndarray_converts() {
+        let chunked = SuperNdArray::from_batches(vec![NdArray::from_slice(&[7.5_f64], &[1])], "s");
+        assert_eq!(Scalar::try_from(chunked).unwrap(), Scalar::Float64(7.5));
+    }
+
+    #[cfg(all(feature = "ndarray", feature = "chunked"))]
+    #[test]
+    fn several_element_super_ndarray_fails() {
+        let batches = vec![
+            NdArray::from_slice(&[1.0_f64], &[1]),
+            NdArray::from_slice(&[2.0_f64], &[1]),
+        ];
+        let chunked = SuperNdArray::from_batches(batches, "s");
+        let message = type_error_message(Scalar::try_from(chunked).unwrap_err());
+        assert!(message.contains("[2]"), "{message}");
+    }
+
+    #[cfg(all(feature = "ndarray", feature = "chunked", feature = "views"))]
+    #[test]
+    fn one_element_super_ndarray_view_converts() {
+        let batches = vec![
+            NdArray::from_slice(&[1.0_f64, 2.0], &[2]),
+            NdArray::from_slice(&[3.0_f64], &[1]),
+        ];
+        let view = SuperNdArray::from_batches(batches, "s").slice(2, 1);
+        assert_eq!(Scalar::try_from(view).unwrap(), Scalar::Float64(3.0));
+    }
+
+    #[cfg(all(feature = "ndarray", feature = "chunked", feature = "views"))]
+    #[test]
+    fn several_element_super_ndarray_view_fails() {
+        let batches = vec![
+            NdArray::from_slice(&[1.0_f64, 2.0], &[2]),
+            NdArray::from_slice(&[3.0_f64], &[1]),
+        ];
+        let view = SuperNdArray::from_batches(batches, "s").slice(0, 3);
+        let message = type_error_message(Scalar::try_from(view).unwrap_err());
+        assert!(message.contains("[3]"), "{message}");
     }
 }
