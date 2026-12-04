@@ -54,6 +54,7 @@ use crate::enums::shape_dim::ShapeDim;
 use crate::structs::chunked::super_table::SuperTable;
 use crate::traits::concatenate::Concatenate;
 use crate::traits::consolidate::Consolidate;
+use crate::traits::print::nested_text;
 use crate::traits::shape::Shape;
 use crate::{Field, Table, TableV};
 
@@ -278,7 +279,7 @@ impl Display for SuperTableV {
                 slice.n_rows(), slice.n_cols()
             )?;
             let indent = "    │ ";
-            for line in format!("{slice}").lines() {
+            for line in nested_text(f, slice).lines() {
                 writeln!(f, "{indent}{line}")?;
             }
         }

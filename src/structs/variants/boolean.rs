@@ -60,7 +60,7 @@ use crate::enums::shape_dim::ShapeDim;
 use crate::structs::bitmask::Bitmask;
 use crate::traits::concatenate::Concatenate;
 use crate::traits::masked_array::MaskedArray;
-use crate::traits::print::MAX_PREVIEW;
+use crate::traits::print::{MAX_PREVIEW, preview_len};
 use crate::traits::shape::Shape;
 use crate::utils::validate_null_mask_len;
 use crate::{Length, Offset, Vec64, impl_arc_masked_array};
@@ -350,9 +350,9 @@ impl Display for BooleanArray<()> {
             self.len, null_count
         )?;
 
-        // Render preview (up to MAX_PREVIEW items)
         write!(f, "[")?;
-        for i in 0..usize::min(self.len, MAX_PREVIEW) {
+        let shown = preview_len(f, self.len, MAX_PREVIEW);
+        for i in 0..shown {
             if i > 0 {
                 write!(f, ", ")?;
             }
@@ -363,7 +363,7 @@ impl Display for BooleanArray<()> {
             };
             write!(f, "{val}")?;
         }
-        if self.len > MAX_PREVIEW {
+        if shown < self.len {
             write!(f, ", … ({} total)", self.len)?;
         }
         write!(f, "]")

@@ -59,7 +59,7 @@ use crate::traits::consolidate::Consolidate;
 use crate::traits::selection::{ColumnSelection, DataSelector, FieldSelector, RowSelection};
 use crate::traits::{
     concatenate::Concatenate,
-    print::{MAX_PREVIEW, print_ellipsis_row, print_header_row, print_rule, value_to_string},
+    print::{preview_rows, print_ellipsis_row, print_header_row, print_rule, value_to_string},
     shape::Shape,
 };
 #[cfg(all(feature = "views", feature = "select"))]
@@ -1182,13 +1182,7 @@ impl Display for Table {
         }
 
         // Gather column metadata & cell strings (with null handling)
-        let row_indices: Vec<usize> = if self.n_rows <= MAX_PREVIEW {
-            (0..self.n_rows).collect()
-        } else {
-            let mut idx = (0..10).collect::<Vec<_>>();
-            idx.extend((self.n_rows - 10)..self.n_rows);
-            idx
-        };
+        let row_indices = preview_rows(f, self.n_rows);
 
         // column header strings and tracked widths
         let mut headers: Vec<String> = Vec::with_capacity(self.cols.len());
@@ -1240,7 +1234,7 @@ impl Display for Table {
                 write!(f, " {val:^w$} |", val = cell, w = widths[col_idx])?;
             }
             writeln!(f)?;
-            if logical_row == 9 && self.n_rows > MAX_PREVIEW {
+            if logical_row == 9 && row_indices.len() < self.n_rows {
                 print_ellipsis_row(f, idx_width, &widths)?;
             }
         }

@@ -74,7 +74,7 @@ use crate::structs::dictionary::CategoryManagerT;
 #[cfg(feature = "size")]
 use crate::traits::byte_size::ByteSize;
 use crate::traits::consolidate::Consolidate;
-use crate::traits::{concatenate::Concatenate, shape::Shape};
+use crate::traits::{concatenate::Concatenate, print::nested_text, shape::Shape};
 use crate::{Array, Field, FieldArray};
 
 /// Strategy for rechunking arrays and tables.
@@ -1682,7 +1682,7 @@ impl Display for SuperArray {
                 null_count
             )?;
             let indent = "    │ ";
-            for line in format!("{}", chunk).lines() {
+            for line in nested_text(f, chunk).lines() {
                 writeln!(f, "{indent}{line}")?;
             }
         }

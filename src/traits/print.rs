@@ -17,6 +17,10 @@
 //! Contains implementations of the Display trait
 //! and an additional `Print` trait which wraps it to provide
 //! `myobj.print()` for any object that implements it.
+//!
+//! By default, `Display` previews long tables using their first and last rows
+//! and long arrays using their first values. Use `format!("{value:#}")` to
+//! display all rows and values.
 use std::fmt::{self, Display, Formatter};
 
 use crate::{Array, Buffer, Float, NumericArray, TextArray};
@@ -47,6 +51,37 @@ pub trait Print {
 impl<T: Display> Print for T where T: Display {}
 
 // Helper functions
+
+/// Returns the number of items to display, capped at `limit` by default.
+/// The alternate format (`{:#}`) returns the full length.
+#[inline]
+pub(crate) fn preview_len(f: &Formatter<'_>, len: usize, limit: usize) -> usize {
+    if f.alternate() { len } else { len.min(limit) }
+}
+
+/// Returns the row indices shown in the bordered table layout.
+///
+/// By default, tables longer than [`MAX_PREVIEW`] show the first and last ten
+/// rows. The alternate format (`{:#}`) includes every row.
+pub(crate) fn preview_rows(f: &Formatter<'_>, n_rows: usize) -> Vec<usize> {
+    if f.alternate() || n_rows <= MAX_PREVIEW {
+        (0..n_rows).collect()
+    } else {
+        let mut idx = (0..10).collect::<Vec<_>>();
+        idx.extend((n_rows - 10)..n_rows);
+        idx
+    }
+}
+
+/// Formats a nested value for indentation, preserving the parent's alternate flag.
+#[cfg(any(feature = "value_type", feature = "chunked", feature = "views"))]
+pub(crate) fn nested_text(f: &Formatter<'_>, value: &(impl Display + ?Sized)) -> String {
+    if f.alternate() {
+        format!("{value:#}")
+    } else {
+        format!("{value}")
+    }
+}
 
 pub(crate) fn value_to_string(arr: &Array, idx: usize) -> String {
     // Null checks (handles absent mask too)
@@ -187,8 +222,7 @@ pub(crate) fn format_float<T: Float + Display>(v: T) -> String {
     }
 }
 
-/// Render a dense numeric grid in the bordered table layout, eliding
-/// rows beyond [`MAX_PREVIEW`].
+/// Formats a dense numeric grid as a bordered table using [`preview_rows`].
 #[cfg(any(feature = "matrix", feature = "ndarray"))]
 pub(crate) fn print_float_grid<T: Float + Display>(
     f: &mut Formatter<'_>,
@@ -198,16 +232,9 @@ pub(crate) fn print_float_grid<T: Float + Display>(
 ) -> fmt::Result {
     let n_cols = headers.len();
 
-    // Show every row for a short grid, otherwise the first and last ten.
-    let row_indices: Vec<usize> = if n_rows <= MAX_PREVIEW {
-        (0..n_rows).collect()
-    } else {
-        let mut idx = (0..10).collect::<Vec<_>>();
-        idx.extend((n_rows - 10)..n_rows);
-        idx
-    };
+    let row_indices = preview_rows(f, n_rows);
 
-    // Each column widens to fit its header and the values shown beneath it.
+    // Size each column to fit its header and displayed values.
     let mut widths: Vec<usize> = headers.iter().map(|h| h.len()).collect();
     let mut rows: Vec<Vec<String>> = Vec::with_capacity(row_indices.len());
     for &r in &row_indices {
@@ -236,7 +263,7 @@ pub(crate) fn print_float_grid<T: Float + Display>(
             write!(f, " {val:^w$} |", val = text, w = widths[c])?;
         }
         writeln!(f)?;
-        if logical_row == 9 && n_rows > MAX_PREVIEW {
+        if logical_row == 9 && row_indices.len() < n_rows {
             print_ellipsis_row(f, idx_width, &widths)?;
         }
     }
@@ -889,5 +916,402 @@ mod tests {
         assert_eq!(ts.to_string().lines().last(), Some("[1767259800000000µs]"));
         let ts = Array::from_datetime_i64(ts);
         assert_eq!(ts.value_to_string(0), "1767259800000000µs");
+    }
+
+    mod alternate {
+        use std::sync::Arc;
+
+        use crate::{
+            Array, Bitmask, BooleanArray, Buffer, CategoricalArray, FieldArray, FloatArray,
+            IntegerArray, NumericArray, StringArray, Table, TextArray,
+        };
+
+        const N: usize = 60;
+
+        fn values() -> Vec<i32> {
+            (0..N as i32).map(|i| 1000 + i).collect()
+        }
+
+        fn int_array() -> IntegerArray<i32> {
+            IntegerArray::from_slice(&values())
+        }
+
+        fn text_values() -> Vec<String> {
+            values().iter().map(|v| v.to_string()).collect()
+        }
+
+        fn table() -> Table {
+            Table::new(
+                "t",
+                Some(vec![FieldArray::from_arr("v", Array::from_int32(int_array()))]),
+            )
+        }
+
+        fn assert_full(text: &str) {
+            for v in values() {
+                assert!(text.contains(&v.to_string()), "missing {v} in:\n{text}");
+            }
+            assert!(!text.contains('…') && !text.contains("..."), "ellipsis in:\n{text}");
+        }
+
+        fn assert_head_tail(text: &str) {
+            for v in values() {
+                let shown = v < 1010 || v >= 1050;
+                assert_eq!(text.contains(&v.to_string()), shown, "row {v} in:\n{text}");
+            }
+            assert!(text.contains('…'), "no ellipsis row in:\n{text}");
+        }
+
+        fn assert_head(text: &str, shown: usize, marker: &str) {
+            for (i, v) in values().into_iter().enumerate() {
+                assert_eq!(text.contains(&v.to_string()), i < shown, "value {v} in:\n{text}");
+            }
+            assert!(text.contains(marker), "no {marker:?} in:\n{text}");
+        }
+
+        #[test]
+        fn test_table() {
+            let t = table();
+            assert_head_tail(&format!("{t}"));
+            assert_full(&format!("{t:#}"));
+        }
+
+        #[test]
+        fn test_integer_array() {
+            let a = int_array();
+            assert_head(&format!("{a}"), 50, ", … (60 total)]");
+            assert_full(&format!("{a:#}"));
+        }
+
+        #[test]
+        fn test_float_array() {
+            let data: Vec<f64> = values().iter().map(|&v| v as f64).collect();
+            let a = FloatArray::from_slice(&data);
+            assert_head(&format!("{a}"), 50, ", … (60 total)]");
+            assert_full(&format!("{a:#}"));
+        }
+
+        #[test]
+        fn test_string_array() {
+            let text = text_values();
+            let refs: Vec<&str> = text.iter().map(String::as_str).collect();
+            let a = StringArray::<u32>::from_slice(&refs);
+            assert_head(&format!("{a}"), 50, ", … (60 total)]");
+            assert_full(&format!("{a:#}"));
+        }
+
+        #[test]
+        fn test_categorical_array() {
+            let text = text_values();
+            let refs: Vec<&str> = text.iter().map(String::as_str).collect();
+            let a = CategoricalArray::<u32>::from_vec(refs, None);
+            assert_head(&format!("{a}"), 25, ", … (60 total)]");
+            assert_full(&format!("{a:#}"));
+        }
+
+        #[test]
+        fn test_boolean_array() {
+            let a = BooleanArray::from_slice(&[true; N]);
+            let preview = format!("{a}");
+            assert_eq!(preview.matches("true").count(), 50);
+            assert!(preview.ends_with(", … (60 total)]"));
+            let full = format!("{a:#}");
+            assert_eq!(full.matches("true").count(), N);
+            assert!(!full.contains('…'));
+        }
+
+        #[test]
+        fn test_buffer() {
+            let b = Buffer::from_slice(&values());
+            assert_head(&format!("{b}"), 50, ", … (60 total)]");
+            assert_full(&format!("{b:#}"));
+        }
+
+        #[test]
+        fn test_bitmask() {
+            let m = Bitmask::from_bools(&[true; 70]);
+            let preview = format!("{m}");
+            let last = preview.lines().last().unwrap();
+            assert_eq!(last.matches('1').count(), 64);
+            assert!(last.ends_with(" … (70 total)]"));
+            let full = format!("{m:#}");
+            let last = full.lines().last().unwrap();
+            assert_eq!(last.matches('1').count(), 70);
+            assert!(!last.contains('…'));
+        }
+
+        #[test]
+        fn test_array_enums() {
+            let a = Array::from_int32(int_array());
+            assert_head(&format!("{a}"), 50, ", … (60 total)]");
+            assert_full(&format!("{a:#}"));
+
+            let n = NumericArray::Int32(Arc::new(int_array()));
+            assert_head(&format!("{n}"), 50, ", … (60 total)]");
+            assert_full(&format!("{n:#}"));
+
+            let text = text_values();
+            let refs: Vec<&str> = text.iter().map(String::as_str).collect();
+            let t = TextArray::String32(Arc::new(StringArray::<u32>::from_slice(&refs)));
+            assert_head(&format!("{t}"), 50, ", … (60 total)]");
+            assert_full(&format!("{t:#}"));
+        }
+
+        #[test]
+        fn test_field_array() {
+            let fa = FieldArray::from_arr("v", Array::from_int32(int_array()));
+            assert_head(&format!("{fa}"), 50, ", … (60 total)]");
+            assert_full(&format!("{fa:#}"));
+        }
+
+        #[cfg(feature = "decimal")]
+        #[test]
+        fn test_decimal_array() {
+            use crate::DecimalArray;
+            let a = DecimalArray::<i32>::from_slice(&values(), 10, 0);
+            assert_head(&format!("{a}"), 50, ", ... (60 total)]");
+            assert_full(&format!("{a:#}"));
+        }
+
+        #[cfg(feature = "datetime")]
+        #[test]
+        fn test_datetime_arrays() {
+            use crate::{DatetimeArray, Dt, TemporalArray, TimeUnit};
+            let data: Vec<i64> = values().iter().map(|&v| v as i64).collect();
+            let a = DatetimeArray::<i64>::from_slice(&data, Dt::Duration64(TimeUnit::Seconds));
+            assert_head(&format!("{a}"), 50, ", … (60 total)]");
+            assert_full(&format!("{a:#}"));
+
+            let t = TemporalArray::Datetime64(Arc::new(a));
+            assert_head(&format!("{t}"), 50, ", … (60 total)]");
+            assert_full(&format!("{t:#}"));
+        }
+
+        #[cfg(feature = "time_zones")]
+        #[test]
+        fn test_field_array_with_time_zone() {
+            use crate::{DatetimeArray, Dt, TimeUnit};
+            let data: Vec<i64> = values().iter().map(|&v| v as i64).collect();
+            let a = DatetimeArray::<i64>::from_slice(
+                &data,
+                Dt::Timestamp(TimeUnit::Seconds, Some("+00:00".into())),
+            );
+            let fa = FieldArray::from_arr("ts", Array::from_datetime_i64(a));
+            let preview = format!("{fa}");
+            assert_eq!(preview.matches("1970-01-01").count(), 50);
+            assert!(preview.trim_end().ends_with(", ...]"));
+            let full = format!("{fa:#}");
+            assert_eq!(full.matches("1970-01-01").count(), N);
+            assert!(!full.contains("..."));
+        }
+
+        #[cfg(feature = "value_type")]
+        #[test]
+        fn test_value() {
+            use crate::Value;
+            let v = Value::from(table());
+            assert_head_tail(&format!("{v}"));
+            assert_full(&format!("{v:#}"));
+
+            let boxed = Value::BoxValue(Box::new(Value::from(table())));
+            assert_head_tail(&format!("{boxed}"));
+            assert_full(&format!("{boxed:#}"));
+
+            let tuple = Value::Tuple2(Arc::new((Value::from(table()), Value::from(table()))));
+            assert_head_tail(&format!("{tuple}"));
+            assert_full(&format!("{tuple:#}"));
+
+            let vec = Value::VecValue(Arc::new(vec![Value::from(table())]));
+            assert_head_tail(&format!("{vec}"));
+            assert_full(&format!("{vec:#}"));
+        }
+
+        #[cfg(feature = "views")]
+        #[test]
+        fn test_table_view() {
+            use crate::TableV;
+            let tv = TableV::from(table());
+            assert_head_tail(&format!("{tv}"));
+            assert_full(&format!("{tv:#}"));
+        }
+
+        #[cfg(feature = "views")]
+        #[test]
+        fn test_array_view() {
+            let av = Array::from_int32(int_array()).view(0, N);
+            assert_head(&format!("{av}"), 50, "  ... (10 more rows)");
+            assert_full(&format!("{av:#}"));
+        }
+
+        #[cfg(feature = "views")]
+        #[test]
+        fn test_collection_views() {
+            use crate::{BooleanArrayV, NumericArrayV, TextArrayV};
+
+            let nv = NumericArrayV::new(NumericArray::Int32(Arc::new(int_array())), 0, N);
+            assert_head(&format!("{nv}"), 50, "  ... (10 more)");
+            assert_full(&format!("{nv:#}"));
+
+            let text = text_values();
+            let refs: Vec<&str> = text.iter().map(String::as_str).collect();
+            let tv = TextArrayV::new(
+                TextArray::String32(Arc::new(StringArray::<u32>::from_slice(&refs))),
+                0,
+                N,
+            );
+            assert_head(&format!("{tv}"), 50, "  ... (10 more)");
+            assert_full(&format!("{tv:#}"));
+
+            let bv = BooleanArrayV::new(Arc::new(BooleanArray::from_slice(&[true; N])), 0, N);
+            let preview = format!("{bv}");
+            assert_eq!(preview.matches("true").count(), 50);
+            assert!(preview.contains("  ... (10 more)"));
+            let full = format!("{bv:#}");
+            assert_eq!(full.matches("true").count(), N);
+            assert!(!full.contains("..."));
+        }
+
+        #[cfg(all(feature = "views", feature = "datetime"))]
+        #[test]
+        fn test_temporal_array_view() {
+            use crate::{DatetimeArray, Dt, TemporalArray, TemporalArrayV, TimeUnit};
+            let data: Vec<i64> = values().iter().map(|&v| v as i64).collect();
+            let a = DatetimeArray::<i64>::from_slice(&data, Dt::Duration64(TimeUnit::Seconds));
+            let v = TemporalArrayV::new(TemporalArray::Datetime64(Arc::new(a)), 0, N);
+            let preview = format!("{v}");
+            // One header, 50 values, and one truncation marker.
+            assert_eq!(preview.lines().count(), 52);
+            assert!(preview.contains("  ... (10 more)"));
+            let full = format!("{v:#}");
+            assert_eq!(full.lines().count(), 1 + N);
+            assert!(!full.contains("..."));
+        }
+
+        #[cfg(feature = "views")]
+        #[test]
+        fn test_bitmask_view() {
+            let m = Bitmask::from_bools(&[true; 70]);
+            let v = m.view(0, 70);
+            let preview = format!("{v}");
+            let last = preview.lines().last().unwrap();
+            assert_eq!(last.matches('1').count(), 50);
+            assert!(last.ends_with("... (20 more bits)"));
+            let full = format!("{v:#}");
+            let last = full.lines().last().unwrap();
+            assert_eq!(last.matches('1').count(), 70);
+            assert!(!last.contains("..."));
+        }
+
+        #[cfg(feature = "chunked")]
+        #[test]
+        fn test_super_table() {
+            use crate::SuperTable;
+            let st = SuperTable::from_batches(vec![Arc::new(table())], None);
+            assert_head(&format!("{st}"), 50, ", … (60 total)]");
+            assert_full(&format!("{st:#}"));
+        }
+
+        #[cfg(feature = "chunked")]
+        #[test]
+        fn test_super_array() {
+            use crate::SuperArray;
+            let sa = SuperArray::from_chunks(vec![FieldArray::from_arr(
+                "v",
+                Array::from_int32(int_array()),
+            )]);
+            assert_head(&format!("{sa}"), 50, ", … (60 total)]");
+            assert_full(&format!("{sa:#}"));
+        }
+
+        #[cfg(all(feature = "chunked", feature = "views"))]
+        #[test]
+        fn test_super_views() {
+            use crate::{SuperArray, SuperArrayV, SuperTable, SuperTableV};
+            let stv = SuperTableV::from(SuperTable::from_batches(vec![Arc::new(table())], None));
+            assert_head_tail(&format!("{stv}"));
+            assert_full(&format!("{stv:#}"));
+
+            let sav = SuperArrayV::from(SuperArray::from_chunks(vec![FieldArray::from_arr(
+                "v",
+                Array::from_int32(int_array()),
+            )]));
+            assert_head(&format!("{sav}"), 50, "... (10 more rows)");
+            assert_full(&format!("{sav:#}"));
+        }
+
+        #[cfg(feature = "matrix")]
+        fn matrix() -> crate::Matrix {
+            let mut m = crate::Matrix::new(N, 1, None::<String>);
+            for (r, v) in values().into_iter().enumerate() {
+                m.set(r, 0, v as f64);
+            }
+            m
+        }
+
+        #[cfg(feature = "matrix")]
+        #[test]
+        fn test_matrix() {
+            let m = matrix();
+            assert_head_tail(&format!("{m}"));
+            assert_full(&format!("{m:#}"));
+        }
+
+        #[cfg(all(feature = "matrix", feature = "views"))]
+        #[test]
+        fn test_matrix_view() {
+            use crate::MatrixV;
+            let mv = MatrixV::from_matrix(matrix(), 0, N);
+            assert_head_tail(&format!("{mv}"));
+            assert_full(&format!("{mv:#}"));
+        }
+
+        #[cfg(feature = "ndarray")]
+        fn ndarray() -> crate::NdArray<f64> {
+            let data: Vec<f64> = values().iter().map(|&v| v as f64).collect();
+            crate::NdArray::from_slice(&data, &[N])
+        }
+
+        #[cfg(feature = "ndarray")]
+        #[test]
+        fn test_ndarray() {
+            let nd = ndarray();
+            assert_head_tail(&format!("{nd}"));
+            assert_full(&format!("{nd:#}"));
+
+            let view = nd.as_view();
+            assert_head_tail(&format!("{view}"));
+            assert_full(&format!("{view:#}"));
+        }
+
+        #[cfg(all(feature = "ndarray", feature = "chunked"))]
+        #[test]
+        fn test_super_ndarray() {
+            use crate::SuperNdArray;
+            let snd = SuperNdArray::from_batches(vec![ndarray()], "s");
+            assert_head_tail(&format!("{snd}"));
+            assert_full(&format!("{snd:#}"));
+
+            let view = snd.slice(0, N);
+            assert_head_tail(&format!("{view}"));
+            assert_full(&format!("{view:#}"));
+        }
+
+        #[cfg(feature = "xarray")]
+        #[test]
+        fn test_xarray() {
+            use crate::XArray;
+            let xa = XArray::new(ndarray(), &["obs"]);
+            assert_head_tail(&format!("{xa}"));
+            assert_full(&format!("{xa:#}"));
+        }
+
+        #[cfg(feature = "cube")]
+        #[test]
+        fn test_cube() {
+            use crate::Cube;
+            let c = Cube::from_tables(vec![table()], "c".into(), None);
+            assert_head_tail(&format!("{c}"));
+            assert_full(&format!("{c:#}"));
+        }
     }
 }

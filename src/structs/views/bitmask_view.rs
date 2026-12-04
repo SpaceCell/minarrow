@@ -51,7 +51,7 @@ use std::ops::Index;
 use crate::ArrayV;
 use crate::enums::shape_dim::ShapeDim;
 use crate::kernels::bitmask::dispatch::iter_window_bits;
-use crate::traits::print::MAX_PREVIEW;
+use crate::traits::print::{MAX_PREVIEW, preview_len};
 use crate::traits::shape::Shape;
 use crate::{Array, Bitmask, BitmaskVT, BooleanArray};
 
@@ -324,14 +324,14 @@ impl<'a> Display for BitmaskV<'a> {
             len, offset, set, unset
         )?;
 
-        let limit = len.min(MAX_PREVIEW);
+        let limit = preview_len(f, len, MAX_PREVIEW);
         write!(f, "  ")?;
         for i in 0..limit {
             let symbol = if self.get(i) { '1' } else { '.' };
             write!(f, "{symbol}")?;
         }
-        if len > MAX_PREVIEW {
-            write!(f, "... ({} more bits)", len - MAX_PREVIEW)?;
+        if limit < len {
+            write!(f, "... ({} more bits)", len - limit)?;
         }
         writeln!(f)?;
 

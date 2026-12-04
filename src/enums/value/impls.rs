@@ -16,6 +16,7 @@ use super::Value;
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 use crate::traits::concatenate::Concatenate;
+use crate::traits::print::nested_text;
 use crate::traits::shape::Shape;
 use crate::{BooleanArray, FloatArray, IntegerArray, StringArray, Table};
 use std::fmt::{self, Display, Formatter};
@@ -90,7 +91,7 @@ impl Display for Value {
             writeln!(f, "{header}")?;
             for (i, value) in elems.iter().enumerate() {
                 writeln!(f, "  ├─ .{i}")?;
-                for line in format!("{value}").lines() {
+                for line in nested_text(f, value).lines() {
                     writeln!(f, "    │ {line}")?;
                 }
             }
@@ -99,52 +100,52 @@ impl Display for Value {
 
         match self {
             #[cfg(feature = "scalar_type")]
-            Scalar(s) => write!(f, "{s}"),
-            Array(a) => write!(f, "{a}"),
+            Scalar(s) => Display::fmt(s, f),
+            Array(a) => Display::fmt(a, f),
             #[cfg(feature = "views")]
-            ArrayView(v) => write!(f, "{v}"),
-            FieldArray(fa) => write!(f, "{fa}"),
-            Table(t) => write!(f, "{t}"),
+            ArrayView(v) => Display::fmt(v, f),
+            FieldArray(fa) => Display::fmt(fa, f),
+            Table(t) => Display::fmt(t, f),
             #[cfg(feature = "views")]
-            TableView(tv) => write!(f, "{tv}"),
+            TableView(tv) => Display::fmt(tv, f),
             #[cfg(feature = "chunked")]
-            SuperArray(sa) => write!(f, "{sa}"),
+            SuperArray(sa) => Display::fmt(sa, f),
             #[cfg(all(feature = "chunked", feature = "views"))]
-            SuperArrayView(sav) => write!(f, "{sav}"),
+            SuperArrayView(sav) => Display::fmt(sav, f),
             #[cfg(feature = "chunked")]
-            SuperTable(st) => write!(f, "{st}"),
+            SuperTable(st) => Display::fmt(st, f),
             #[cfg(all(feature = "chunked", feature = "views"))]
-            SuperTableView(stv) => write!(f, "{stv}"),
+            SuperTableView(stv) => Display::fmt(stv, f),
             #[cfg(feature = "matrix")]
-            Matrix(m) => write!(f, "{m}"),
+            Matrix(m) => Display::fmt(m, f),
             #[cfg(all(feature = "matrix", feature = "views"))]
-            MatrixView(mv) => write!(f, "{mv}"),
+            MatrixView(mv) => Display::fmt(mv, f),
             #[cfg(feature = "ndarray")]
-            NdArray(nd) => write!(f, "{nd}"),
+            NdArray(nd) => Display::fmt(nd, f),
             #[cfg(all(feature = "ndarray", feature = "views"))]
-            NdArrayView(v) => write!(f, "{v}"),
+            NdArrayView(v) => Display::fmt(v, f),
             #[cfg(all(feature = "ndarray", feature = "chunked"))]
-            SuperNdArray(snd) => write!(f, "{snd}"),
+            SuperNdArray(snd) => Display::fmt(snd, f),
             #[cfg(all(feature = "ndarray", feature = "chunked", feature = "views"))]
-            SuperNdArrayView(v) => write!(f, "{v}"),
+            SuperNdArrayView(v) => Display::fmt(v, f),
             #[cfg(feature = "xarray")]
-            XArray(xa) => write!(f, "{xa}"),
+            XArray(xa) => Display::fmt(xa, f),
             #[cfg(feature = "cube")]
-            Cube(c) => write!(f, "{c}"),
+            Cube(c) => Display::fmt(c, f),
 
             VecValue(values) => {
                 writeln!(f, "Vec [{} values]", values.len())?;
                 for (i, value) in values.iter().enumerate() {
                     writeln!(f, "  ├─ [{i}]")?;
-                    for line in format!("{value}").lines() {
+                    for line in nested_text(f, value).lines() {
                         writeln!(f, "    │ {line}")?;
                     }
                 }
                 Ok(())
             }
 
-            BoxValue(value) => write!(f, "{value}"),
-            ArcValue(value) => write!(f, "{value}"),
+            BoxValue(value) => Display::fmt(value, f),
+            ArcValue(value) => Display::fmt(value, f),
 
             Tuple2(t) => render_seq(f, "Tuple2", &[&t.0, &t.1]),
             Tuple3(t) => render_seq(f, "Tuple3", &[&t.0, &t.1, &t.2]),

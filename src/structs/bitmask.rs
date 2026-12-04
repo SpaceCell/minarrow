@@ -36,6 +36,7 @@ use crate::kernels::bitmask::dispatch::iter_window_bits;
 #[cfg(feature = "lbuffer")]
 use crate::structs::lbuffer::LBufferV;
 use crate::traits::concatenate::Concatenate;
+use crate::traits::print::preview_len;
 use crate::traits::shape::Shape;
 use crate::{BitmaskV, Buffer, Length, Offset};
 #[cfg(feature = "lbuffer")]
@@ -1287,7 +1288,8 @@ impl Display for Bitmask {
         const MAX_PREVIEW: usize = 64;
         write!(f, "[")?;
 
-        for i in 0..usize::min(len, MAX_PREVIEW) {
+        let shown = preview_len(f, len, MAX_PREVIEW);
+        for i in 0..shown {
             if i > 0 {
                 write!(f, " ")?;
             }
@@ -1302,7 +1304,7 @@ impl Display for Bitmask {
             )?;
         }
 
-        if len > MAX_PREVIEW {
+        if shown < len {
             write!(f, " … ({} total)", len)?;
         }
 

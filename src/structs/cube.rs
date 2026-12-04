@@ -51,7 +51,7 @@ use crate::TableV;
 use crate::aliases::CubeV;
 use crate::enums::{error::MinarrowError, shape_dim::ShapeDim};
 use crate::ffi::arrow_dtype::ArrowType;
-use crate::traits::{concatenate::Concatenate, shape::Shape};
+use crate::traits::{concatenate::Concatenate, print::nested_text, shape::Shape};
 use crate::{Field, Table};
 
 // Global counter for unnamed cube instances
@@ -633,7 +633,7 @@ impl Display for Cube {
         for (i, table) in self.tables.iter().enumerate() {
             writeln!(f, "  ├─ Table {i}: \"{}\" [{} rows]", table.name, table.n_rows)?;
             let indent = "    │ ";
-            for line in format!("{table}").lines() {
+            for line in nested_text(f, table).lines() {
                 writeln!(f, "{indent}{line}")?;
             }
         }

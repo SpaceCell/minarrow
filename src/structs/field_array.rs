@@ -569,7 +569,7 @@ fn format_field_array_with_timezone(
     field_array: &FieldArray,
     timezone: &str,
 ) -> std::fmt::Result {
-    use crate::traits::print::{MAX_PREVIEW, format_datetime_value};
+    use crate::traits::print::{MAX_PREVIEW, format_datetime_value, preview_len};
     use crate::{Array, TemporalArray};
 
     // Time zone conversion requires the `time` crate.
@@ -595,13 +595,14 @@ fn format_field_array_with_timezone(
         )?;
 
         write!(f, "[")?;
-        for i in 0..usize::min(len, MAX_PREVIEW) {
+        let shown = preview_len(f, len, MAX_PREVIEW);
+        for i in 0..shown {
             if i > 0 {
                 write!(f, ", ")?;
             }
             write!(f, "{}", format_datetime_value(dt.as_ref(), i))?;
         }
-        if len > MAX_PREVIEW {
+        if shown < len {
             write!(f, ", ...")?;
         }
         writeln!(f, "]")
@@ -616,13 +617,14 @@ fn format_field_array_with_timezone(
         )?;
 
         write!(f, "[")?;
-        for i in 0..usize::min(len, MAX_PREVIEW) {
+        let shown = preview_len(f, len, MAX_PREVIEW);
+        for i in 0..shown {
             if i > 0 {
                 write!(f, ", ")?;
             }
             write!(f, "{}", format_datetime_value(dt.as_ref(), i))?;
         }
-        if len > MAX_PREVIEW {
+        if shown < len {
             write!(f, ", ...")?;
         }
         writeln!(f, "]")

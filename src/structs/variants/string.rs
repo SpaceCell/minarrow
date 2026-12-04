@@ -54,7 +54,7 @@ use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 use crate::traits::concatenate::Concatenate;
 use crate::traits::masked_array::MaskedArray;
-use crate::traits::print::MAX_PREVIEW;
+use crate::traits::print::{MAX_PREVIEW, preview_len};
 use crate::traits::shape::Shape;
 use crate::traits::type_unions::Integer;
 use crate::utils::validate_null_mask_len;
@@ -1581,7 +1581,8 @@ where
 
         write!(f, "[")?;
 
-        for i in 0..usize::min(len, MAX_PREVIEW) {
+        let shown = preview_len(f, len, MAX_PREVIEW);
+        for i in 0..shown {
             if i > 0 {
                 write!(f, ", ")?;
             }
@@ -1592,7 +1593,7 @@ where
             }
         }
 
-        if len > MAX_PREVIEW {
+        if shown < len {
             write!(f, ", … ({} total)", len)?;
         }
 

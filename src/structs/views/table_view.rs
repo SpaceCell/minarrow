@@ -69,7 +69,7 @@ use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 use crate::traits::concatenate::Concatenate;
 use crate::traits::print::{
-    MAX_PREVIEW, print_ellipsis_row, print_header_row, print_rule, value_to_string,
+    preview_rows, print_ellipsis_row, print_header_row, print_rule, value_to_string,
 };
 #[cfg(feature = "select")]
 use crate::traits::selection::{ColumnSelection, DataSelector, FieldSelector, RowSelection};
@@ -586,13 +586,7 @@ impl Display for TableV {
         }
 
         // Determine which rows to display
-        let row_indices: Vec<usize> = if n_rows <= MAX_PREVIEW {
-            (0..n_rows).collect()
-        } else {
-            let mut idx = (0..10).collect::<Vec<_>>();
-            idx.extend((n_rows - 10)..n_rows);
-            idx
-        };
+        let row_indices = preview_rows(f, n_rows);
 
         // Build column headers and track widths
         let mut headers: Vec<String> = Vec::with_capacity(n_cols);
@@ -654,7 +648,7 @@ impl Display for TableV {
                 write!(f, " {val:^w$} |", val = cell, w = widths[col_idx])?;
             }
             writeln!(f)?;
-            if i == 9 && n_rows > MAX_PREVIEW {
+            if i == 9 && row_indices.len() < n_rows {
                 print_ellipsis_row(f, idx_width, &widths)?;
             }
         }
