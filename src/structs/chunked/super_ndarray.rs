@@ -39,6 +39,7 @@ use crate::structs::ndarray::NdArray;
 use crate::traits::concatenate::Concatenate;
 use crate::traits::consolidate::Consolidate;
 use crate::traits::shape::Shape;
+use crate::traits::print::nested_text;
 use crate::traits::type_unions::Float;
 use crate::structs::ndarray::NdArrayIter;
 #[cfg(feature = "views")]
@@ -912,7 +913,7 @@ impl<T: Float + Display> Display for SuperNdArray<T> {
         for (i, batch) in self.batches.iter().enumerate() {
             writeln!(f, "  ├─ Batch {i}: {} elements", batch.len())?;
             let indent = "    │ ";
-            for line in format!("{batch}").lines() {
+            for line in nested_text(f, batch).lines() {
                 writeln!(f, "{indent}{line}")?;
             }
         }

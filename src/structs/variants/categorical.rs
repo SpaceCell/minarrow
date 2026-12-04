@@ -48,6 +48,7 @@ use crate::enums::shape_dim::ShapeDim;
 use crate::structs::dictionary::Dictionary;
 use crate::traits::concatenate::Concatenate;
 use crate::traits::shape::Shape;
+use crate::traits::print::preview_len;
 use crate::traits::type_unions::Integer;
 use crate::utils::validate_null_mask_len;
 use crate::{
@@ -1677,7 +1678,8 @@ where
 
         const MAX_PREVIEW: usize = 25;
         write!(f, "[")?;
-        for i in 0..usize::min(len, MAX_PREVIEW) {
+        let shown = preview_len(f, len, MAX_PREVIEW);
+        for i in 0..shown {
             if i > 0 {
                 write!(f, ", ")?;
             }
@@ -1686,7 +1688,7 @@ where
                 None => write!(f, "null")?,
             }
         }
-        if len > MAX_PREVIEW {
+        if shown < len {
             write!(f, ", … ({} total)", len)?;
         }
         write!(f, "]")

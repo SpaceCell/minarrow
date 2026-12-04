@@ -49,7 +49,7 @@ use std::sync::OnceLock;
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 use crate::traits::concatenate::Concatenate;
-use crate::traits::print::MAX_PREVIEW;
+use crate::traits::print::{MAX_PREVIEW, nested_text, preview_len};
 #[cfg(feature = "select")]
 use crate::traits::selection::{DataSelector, RowSelection};
 #[cfg(feature = "select")]
@@ -1900,7 +1900,7 @@ impl Debug for ArrayV {
 impl Display for ArrayV {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         let nulls = self.null_count();
-        let head_len = self.len.min(MAX_PREVIEW);
+        let head_len = preview_len(f, self.len, MAX_PREVIEW);
 
         writeln!(
             f,
@@ -1911,12 +1911,12 @@ impl Display for ArrayV {
         // Delegate to the inner array's Display by formatting a slice of it
         let sliced_array = self.array.slice_clone(self.offset, head_len);
 
-        for line in format!("{}", sliced_array).lines() {
+        for line in nested_text(f, &sliced_array).lines() {
             writeln!(f, "  {line}")?;
         }
 
-        if self.len > MAX_PREVIEW {
-            writeln!(f, "  ... ({} more rows)", self.len - MAX_PREVIEW)?;
+        if head_len < self.len {
+            writeln!(f, "  ... ({} more rows)", self.len - head_len)?;
         }
 
         Ok(())

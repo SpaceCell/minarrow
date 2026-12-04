@@ -452,7 +452,7 @@ where
     T: Integer + Display,
 {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        use crate::traits::print::{MAX_PREVIEW, format_datetime_value};
+        use crate::traits::print::{MAX_PREVIEW, format_datetime_value, preview_len};
 
         let len = self.len();
         let nulls = self.null_count();
@@ -465,14 +465,15 @@ where
         )?;
 
         write!(f, "[")?;
-        for i in 0..usize::min(len, MAX_PREVIEW) {
+        let shown = preview_len(f, len, MAX_PREVIEW);
+        for i in 0..shown {
             if i > 0 {
                 write!(f, ", ")?;
             }
             write!(f, "{}", format_datetime_value(self, i))?;
         }
 
-        if len > MAX_PREVIEW {
+        if shown < len {
             write!(f, ", … ({} total)", len)?;
         }
 

@@ -47,6 +47,7 @@ use crate::traits::concatenate::Concatenate;
 #[cfg(feature = "select")]
 use crate::traits::selection::{AxisSelection, DataSelector, RowSelection};
 use crate::traits::consolidate::Consolidate;
+use crate::traits::print::nested_text;
 use crate::traits::shape::Shape;
 use crate::traits::type_unions::Float;
 use crate::Vec64;
@@ -455,7 +456,7 @@ impl<T: Float + Display> Display for SuperNdArrayV<T> {
         for (i, slice) in self.slices.iter().enumerate() {
             writeln!(f, "  ├─ Slice {i}: {} elements", slice.len())?;
             let indent = "    │ ";
-            for line in format!("{slice}").lines() {
+            for line in nested_text(f, slice).lines() {
                 writeln!(f, "{indent}{line}")?;
             }
         }

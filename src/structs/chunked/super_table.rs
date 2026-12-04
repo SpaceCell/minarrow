@@ -59,6 +59,7 @@ use crate::structs::table::Table;
 use crate::traits::byte_size::ByteSize;
 use crate::traits::concatenate::Concatenate;
 use crate::traits::consolidate::Consolidate;
+use crate::traits::print::nested_text;
 use crate::traits::shape::Shape;
 #[cfg(feature = "views")]
 use crate::{SuperTableV, TableV};
@@ -1016,7 +1017,7 @@ impl Display for SuperTable {
                     "{indent}Col {col_idx}: \"{}\" (dtype: {}, nulls: {})",
                     col.field.name, col.field.dtype, col.null_count
                 )?;
-                for line in format!("{}", col.array).lines() {
+                for line in nested_text(f, &col.array).lines() {
                     writeln!(f, "{indent}  {line}")?;
                 }
             }

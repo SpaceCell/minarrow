@@ -50,7 +50,7 @@ use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 use crate::structs::views::bitmask_view::BitmaskV;
 use crate::traits::concatenate::Concatenate;
-use crate::traits::print::MAX_PREVIEW;
+use crate::traits::print::{MAX_PREVIEW, preview_len};
 use crate::traits::shape::Shape;
 use crate::{Array, ArrayV, FieldArray, MaskedArray, NumericArray};
 
@@ -468,7 +468,7 @@ impl Display for NumericArrayV {
             self.null_count()
         )?;
 
-        let max = self.len().min(MAX_PREVIEW);
+        let max = preview_len(f, self.len(), MAX_PREVIEW);
         for i in 0..max {
             match self.get_f64(i) {
                 Some(v) => writeln!(f, "  {v}")?,
@@ -476,8 +476,8 @@ impl Display for NumericArrayV {
             }
         }
 
-        if self.len() > MAX_PREVIEW {
-            writeln!(f, "  ... ({} more)", self.len() - MAX_PREVIEW)?;
+        if max < self.len() {
+            writeln!(f, "  ... ({} more)", self.len() - max)?;
         }
 
         Ok(())

@@ -55,7 +55,7 @@ use crate::{
     StringArray, SuperArray, TextArray, TextArrayV,
     enums::error::MinarrowError,
     enums::shape_dim::ShapeDim,
-    traits::{concatenate::Concatenate, consolidate::Consolidate, shape::Shape},
+    traits::{concatenate::Concatenate, consolidate::Consolidate, print::nested_text, shape::Shape},
 };
 #[cfg(feature = "datetime")]
 use crate::{TemporalArray, TemporalArrayV};
@@ -500,7 +500,7 @@ impl Display for SuperArrayV {
         for (i, slice) in self.slices.iter().enumerate() {
             writeln!(f, "  ├─ Slice {i}: {} rows", slice.len())?;
             let indent = "    │ ";
-            for line in format!("{slice}").lines() {
+            for line in nested_text(f, slice).lines() {
                 writeln!(f, "{indent}{line}")?;
             }
         }
