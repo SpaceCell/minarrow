@@ -661,11 +661,52 @@ impl_value_from!(Scalar: Scalar);
 impl TryFrom<Value> for Scalar {
     type Error = MinarrowError;
 
-    /// Takes the scalar carried by `Value::Scalar`, unwrapping the recursive
-    /// `BoxValue` and `ArcValue` wrappers first.
+    /// Converts a scalar or a supported single-element container to a scalar.
+    ///
+    /// Supports arrays, field arrays, tables, matrices, n-dimensional arrays,
+    /// labelled arrays and cubes, including views and chunked forms where
+    /// available. Recursively unwraps `Value::BoxValue` and `Value::ArcValue`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MinarrowError::TypeError` for unsupported variants and
+    /// propagates errors from container conversions.
     fn try_from(v: Value) -> Result<Self, Self::Error> {
         match v {
             Value::Scalar(s) => Ok(s),
+            Value::Array(array) => Scalar::try_from(Arc::unwrap_or_clone(array)),
+            Value::FieldArray(field_array) => {
+                Scalar::try_from(Arc::unwrap_or_clone(field_array).array)
+            }
+            Value::Table(table) => Scalar::try_from(Arc::unwrap_or_clone(table)),
+            #[cfg(feature = "views")]
+            Value::ArrayView(view) => Scalar::try_from(Arc::unwrap_or_clone(view)),
+            #[cfg(feature = "views")]
+            Value::TableView(view) => Scalar::try_from(Arc::unwrap_or_clone(view)),
+            #[cfg(feature = "chunked")]
+            Value::SuperArray(array) => Scalar::try_from(Arc::unwrap_or_clone(array)),
+            #[cfg(feature = "chunked")]
+            Value::SuperTable(table) => Scalar::try_from(Arc::unwrap_or_clone(table)),
+            #[cfg(all(feature = "chunked", feature = "views"))]
+            Value::SuperArrayView(view) => Scalar::try_from(Arc::unwrap_or_clone(view)),
+            #[cfg(all(feature = "chunked", feature = "views"))]
+            Value::SuperTableView(view) => Scalar::try_from(Arc::unwrap_or_clone(view)),
+            #[cfg(feature = "matrix")]
+            Value::Matrix(matrix) => Scalar::try_from(Arc::unwrap_or_clone(matrix)),
+            #[cfg(feature = "ndarray")]
+            Value::NdArray(array) => Scalar::try_from(Arc::unwrap_or_clone(array)),
+            #[cfg(feature = "xarray")]
+            Value::XArray(array) => Scalar::try_from(Arc::unwrap_or_clone(array)),
+            #[cfg(feature = "cube")]
+            Value::Cube(cube) => Scalar::try_from(Arc::unwrap_or_clone(cube)),
+            #[cfg(all(feature = "matrix", feature = "views"))]
+            Value::MatrixView(view) => Scalar::try_from(Arc::unwrap_or_clone(view)),
+            #[cfg(all(feature = "ndarray", feature = "views"))]
+            Value::NdArrayView(view) => Scalar::try_from(Arc::unwrap_or_clone(view)),
+            #[cfg(all(feature = "ndarray", feature = "chunked"))]
+            Value::SuperNdArray(array) => Scalar::try_from(Arc::unwrap_or_clone(array)),
+            #[cfg(all(feature = "ndarray", feature = "chunked", feature = "views"))]
+            Value::SuperNdArrayView(view) => Scalar::try_from(Arc::unwrap_or_clone(view)),
             Value::BoxValue(inner) => Scalar::try_from(*inner),
             Value::ArcValue(inner) => {
                 Scalar::try_from(Arc::try_unwrap(inner).unwrap_or_else(|arc| (*arc).clone()))

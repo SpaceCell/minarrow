@@ -564,6 +564,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    #[cfg(feature = "scalar_type")]
+    use crate::enums::error::MinarrowError;
     use crate::{
         Array, ArrayV, ArrowType, Field, FieldArray, IntegerArray, MaskedArray, NumericArray, Table,
     };
@@ -908,5 +910,137 @@ mod tests {
             let extracted = Array::try_from(value).unwrap();
             assert_eq!(extracted, arr);
         }
+    }
+
+    #[cfg(feature = "scalar_type")]
+    fn one_cell_table(value: i64) -> Table {
+        Table::new("t", Some(vec![FieldArray::from_arr("v", int_array(&[value]))]))
+    }
+
+    #[cfg(feature = "scalar_type")]
+    fn int_array(values: &[i64]) -> Array {
+        Array::from_int64(IntegerArray::<i64>::from_slice(values))
+    }
+
+    #[cfg(feature = "scalar_type")]
+    #[test]
+    fn single_cell_values_convert_to_scalars() {
+        let cases = vec![
+            Value::Scalar(Scalar::Int64(1)),
+            Value::Array(Arc::new(int_array(&[1]))),
+            Value::FieldArray(Arc::new(FieldArray::from_arr("v", int_array(&[1])))),
+            Value::Table(Arc::new(one_cell_table(1))),
+            Value::BoxValue(Box::new(Value::Array(Arc::new(int_array(&[1]))))),
+            Value::ArcValue(Arc::new(Value::Table(Arc::new(one_cell_table(1))))),
+        ];
+        for value in cases {
+            assert_eq!(Scalar::try_from(value).unwrap(), Scalar::Int64(1));
+        }
+    }
+
+    #[cfg(all(feature = "scalar_type", feature = "views"))]
+    #[test]
+    fn single_cell_views_convert_to_scalars() {
+        let array_view = Value::ArrayView(Arc::new(ArrayV::new(int_array(&[0, 1]), 1, 1)));
+        let table_view = Value::TableView(Arc::new(one_cell_table(1).slice(0, 1)));
+        assert_eq!(Scalar::try_from(array_view).unwrap(), Scalar::Int64(1));
+        assert_eq!(Scalar::try_from(table_view).unwrap(), Scalar::Int64(1));
+    }
+
+    #[cfg(all(feature = "scalar_type", feature = "chunked"))]
+    #[test]
+    fn single_cell_chunked_values_convert_to_scalars() {
+        let super_array = Value::SuperArray(Arc::new(SuperArray::from_arrays(vec![int_array(&[1])])));
+        let super_table = Value::SuperTable(Arc::new(SuperTable::from_batches(
+            vec![Arc::new(one_cell_table(1))],
+            None,
+        )));
+        assert_eq!(Scalar::try_from(super_array).unwrap(), Scalar::Int64(1));
+        assert_eq!(Scalar::try_from(super_table).unwrap(), Scalar::Int64(1));
+    }
+
+    #[cfg(all(feature = "scalar_type", feature = "chunked", feature = "views"))]
+    #[test]
+    fn single_cell_chunked_views_convert_to_scalars() {
+        let chunked = SuperArray::from_arrays(vec![int_array(&[0]), int_array(&[1])]);
+        let super_array_view = Value::SuperArrayView(Arc::new(chunked.slice(1, 1)));
+        let batches = vec![Arc::new(one_cell_table(0)), Arc::new(one_cell_table(1))];
+        let super_table_view =
+            Value::SuperTableView(Arc::new(SuperTable::from_batches(batches, None).view(1, 1)));
+        assert_eq!(Scalar::try_from(super_array_view).unwrap(), Scalar::Int64(1));
+        assert_eq!(Scalar::try_from(super_table_view).unwrap(), Scalar::Int64(1));
+    }
+
+    #[cfg(all(
+        feature = "scalar_type",
+        feature = "matrix",
+        feature = "xarray",
+        feature = "cube"
+    ))]
+    #[test]
+    fn single_cell_numeric_containers_convert_to_scalars() {
+        let matrix = Value::Matrix(Arc::new(Matrix::fill(1, 1, 1.0, None::<String>)));
+        let ndarray = Value::NdArray(Arc::new(NdArray::from_slice(&[1.0], &[1])));
+        let xarray = Value::XArray(Arc::new(XArray::new(
+            NdArray::from_slice(&[1.0], &[1]),
+            &["time"],
+        )));
+        assert_eq!(Scalar::try_from(matrix).unwrap(), Scalar::Float64(1.0));
+        assert_eq!(Scalar::try_from(ndarray).unwrap(), Scalar::Float64(1.0));
+        assert_eq!(Scalar::try_from(xarray).unwrap(), Scalar::Float64(1.0));
+
+        let cube = Cube::from_tables(vec![one_cell_table(1)], "c".to_string(), None);
+        assert_eq!(Scalar::try_from(Value::Cube(Arc::new(cube))).unwrap(), Scalar::Int64(1));
+    }
+
+    #[cfg(all(
+        feature = "scalar_type",
+        feature = "matrix",
+        feature = "ndarray",
+        feature = "chunked",
+        feature = "views"
+    ))]
+    #[test]
+    fn single_cell_numeric_views_convert_to_scalars() {
+        let matrix = Matrix::fill(2, 1, 1.0, None::<String>);
+        let matrix_view = Value::MatrixView(Arc::new(MatrixV::from_matrix(matrix, 1, 1)));
+        let ndarray = NdArray::from_slice(&[1.0], &[1]);
+        let ndarray_view = Value::NdArrayView(Arc::new(NdArrayV::from_ndarray(ndarray)));
+        let batches = vec![NdArray::from_slice(&[0.0], &[1]), NdArray::from_slice(&[1.0], &[1])];
+        let chunked = SuperNdArray::from_batches(batches, "s");
+        let super_ndarray_view = Value::SuperNdArrayView(Arc::new(chunked.slice(1, 1)));
+        let super_ndarray = Value::SuperNdArray(Arc::new(SuperNdArray::from_batches(
+            vec![NdArray::from_slice(&[1.0], &[1])],
+            "s",
+        )));
+        for value in [matrix_view, ndarray_view, super_ndarray, super_ndarray_view] {
+            assert_eq!(Scalar::try_from(value).unwrap(), Scalar::Float64(1.0));
+        }
+    }
+
+    #[cfg(feature = "scalar_type")]
+    #[test]
+    fn several_cell_values_fail_to_convert() {
+        let cases = vec![
+            Value::Array(Arc::new(int_array(&[1, 2]))),
+            Value::Table(Arc::new(Table::new(
+                "t",
+                Some(vec![FieldArray::from_arr("v", int_array(&[1, 2]))]),
+            ))),
+            Value::BoxValue(Box::new(Value::Array(Arc::new(int_array(&[])))))
+        ];
+        for value in cases {
+            assert!(matches!(Scalar::try_from(value), Err(MinarrowError::TypeError { .. })));
+        }
+    }
+
+    #[cfg(feature = "scalar_type")]
+    #[test]
+    fn other_variants_fail_to_convert() {
+        let value = Value::VecValue(Arc::new(vec![Value::Scalar(Scalar::Int64(1))]));
+        let Err(MinarrowError::TypeError { message, .. }) = Scalar::try_from(value) else {
+            panic!("a vector of values does not convert to a scalar");
+        };
+        assert_eq!(message.as_deref(), Some("Value::VecValue does not convert to Scalar"));
     }
 }
