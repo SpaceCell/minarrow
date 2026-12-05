@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - `DatetimeArray` holds its temporal type in `dtype: Dt`, replacing the more limited `time_unit` field.
     - The `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` macros received a `Dt` argument in place of a `TimeUnit`.
 
+## Added
+* Added substring search for string and categorical windows through
+  `kernels::string::{contains_str, contains_dict}`. Both kernels support
+  case-insensitive matching, return `false` for null rows and match every
+  non-null row when the pattern is empty.
+
 ## Bugfixes
 * `ArrayV` equality involving cached nulls. Identical windows previously compared unequal when (only) one had computed its cached null count.
 * `Bitmask::extend` length handling has been corrected for appended bits, which applies to null masks in `SuperArrayV` consolidation.

@@ -45,6 +45,9 @@ use regex::Regex;
 
 use crate::enums::error::KernelError;
 use crate::utils::confirm_mask_capacity;
+#[cfg(feature = "memchr")]
+use memchr::memmem::Finder;
+use std::str::from_utf8_unchecked;
 
 /// Side for string padding operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -596,6 +599,293 @@ cat_cat_predicate!(ends_with_dict_dict, ends_with);
 dict_str_predicate!(contains_dict_str, contains);
 dict_str_predicate!(starts_with_dict_str, starts_with);
 dict_str_predicate!(ends_with_dict_str, ends_with);
+
+// Single-pattern containment
+
+/// Target source byte count for a block of whole rows.
+const FOLD_BLOCK_BYTES: usize = 1 << 16;
+
+/// Builds a reusable search for the first byte offset of `pattern`.
+///
+/// Callers must supply valid UTF-8 haystacks because the `str::find` backend
+/// converts them to `&str` without validation.
+fn substring_finder(pattern: &str) -> impl Fn(&[u8]) -> Option<usize> + '_ {
+    #[cfg(feature = "memchr")]
+    {
+        let finder = Finder::new(pattern.as_bytes());
+        move |haystack: &[u8]| finder.find(haystack)
+    }
+    #[cfg(not(feature = "memchr"))]
+    {
+        // SAFETY: Callers pass complete UTF-8 rows or concatenations of them.
+        move |haystack: &[u8]| unsafe { from_utf8_unchecked(haystack) }.find(pattern)
+    }
+}
+
+/// Appends the UTF-8 encoding of the per-character lowercase mapping of `s`.
+/// The resulting byte length can differ from that of `s`.
+#[inline]
+fn fold_lowercase_into(s: &str, out: &mut Vec<u8>) {
+    if s.is_ascii() {
+        out.extend(s.bytes().map(|b| b.to_ascii_lowercase()));
+    } else {
+        let mut buf = [0u8; 4];
+        for c in s.chars().flat_map(char::to_lowercase) {
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+        }
+    }
+}
+
+/// Sets bits for valid rows containing a complete match of a non-empty pattern.
+///
+/// `offsets` contains one byte offset per row and a terminal offset. The
+/// offsets are nondecreasing and delimit UTF-8 rows in `data`. The optional
+/// validity mask and output buffer must cover all rows starting at
+/// `mask_start` and `out_start`, respectively.
+fn mark_matching_rows<T: Integer>(
+    data: &[u8],
+    offsets: &[T],
+    pattern_len: usize,
+    find: &impl Fn(&[u8]) -> Option<usize>,
+    null_mask: Option<&Bitmask>,
+    mask_start: usize,
+    out: &mut Bitmask,
+    out_start: usize,
+) {
+    let n = offsets.len() - 1;
+    let end = offsets[n].to_usize();
+    let mut pos = offsets[0].to_usize();
+    let mut row = 0;
+    while pos < end {
+        let Some(rel) = find(&data[pos..end]) else {
+            break;
+        };
+        let hit = pos + rel;
+
+        // Exponentially bound the search for the first offset greater than
+        // `hit`. This skips duplicate offsets from empty rows.
+        let mut lo = row + 1;
+        let mut hi = lo;
+        let mut step = 1;
+        while hi < n && offsets[hi].to_usize() <= hit {
+            lo = hi + 1;
+            hi = (hi + step).min(n);
+            step <<= 1;
+        }
+        let first_past = lo + offsets[lo..hi].partition_point(|o| (*o).to_usize() <= hit);
+        row = first_past - 1;
+
+        let row_end = offsets[row + 1].to_usize();
+        // SAFETY: The terminal offset is greater than `hit`, so `row < n`.
+        // Both bit ranges cover all `n` rows.
+        let valid = null_mask.map_or(true, |m| unsafe { m.get_unchecked(mask_start + row) });
+        if valid && hit + pattern_len <= row_end {
+            unsafe { out.set_unchecked(out_start + row, true) };
+        }
+        pos = row_end;
+        row += 1;
+    }
+}
+
+/// Tests each row of a string window for a substring.
+///
+/// The result has one boolean per row and no null mask. Null rows yield
+/// `false`. An empty pattern matches every non-null row. A match must fit
+/// entirely within a single row.
+///
+/// With `case_insensitive` enabled, the search applies [`char::to_lowercase`]
+/// independently to each character in the row and pattern. Capital sigma
+/// (`Σ`) always maps to `σ`, and `ß` and `SS` remain distinct.
+///
+/// # Errors
+///
+/// Returns [`KernelError::OutOfBounds`] if the window exceeds the array bounds
+/// and [`KernelError::InvalidArguments`] if the validity mask capacity differs
+/// from the array length.
+pub fn contains_str<T: Integer>(
+    input: StringAVT<T>,
+    pattern: &str,
+    case_insensitive: bool,
+) -> Result<BooleanArray<()>, KernelError> {
+    let (arr, offset, len) = input;
+    if offset.checked_add(len).map_or(true, |end| end > arr.len()) {
+        return Err(KernelError::OutOfBounds(format!(
+            "offset {} + len {} exceeds array length {}",
+            offset,
+            len,
+            arr.len()
+        )));
+    }
+    let mask = arr.null_mask.as_ref();
+    confirm_mask_capacity(arr.len(), mask)?;
+
+    if pattern.is_empty() {
+        let out = match mask {
+            Some(m) => m.slice_clone(offset, len),
+            None => Bitmask::new_set_all(len, true),
+        };
+        return Ok(BooleanArray::new(out, None));
+    }
+
+    let mut out = Bitmask::new_set_all(len, false);
+    if len == 0 {
+        return Ok(BooleanArray::new(out, None));
+    }
+    let offsets = &arr.offsets[offset..offset + len + 1];
+
+    if !case_insensitive {
+        let find = substring_finder(pattern);
+        mark_matching_rows(
+            &arr.data,
+            offsets,
+            pattern.len(),
+            &find,
+            mask,
+            offset,
+            &mut out,
+            0,
+        );
+        return Ok(BooleanArray::new(out, None));
+    }
+
+    let mut folded_pattern = Vec::with_capacity(pattern.len());
+    fold_lowercase_into(pattern, &mut folded_pattern);
+    let folded_pattern = unsafe { from_utf8_unchecked(&folded_pattern) };
+    let find = substring_finder(folded_pattern);
+
+    // Reuse scratch space across blocks of whole rows. The final row can
+    // extend past the target byte count. ASCII lowercasing preserves byte
+    // lengths, so its offsets only need rebasing.
+    let mut scratch: Vec<u8> = Vec::with_capacity(FOLD_BLOCK_BYTES * 2);
+    let mut scratch_offsets: Vec<u64> = Vec::new();
+    let mut block_start = 0;
+    while block_start < len {
+        let start_byte = offsets[block_start].to_usize();
+        let block_end = block_start
+            + 1
+            + offsets[block_start + 1..len]
+                .partition_point(|o| (*o).to_usize() - start_byte < FOLD_BLOCK_BYTES);
+        let block = &arr.data[start_byte..offsets[block_end].to_usize()];
+
+        scratch.clear();
+        scratch_offsets.clear();
+        if block.is_ascii() {
+            scratch.extend(block.iter().map(u8::to_ascii_lowercase));
+            scratch_offsets.extend(
+                offsets[block_start..=block_end]
+                    .iter()
+                    .map(|o| ((*o).to_usize() - start_byte) as u64),
+            );
+        } else {
+            scratch_offsets.push(0);
+            for i in block_start..block_end {
+                let row = &arr.data[offsets[i].to_usize()..offsets[i + 1].to_usize()];
+                fold_lowercase_into(unsafe { from_utf8_unchecked(row) }, &mut scratch);
+                scratch_offsets.push(scratch.len() as u64);
+            }
+        }
+        mark_matching_rows(
+            &scratch,
+            &scratch_offsets,
+            folded_pattern.len(),
+            &find,
+            mask,
+            offset + block_start,
+            &mut out,
+            block_start,
+        );
+        block_start = block_end;
+    }
+    Ok(BooleanArray::new(out, None))
+}
+
+/// Tests each row of a categorical window for a substring in its dictionary value.
+///
+/// The result has one boolean per row and no null mask. Null rows yield
+/// `false`. An empty pattern matches every non-null row. Out-of-range codes
+/// are treated as empty strings, consistent with [`CategoricalArray::get_str`].
+/// For a non-empty pattern, the search caches one result per dictionary entry
+/// referenced by a non-null row in the window.
+///
+/// With `case_insensitive` enabled, the search uses the same per-character
+/// lowercase mapping as [`contains_str`].
+///
+/// # Errors
+///
+/// Returns [`KernelError::OutOfBounds`] if the window exceeds the array bounds
+/// and [`KernelError::InvalidArguments`] if the validity mask capacity differs
+/// from the array length.
+pub fn contains_dict<T: Integer>(
+    input: CategoricalAVT<T>,
+    pattern: &str,
+    case_insensitive: bool,
+) -> Result<BooleanArray<()>, KernelError> {
+    let (arr, offset, len) = input;
+    if offset.checked_add(len).map_or(true, |end| end > arr.data.len()) {
+        return Err(KernelError::OutOfBounds(format!(
+            "offset {} + len {} exceeds array length {}",
+            offset,
+            len,
+            arr.data.len()
+        )));
+    }
+    let mask = arr.null_mask.as_ref();
+    confirm_mask_capacity(arr.data.len(), mask)?;
+
+    if pattern.is_empty() {
+        let out = match mask {
+            Some(m) => m.slice_clone(offset, len),
+            None => Bitmask::new_set_all(len, true),
+        };
+        return Ok(BooleanArray::new(out, None));
+    }
+
+    let mut folded_pattern = Vec::new();
+    let pattern = if case_insensitive {
+        fold_lowercase_into(pattern, &mut folded_pattern);
+        unsafe { from_utf8_unchecked(&folded_pattern) }
+    } else {
+        pattern
+    };
+    let find = substring_finder(pattern);
+
+    let dict = arr.unique_values();
+    // Cache states are 0 (untested), 1 (no match) and 2 (match).
+    let mut entry_state = vec![0u8; dict.len()];
+    let mut scratch: Vec<u8> = Vec::new();
+    let codes = &arr.data[offset..offset + len];
+
+    let mut bytes = Vec64::<u8>::with_capacity((len + 7) / 8);
+    for (chunk_idx, chunk) in codes.chunks(8).enumerate() {
+        let mut byte = 0u8;
+        for (j, code) in chunk.iter().enumerate() {
+            let row = offset + chunk_idx * 8 + j;
+            let valid = mask.map_or(true, |m| unsafe { m.get_unchecked(row) });
+            if !valid {
+                continue;
+            }
+            let code = (*code).to_usize();
+            let Some(state) = entry_state.get_mut(code) else {
+                continue;
+            };
+            if *state == 0 {
+                let entry = unsafe { dict.get_unchecked(code) };
+                let found = if case_insensitive {
+                    scratch.clear();
+                    fold_lowercase_into(entry, &mut scratch);
+                    find(&scratch).is_some()
+                } else {
+                    find(entry.as_bytes()).is_some()
+                };
+                *state = if found { 2 } else { 1 };
+            }
+            byte |= ((*state == 2) as u8) << j;
+        }
+        bytes.push(byte);
+    }
+    let out = Bitmask::new(bytes, len);
+    Ok(BooleanArray::new(out, None))
+}
 
 // Regex match
 
@@ -3284,5 +3574,288 @@ mod tests {
         let mut a = str_array::<u32>(&["a", "SKIP", "b"]);
         a.null_mask = Some(bm(&[true, false, true]));
         assert_eq!(join_str((&a, 0, a.len()), ","), Some("a,b".to_owned()));
+    }
+
+    // --- Single-pattern containment
+
+    fn bools(arr: &BooleanArray<()>) -> Vec<bool> {
+        (0..arr.len()).map(|i| arr.data.get(i)).collect()
+    }
+
+    fn generated_rows(n: usize) -> Vec<String> {
+        const ALPHABET: [&str; 10] = ["a", "B", "b", "2", "0", "3", "é", "É", "ß", " "];
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        (0..n)
+            .map(|_| {
+                let row_len = (next() % 9) as usize;
+                (0..row_len)
+                    .map(|_| ALPHABET[(next() % ALPHABET.len() as u64) as usize])
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn lowercase(s: &str) -> String {
+        s.chars().flat_map(char::to_lowercase).collect()
+    }
+
+    #[test]
+    fn test_contains_str_window_offset() {
+        let a = str_array::<u32>(&["203", "x203", "12034", "999", "29998203", "20 3"]);
+        let out = contains_str((&a, 1, 4), "203", false).unwrap();
+        assert_eq!(out.len(), 4);
+        assert_eq!(bools(&out), vec![true, true, false, true]);
+        assert!(out.null_mask.is_none());
+    }
+
+    #[test]
+    fn test_contains_str_null_rows() {
+        let mut a = str_array::<u32>(&["abc", "abc", "xbc", "abc"]);
+        a.null_mask = Some(bm(&[true, false, true, false]));
+        let out = contains_str((&a, 0, a.len()), "ab", false).unwrap();
+        assert_eq!(bools(&out), vec![true, false, false, false]);
+        assert!(out.null_mask.is_none());
+
+        let out = contains_str((&a, 1, 3), "bc", true).unwrap();
+        assert_eq!(bools(&out), vec![false, true, false]);
+    }
+
+    #[test]
+    fn test_contains_str_empty_pattern() {
+        let mut a = str_array::<u32>(&["abc", "", "x", "y"]);
+        let out = contains_str((&a, 0, a.len()), "", false).unwrap();
+        assert_eq!(bools(&out), vec![true, true, true, true]);
+
+        a.null_mask = Some(bm(&[true, true, false, true]));
+        let out = contains_str((&a, 1, 3), "", true).unwrap();
+        assert_eq!(bools(&out), vec![true, false, true]);
+        assert!(out.null_mask.is_none());
+    }
+
+    #[test]
+    fn test_contains_str_empty_rows() {
+        let a = str_array::<u32>(&["", "", "a203", "", "203", ""]);
+        let out = contains_str((&a, 0, a.len()), "203", false).unwrap();
+        assert_eq!(bools(&out), vec![false, false, true, false, true, false]);
+    }
+
+    #[test]
+    fn test_contains_str_case_insensitive() {
+        let a = str_array::<u32>(&["Hello World", "WORLDS", "word", "ÉCOLE", "école", "Straße"]);
+        let out = contains_str((&a, 0, a.len()), "World", true).unwrap();
+        assert_eq!(bools(&out), vec![true, true, false, false, false, false]);
+
+        let out = contains_str((&a, 0, a.len()), "École", true).unwrap();
+        assert_eq!(bools(&out), vec![false, false, false, true, true, false]);
+
+        let out = contains_str((&a, 0, a.len()), "STRASSE", true).unwrap();
+        assert_eq!(bools(&out), vec![false; 6]);
+        let out = contains_str((&a, 0, a.len()), "STRAßE", true).unwrap();
+        assert_eq!(bools(&out), vec![false, false, false, false, false, true]);
+
+        let out = contains_str((&a, 0, a.len()), "World", false).unwrap();
+        assert_eq!(bools(&out), vec![true, false, false, false, false, false]);
+    }
+
+    #[test]
+    fn test_contains_str_multibyte() {
+        let a = str_array::<u32>(&["café", "naïve", "日本語", "abc"]);
+        let out = contains_str((&a, 0, a.len()), "é", false).unwrap();
+        assert_eq!(bools(&out), vec![true, false, false, false]);
+        let out = contains_str((&a, 0, a.len()), "本語", false).unwrap();
+        assert_eq!(bools(&out), vec![false, false, true, false]);
+    }
+
+    #[test]
+    fn test_contains_str_multibyte_pattern_across_rows() {
+        // Rows 0 and 1 form a boundary-spanning hit. Row 2 contains a complete match.
+        let a = str_array::<u32>(&["café", "abc", "xéa"]);
+        let out = contains_str((&a, 0, a.len()), "éa", false).unwrap();
+        assert_eq!(bools(&out), vec![false, false, true]);
+        let out = contains_str((&a, 0, a.len()), "ÉA", true).unwrap();
+        assert_eq!(bools(&out), vec![false, false, true]);
+    }
+
+    #[test]
+    fn test_contains_str_cross_row_matches_ignored() {
+        let a = str_array::<u32>(&["xa", "by", "ab", "aba", "20", "3"]);
+        let out = contains_str((&a, 0, a.len()), "ab", false).unwrap();
+        assert_eq!(bools(&out), vec![false, false, true, true, false, false]);
+        // The boundary-spanning hit starts before the match in row 3.
+        let out = contains_str((&a, 0, a.len()), "aba", false).unwrap();
+        assert_eq!(bools(&out), vec![false, false, false, true, false, false]);
+        let out = contains_str((&a, 0, a.len()), "203", false).unwrap();
+        assert_eq!(bools(&out), vec![false; 6]);
+    }
+
+    #[test]
+    fn test_contains_str_out_of_bounds() {
+        let a = str_array::<u32>(&["a", "b"]);
+        assert!(contains_str((&a, 1, 2), "a", false).is_err());
+    }
+
+    #[test]
+    fn test_contains_str_matches_row_loop() {
+        let rows = generated_rows(40_000);
+        let refs: Vec<&str> = rows.iter().map(|s| s.as_str()).collect();
+        let mut a = str_array::<u32>(&refs);
+        let nulls: Vec<bool> = (0..refs.len()).map(|i| i % 7 != 3).collect();
+        a.null_mask = Some(bm(&nulls));
+        let (offset, len) = (13, refs.len() - 29);
+        for pattern in ["a", "b2", "20", "203", "éb", "Éa", "ß", "a B", "bbb"] {
+            for case_insensitive in [false, true] {
+                let out = contains_str((&a, offset, len), pattern, case_insensitive).unwrap();
+                let folded = lowercase(pattern);
+                let expected: Vec<bool> = (offset..offset + len)
+                    .map(|i| {
+                        nulls[i]
+                            && if case_insensitive {
+                                lowercase(refs[i]).contains(folded.as_str())
+                            } else {
+                                refs[i].contains(pattern)
+                            }
+                    })
+                    .collect();
+                assert_eq!(bools(&out), expected, "pattern {pattern:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_contains_str_case_insensitive_ascii_blocks() {
+        // Rows span several fold blocks of ASCII text.
+        let rows: Vec<String> = (0..60_000)
+            .map(|i| format!("{} Item-{}", ["North", "SOUTH", "east"][i % 3], i * 7))
+            .collect();
+        let refs: Vec<&str> = rows.iter().map(|s| s.as_str()).collect();
+        let mut a = str_array::<u32>(&refs);
+        let nulls: Vec<bool> = (0..refs.len()).map(|i| i % 11 != 4).collect();
+        a.null_mask = Some(bm(&nulls));
+        let (offset, len) = (5, refs.len() - 9);
+        for pattern in ["ITEM-203", "south item-1", "h I", "east"] {
+            let out = contains_str((&a, offset, len), pattern, true).unwrap();
+            let folded = pattern.to_lowercase();
+            let expected: Vec<bool> = (offset..offset + len)
+                .map(|i| nulls[i] && refs[i].to_lowercase().contains(folded.as_str()))
+                .collect();
+            assert_eq!(bools(&out), expected, "pattern {pattern:?}");
+        }
+    }
+
+    #[cfg(feature = "large_string")]
+    #[test]
+    fn test_contains_str_string64() {
+        let mut a = str_array::<u64>(&["skip", "203", "x2034", "ab", "Ab203"]);
+        a.null_mask = Some(bm(&[true, true, true, true, false]));
+        let out = contains_str((&a, 1, 4), "203", false).unwrap();
+        assert_eq!(bools(&out), vec![true, true, false, false]);
+        let out = contains_str((&a, 1, 4), "AB", true).unwrap();
+        assert_eq!(bools(&out), vec![false, false, true, false]);
+    }
+
+    #[test]
+    fn test_contains_dict() {
+        let a = dict_array::<u32>(&["203", "x", "12034", "x", "203", "Y203"]);
+        let out = contains_dict((&a, 0, a.len()), "203", false).unwrap();
+        assert_eq!(bools(&out), vec![true, false, true, false, true, true]);
+        assert!(out.null_mask.is_none());
+    }
+
+    #[test]
+    fn test_contains_dict_window_offset() {
+        let a = dict_array::<u32>(&["skip", "apple", "pear", "apple", "grape"]);
+        let out = contains_dict((&a, 1, 3), "ap", false).unwrap();
+        assert_eq!(bools(&out), vec![true, false, true]);
+    }
+
+    #[test]
+    fn test_contains_dict_null_rows() {
+        let mut a = dict_array::<u32>(&["apple", "apple", "pear", "apple"]);
+        a.null_mask = Some(bm(&[true, false, true, false]));
+        let out = contains_dict((&a, 0, a.len()), "app", false).unwrap();
+        assert_eq!(bools(&out), vec![true, false, false, false]);
+        assert!(out.null_mask.is_none());
+    }
+
+    #[test]
+    fn test_contains_dict_empty_pattern() {
+        let mut a = dict_array::<u32>(&["a", "", "b", "c"]);
+        a.null_mask = Some(bm(&[true, true, false, true]));
+        let out = contains_dict((&a, 0, a.len()), "", false).unwrap();
+        assert_eq!(bools(&out), vec![true, true, false, true]);
+    }
+
+    #[test]
+    fn test_contains_dict_case_insensitive() {
+        let a = dict_array::<u32>(&["Hello", "HELLO", "help", "ÉCOLE", "école"]);
+        let out = contains_dict((&a, 0, a.len()), "hELLo", true).unwrap();
+        assert_eq!(bools(&out), vec![true, true, false, false, false]);
+        let out = contains_dict((&a, 0, a.len()), "écol", true).unwrap();
+        assert_eq!(bools(&out), vec![false, false, false, true, true]);
+        let out = contains_dict((&a, 0, a.len()), "écol", false).unwrap();
+        assert_eq!(bools(&out), vec![false, false, false, false, true]);
+    }
+
+    #[test]
+    fn test_contains_dict_out_of_bounds() {
+        let a = dict_array::<u32>(&["a", "b"]);
+        assert!(contains_dict((&a, 2, 1), "a", false).is_err());
+    }
+
+    #[test]
+    fn test_contains_dict_matches_row_loop() {
+        let rows = generated_rows(5_000);
+        let refs: Vec<&str> = rows.iter().map(|s| s.as_str()).collect();
+        let mut a = dict_array::<u32>(&refs);
+        let nulls: Vec<bool> = (0..refs.len()).map(|i| i % 5 != 1).collect();
+        a.null_mask = Some(bm(&nulls));
+        let (offset, len) = (7, refs.len() - 11);
+        for pattern in ["a", "b2", "203", "éb", "Éa", "ß"] {
+            for case_insensitive in [false, true] {
+                let out = contains_dict((&a, offset, len), pattern, case_insensitive).unwrap();
+                let folded = lowercase(pattern);
+                let expected: Vec<bool> = (offset..offset + len)
+                    .map(|i| {
+                        nulls[i]
+                            && if case_insensitive {
+                                lowercase(refs[i]).contains(folded.as_str())
+                            } else {
+                                refs[i].contains(pattern)
+                            }
+                    })
+                    .collect();
+                assert_eq!(bools(&out), expected, "pattern {pattern:?}");
+            }
+        }
+    }
+
+    #[cfg(feature = "default_categorical_8")]
+    #[test]
+    fn test_contains_dict_categorical8() {
+        let a = dict_array::<u8>(&["skip", "203", "x", "a2034"]);
+        let out = contains_dict((&a, 1, 3), "203", false).unwrap();
+        assert_eq!(bools(&out), vec![true, false, true]);
+    }
+
+    #[cfg(feature = "extended_categorical")]
+    #[test]
+    fn test_contains_dict_categorical16() {
+        let a = dict_array::<u16>(&["skip", "203", "x", "A2034"]);
+        let out = contains_dict((&a, 1, 3), "a203", true).unwrap();
+        assert_eq!(bools(&out), vec![false, false, true]);
+    }
+
+    #[cfg(feature = "extended_categorical")]
+    #[test]
+    fn test_contains_dict_categorical64() {
+        let a = dict_array::<u64>(&["skip", "203", "x", "a2034"]);
+        let out = contains_dict((&a, 1, 3), "203", false).unwrap();
+        assert_eq!(bools(&out), vec![true, false, true]);
     }
 }
