@@ -472,3 +472,7 @@ required-features = ["lbuffer"]
 name = "consolidate"
 harness = false
 required-features = ["chunked", "arena"]
+
+[[bench]]
+name = "contains"
+harness = false
