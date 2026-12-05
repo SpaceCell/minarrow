@@ -385,7 +385,7 @@ use crate::DatetimeOps;
 use crate::enums::time_units::TimePeriod;
 
 #[cfg(feature = "datetime_ops")]
-use time::Duration;
+use time::{Duration, Weekday};
 
 #[cfg(feature = "datetime_ops")]
 use crate::structs::variants::{boolean::BooleanArray, integer::IntegerArray};
@@ -647,6 +647,18 @@ impl DatetimeOps for TemporalArray {
             }
             TemporalArray::Datetime64(arr) => {
                 TemporalArray::Datetime64(Arc::new(arr.truncate(period)))
+            }
+            TemporalArray::Null => TemporalArray::Null,
+        }
+    }
+
+    fn truncate_week(&self, first_day: Option<Weekday>) -> Self {
+        match self {
+            TemporalArray::Datetime32(arr) => {
+                TemporalArray::Datetime32(Arc::new(arr.truncate_week(first_day)))
+            }
+            TemporalArray::Datetime64(arr) => {
+                TemporalArray::Datetime64(Arc::new(arr.truncate_week(first_day)))
             }
             TemporalArray::Null => TemporalArray::Null,
         }

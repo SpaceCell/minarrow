@@ -431,7 +431,7 @@ impl Display for TemporalArrayV {
 use crate::DatetimeOps;
 
 #[cfg(feature = "datetime_ops")]
-use time::Duration;
+use time::{Duration, Weekday};
 
 #[cfg(feature = "datetime_ops")]
 use crate::structs::variants::{boolean::BooleanArray, integer::IntegerArray};
@@ -667,6 +667,10 @@ impl DatetimeOps for TemporalArrayV {
     fn truncate<P: Into<TimePeriod>>(&self, period: P) -> Self {
         let period: TimePeriod = period.into();
         windowed_self_op_infallible!(self, truncate, period)
+    }
+
+    fn truncate_week(&self, first_day: Option<Weekday>) -> Self {
+        windowed_self_op_infallible!(self, truncate_week, first_day)
     }
 
     fn us(&self) -> Self {

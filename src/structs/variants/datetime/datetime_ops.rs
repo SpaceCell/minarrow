@@ -63,11 +63,12 @@
 //! Requires the `time` feature to be enabled.
 
 #[cfg(feature = "datetime_ops")]
-use time::Duration;
+use time::{Duration, Weekday};
 
 #[cfg(feature = "datetime_ops")]
 use crate::kernels::datetime::{
-    add_duration_into, add_months_into, diff_into, is_leap_year_into, truncate_into,
+    add_days_into, add_duration_into, add_months_into, diff_into, is_leap_year_into,
+    truncate_into, truncate_week_into,
 };
 #[cfg(feature = "datetime_ops")]
 use crate::{
@@ -258,9 +259,21 @@ impl<T: Integer + FromPrimitive> DatetimeOps for DatetimeArray<T> {
         self.add_duration(-duration)
     }
 
-    /// Adds a number of days to all datetime values.
+    /// Add calendar days using the local-time rules in [`add_days_into`].
     fn add_days(&self, days: i64) -> Result<Self, MinarrowError> {
-        self.add_duration(Duration::days(days))
+        let len = self.len();
+        let mut data = Vec64::from_slice(&self.data[..]);
+        let mut mask = match &self.null_mask {
+            Some(m) => m.clone(),
+            None => Bitmask::new_set_all(len, true),
+        };
+        add_days_into(self, 0, days, data.as_mut_slice(), Some(&mut mask))?;
+        let null_mask = if self.null_mask.is_some() || mask.has_cleared() {
+            Some(mask)
+        } else {
+            None
+        };
+        Ok(Self::from_vec64(data, null_mask, self.dtype.clone()))
     }
 
     /// Adds a number of months to all datetime values.
@@ -737,6 +750,27 @@ impl<T: Integer + FromPrimitive> DatetimeOps for DatetimeArray<T> {
         Self::from_vec64(data, null_mask, self.dtype.clone())
     }
 
+    /// Floor datetime values to 00:00 on the most recent `first_day`.
+    ///
+    /// `None` starts weeks on Monday, as in ISO 8601. For timestamps with a time zone,
+    /// a repeated local midnight resolves to its earlier occurrence and a skipped
+    /// local midnight resolves to the transition instant.
+    fn truncate_week(&self, first_day: Option<Weekday>) -> Self {
+        let len = self.len();
+        let mut data = Vec64::from_slice(&self.data[..]);
+        let mut mask = match &self.null_mask {
+            Some(m) => m.clone(),
+            None => Bitmask::new_set_all(len, true),
+        };
+        truncate_week_into(self, 0, first_day, data.as_mut_slice(), Some(&mut mask));
+        let null_mask = if self.null_mask.is_some() || mask.has_cleared() {
+            Some(mask)
+        } else {
+            None
+        };
+        Self::from_vec64(data, null_mask, self.dtype.clone())
+    }
+
     // Truncation Shorthand Methods
 
     /// Truncate to microsecond boundaries.
@@ -893,6 +927,112 @@ mod tests {
         assert_eq!(result.value(0), Some(86400));
         assert_eq!(result.value(1), Some(172800));
         assert_eq!(result.value(2), Some(259200));
+    }
+
+    #[test]
+    fn test_truncate_week_keeps_values_on_the_first_day_in_that_week() {
+        // Inputs are Monday and Sunday at midnight and Wednesday at noon (UTC).
+        let cases = [
+            (Weekday::Monday, 1_772_409_600, 1_772_409_600),
+            (Weekday::Sunday, 1_772_323_200, 1_772_323_200),
+            (Weekday::Wednesday, 1_772_625_600, 1_772_582_400),
+        ];
+        for (first_day, value, start) in cases {
+            let arr = DatetimeArray::<i64>::from_slice(&[value], Dt::Timestamp(TimeUnit::Seconds, None));
+            assert_eq!(arr.truncate_week(Some(first_day)).data[0], start, "{first_day}");
+        }
+    }
+
+    #[test]
+    fn test_truncate_week_moves_values_before_the_first_day_to_the_previous_week() {
+        // Each input is one second before the configured week boundary.
+        let cases = [
+            (Weekday::Monday, 1_772_409_599, 1_771_804_800),
+            (Weekday::Sunday, 1_772_323_199, 1_771_718_400),
+            (Weekday::Wednesday, 1_772_582_399, 1_771_977_600),
+        ];
+        for (first_day, value, start) in cases {
+            let arr = DatetimeArray::<i64>::from_slice(&[value], Dt::Timestamp(TimeUnit::Seconds, None));
+            assert_eq!(arr.truncate_week(Some(first_day)).data[0], start, "{first_day}");
+        }
+    }
+
+    #[test]
+    fn test_truncate_week_on_sunday_equals_week_truncation() {
+        let values = [-1i64, 0, 1_772_323_199, 1_772_323_200, 1_772_625_600];
+        let arr = DatetimeArray::<i64>::from_slice(&values, Dt::Timestamp(TimeUnit::Seconds, None));
+        assert_eq!(
+            &arr.truncate_week(Some(Weekday::Sunday)).data[..],
+            &arr.truncate(TimePeriod::Week).data[..]
+        );
+        let dates = DatetimeArray::<i32>::from_slice(&[20_513, 20_514], Dt::Date32);
+        // 2 March 2026 is epoch day 20514 and a Monday.
+        assert_eq!(&dates.truncate_week(Some(Weekday::Monday)).data[..], &[20_507, 20_514]);
+    }
+
+    #[test]
+    fn test_truncate_week_without_a_first_day_starts_on_monday() {
+        // The inputs are Sunday 1 March, Monday 2 March, and Sunday 8 March 2026.
+        let dates = DatetimeArray::<i32>::from_slice(&[20_513, 20_514, 20_520], Dt::Date32);
+        assert_eq!(&dates.truncate_week(None).data[..], &[20_507, 20_514, 20_514]);
+        assert_eq!(&dates.truncate_week(None).data[..], &dates.truncate_week(Some(Weekday::Monday)).data[..]);
+    }
+
+    #[test]
+    fn test_truncate_week_keeps_null_rows_null() {
+        let mut arr = DatetimeArray::<i64>::from_slice(
+            &[1_772_625_600, 1_772_625_600, 1_772_409_599],
+            Dt::Timestamp(TimeUnit::Seconds, None),
+        );
+        let mut mask = Bitmask::new_set_all(3, true);
+        mask.set(1, false);
+        arr.null_mask = Some(mask);
+
+        let result = arr.truncate_week(Some(Weekday::Monday));
+        assert_eq!(result.value(0), Some(1_772_409_600));
+        assert!(result.is_null(1));
+        assert_eq!(result.value(2), Some(1_771_804_800));
+    }
+
+    #[test]
+    fn test_add_days_without_time_zone_steps_exactly_24_hours() {
+        const MILLIS_PER_DAY: i64 = 86_400_000;
+        // The first two timestamps fall on DST transition dates in London and New York.
+        let values = [1_774_742_400_000i64, 1_793_505_600_000, 1_000];
+        let arr =
+            DatetimeArray::<i64>::from_slice(&values, Dt::Timestamp(TimeUnit::Milliseconds, None));
+        for days in [1i64, -1, 7, -7] {
+            let result = arr.add_days(days).unwrap();
+            for (i, value) in values.iter().enumerate() {
+                assert_eq!(result.data[i], value + days * MILLIS_PER_DAY, "row {i} plus {days} days");
+            }
+            assert!(result.null_mask.is_none());
+        }
+
+        let dates = DatetimeArray::<i32>::from_slice(&[20_000, 20_001], Dt::Date32);
+        assert_eq!(&dates.add_days(-3).unwrap().data[..], &[19_997, 19_998]);
+    }
+
+    #[test]
+    fn test_add_days_keeps_null_rows_null() {
+        let mut arr = DatetimeArray::<i64>::from_slice(
+            &[0, 86_400, 172_800],
+            Dt::Timestamp(TimeUnit::Seconds, None),
+        );
+        let mut mask = Bitmask::new_set_all(3, true);
+        mask.set(1, false);
+        arr.null_mask = Some(mask);
+
+        let result = arr.add_days(2).unwrap();
+        assert_eq!(result.value(0), Some(172_800));
+        assert!(result.is_null(1));
+        assert_eq!(result.value(2), Some(345_600));
+    }
+
+    #[test]
+    fn test_add_days_reports_overflow_of_the_day_count() {
+        let arr = DatetimeArray::<i64>::from_slice(&[0], Dt::Timestamp(TimeUnit::Nanoseconds, None));
+        assert!(arr.add_days(i64::MAX / 1_000).is_err());
     }
 
     #[test]
@@ -1821,12 +1961,11 @@ mod time_zone_tests {
     // 45 minutes, daylight saving of 30 minutes, transitions at midnight, the
     // seconds either side of each transition of 2026, and historical rules.
     //
-    // Truncation floors the wall time and reads it with the offset in force at
-    // the input. Where that offset is not in force at the start of the period,
-    // the result is the first instant at which the wall clock reads the start of
-    // the period or later. Month arithmetic keeps the wall time: wall times that
-    // occur twice use the earlier instant, and skipped wall times use the offset
-    // in force before the transition.
+    // Day and longer periods resolve repeated boundaries to the earlier occurrence
+    // and skipped boundaries to the transition instant. Hour, minute, and second
+    // truncation prefer the input offset when valid at the boundary. Month
+    // arithmetic resolves repeated times to the earlier occurrence and uses the
+    // pre-transition offset for skipped times.
 
     /// Time zone, instant in seconds, then year, month, day, hour, minute, second,
     /// weekday from 1 for Sunday, day of year, ISO week, quarter, week of year, and
@@ -2427,23 +2566,23 @@ mod time_zone_tests {
         ("America/Havana", "minute", 1793509199, 1793509140),
         ("America/Havana", "year", 1793509200, 1767243600),
         ("America/Havana", "quarter", 1793509200, 1790827200),
-        ("America/Havana", "month", 1793509200, 1793509200),
-        ("America/Havana", "week", 1793509200, 1793509200),
-        ("America/Havana", "day", 1793509200, 1793509200),
+        ("America/Havana", "month", 1793509200, 1793505600),
+        ("America/Havana", "week", 1793509200, 1793505600),
+        ("America/Havana", "day", 1793509200, 1793505600),
         ("America/Havana", "hour", 1793509200, 1793509200),
         ("America/Havana", "minute", 1793509200, 1793509200),
         ("America/Havana", "year", 1793511000, 1767243600),
         ("America/Havana", "quarter", 1793511000, 1790827200),
-        ("America/Havana", "month", 1793511000, 1793509200),
-        ("America/Havana", "week", 1793511000, 1793509200),
-        ("America/Havana", "day", 1793511000, 1793509200),
+        ("America/Havana", "month", 1793511000, 1793505600),
+        ("America/Havana", "week", 1793511000, 1793505600),
+        ("America/Havana", "day", 1793511000, 1793505600),
         ("America/Havana", "hour", 1793511000, 1793509200),
         ("America/Havana", "minute", 1793511000, 1793511000),
         ("America/Havana", "year", 1793514600, 1767243600),
         ("America/Havana", "quarter", 1793514600, 1790827200),
-        ("America/Havana", "month", 1793514600, 1793509200),
-        ("America/Havana", "week", 1793514600, 1793509200),
-        ("America/Havana", "day", 1793514600, 1793509200),
+        ("America/Havana", "month", 1793514600, 1793505600),
+        ("America/Havana", "week", 1793514600, 1793505600),
+        ("America/Havana", "day", 1793514600, 1793505600),
         ("America/Havana", "hour", 1793514600, 1793512800),
         ("America/Havana", "minute", 1793514600, 1793514600),
         ("Asia/Beirut", "year", 1767259800, 1767218400),
@@ -2651,6 +2790,30 @@ mod time_zone_tests {
         ("Asia/Kathmandu", 1780189200, -3, 1772240400),
     ];
 
+    /// Fixtures for local calendar-day arithmetic. Each row contains the zone,
+    /// Unix timestamp in seconds, signed day count, and expected Unix timestamp.
+    const DAYS: &[(&str, i64, i64, i64)] = &[
+        // 23 hours across the spring transition, from midnight and from midday.
+        ("Europe/London", 1774742400, 1, 1774825200),
+        ("Europe/London", 1774699200, 1, 1774782000),
+        // 25 hours across the autumn transition.
+        ("Europe/London", 1792882800, 1, 1792972800),
+        // Back across the spring transition, and a week back across the autumn one.
+        ("Europe/London", 1774825200, -1, 1774742400),
+        ("Europe/London", 1792972800, -7, 1792364400),
+        ("America/New_York", 1772946000, 1, 1773028800),
+        ("America/New_York", 1793505600, 1, 1793595600),
+        // 01:30 on 1 November 2026 occurs twice, and the earlier instant is used.
+        ("America/New_York", 1793424600, 1, 1793511000),
+        ("America/New_York", 1793595600, -1, 1793505600),
+        ("America/New_York", 1773028800, -1, 1772946000),
+        // A day without a transition is exactly 24 hours.
+        ("America/New_York", 1782912600, 1, 1782999000),
+        // Both additions target the skipped midnight in Santiago on 6 September 2026.
+        ("America/Santiago", 1788580800, 1, 1788667200),
+        ("America/Santiago", 1788750000, -1, 1788667200),
+    ];
+
     const UNITS: [(TimeUnit, i64); 4] = [
         (TimeUnit::Seconds, 1),
         (TimeUnit::Milliseconds, 1_000),
@@ -2712,6 +2875,91 @@ mod time_zone_tests {
     }
 
     #[test]
+    fn test_repeated_midnight_starts_the_day_week_and_month_at_the_first_midnight() {
+        // On 1 November 2020, Havana repeats the midnight hour at 04:00 and
+        // 05:00 UTC. The fixture uses Python's `zoneinfo`.
+        const FIRST_MIDNIGHT: i64 = 1_604_203_200;
+        const SECOND_MIDNIGHT: i64 = 1_604_206_800;
+        // 00:30 in the first hour, 00:30 and 00:59:59 in the second hour, and 01:30.
+        let values = [1_604_205_000i64, 1_604_208_600, 1_604_210_399, 1_604_212_200];
+        let arr = zoned(&values, "America/Havana", TimeUnit::Seconds);
+        for period in [TimePeriod::Day, TimePeriod::Week, TimePeriod::Month] {
+            let truncated = arr.truncate(period);
+            for (i, value) in values.iter().enumerate() {
+                assert_eq!(truncated.data[i], FIRST_MIDNIGHT, "{value} to the {period}");
+            }
+        }
+        // 1 October 2020 and 1 January 2020 at -04:00 and -05:00.
+        assert!(arr.truncate(TimePeriod::Quarter).data.iter().all(|v| *v == 1_601_524_800));
+        assert!(arr.truncate(TimePeriod::Year).data.iter().all(|v| *v == 1_577_854_800));
+
+        // Hourly truncation preserves the offset of each occurrence.
+        let hours = arr.truncate(TimePeriod::Hour);
+        assert_eq!(hours.data[0], FIRST_MIDNIGHT);
+        assert_eq!(hours.data[1], SECOND_MIDNIGHT);
+        assert_eq!(hours.data[2], SECOND_MIDNIGHT);
+    }
+
+    #[test]
+    fn test_skipped_midnight_starts_the_day_at_the_transition() {
+        // On 6 September 2026, Santiago skips local midnight. The first valid
+        // local time is 01:00 (04:00 UTC), as determined by Python's `zoneinfo`.
+        const TRANSITION: i64 = 1_788_667_200;
+        let arr = zoned(&[1_788_669_000, 1_788_672_600], "America/Santiago", TimeUnit::Seconds);
+        for period in [TimePeriod::Day, TimePeriod::Week] {
+            assert!(arr.truncate(period).data.iter().all(|v| *v == TRANSITION), "{period}");
+        }
+    }
+
+    #[test]
+    fn test_truncate_week_across_the_london_spring_transition() {
+        // Clocks in London move from 01:00 GMT to 02:00 BST on Sunday 29 March 2026.
+        // Values are from Python's `zoneinfo`.
+        let cases = [
+            // Monday 30 March 12:00 BST starts its week at 00:00 BST, 23:00 UTC the day before.
+            (Weekday::Monday, 1_774_868_400, 1_774_825_200),
+            // Sunday 29 March 12:00 BST belongs to the week of Monday 23 March 00:00 GMT.
+            (Weekday::Monday, 1_774_782_000, 1_774_224_000),
+            // With Sunday weeks, the same value starts its week at 00:00 GMT that day.
+            (Weekday::Sunday, 1_774_782_000, 1_774_742_400),
+        ];
+        for (first_day, value, start) in cases {
+            for (unit, scale) in UNITS {
+                let arr = zoned(&[value * scale + scale / 4], "Europe/London", unit);
+                assert_eq!(arr.truncate_week(Some(first_day)).data[0], start * scale, "{first_day} {unit:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_truncate_week_starts_at_the_first_of_a_repeated_midnight() {
+        // Both occurrences of 00:30 on 1 November 2020 share the same week
+        // boundary. The Sunday boundary is repeated and the Wednesday boundary
+        // precedes the transition. The fixture uses Python's `zoneinfo`.
+        let arr = zoned(&[1_604_205_000, 1_604_208_600], "America/Havana", TimeUnit::Seconds);
+        assert_eq!(&arr.truncate_week(Some(Weekday::Sunday)).data[..], &[1_604_203_200, 1_604_203_200]);
+        assert_eq!(&arr.truncate_week(Some(Weekday::Wednesday)).data[..], &[1_603_857_600, 1_603_857_600]);
+    }
+
+    #[test]
+    fn test_truncate_week_through_views_and_the_temporal_enum() {
+        let values = [1_774_868_400i64, 1_774_782_000];
+        let temporal =
+            TemporalArray::Datetime64(Arc::new(zoned(&values, "Europe/London", TimeUnit::Seconds)));
+        let TemporalArray::Datetime64(enum_result) = temporal.truncate_week(Some(Weekday::Monday)) else {
+            panic!("truncate_week keeps the Datetime64 variant");
+        };
+        assert_eq!(&enum_result.data[..], &[1_774_825_200, 1_774_224_000]);
+
+        let view = TemporalArrayV::new(temporal, 1, 1);
+        let view_result = view.truncate_week(Some(Weekday::Monday));
+        let TemporalArray::Datetime64(view_result) = &view_result.array else {
+            panic!("truncate_week keeps the Datetime64 variant");
+        };
+        assert_eq!(&view_result.data[..], &[1_774_224_000]);
+    }
+
+    #[test]
     fn test_add_months_keeps_the_wall_time_and_writes_its_utc_value() {
         for (unit, scale) in UNITS {
             for (tz, instant, months, result) in MONTHS {
@@ -2726,6 +2974,101 @@ mod time_zone_tests {
                 assert_eq!(added.dtype, arr.dtype);
                 assert_eq!(arr.data[0], value);
             }
+        }
+    }
+
+    #[test]
+    fn test_add_days_keeps_the_wall_time_and_writes_its_utc_value() {
+        for (unit, scale) in UNITS {
+            for (tz, instant, days, result) in DAYS {
+                let value = instant * scale + scale / 4;
+                let arr = zoned(&[value], tz, unit);
+                let added = arr.add_days(*days).unwrap();
+                assert_eq!(
+                    added.data[0],
+                    result * scale + scale / 4,
+                    "{tz} at {instant} plus {days} days in {unit:?}"
+                );
+                assert_eq!(added.dtype, arr.dtype);
+                assert_eq!(arr.data[0], value);
+            }
+        }
+    }
+
+    #[test]
+    fn test_add_days_across_transitions_spans_23_and_25_hours_on_the_same_wall_clock() {
+        let cases = [
+            ("Europe/London", 1774742400, 23),
+            ("Europe/London", 1792882800, 25),
+            ("America/New_York", 1772946000, 23),
+            ("America/New_York", 1793505600, 25),
+            ("America/New_York", 1782912600, 24),
+        ];
+        for (tz, instant, hours) in cases {
+            let arr = zoned(&[instant], tz, TimeUnit::Seconds);
+            let added = arr.add_days(1).unwrap();
+            assert_eq!(added.data[0] - instant, hours * 3_600, "{tz} at {instant}");
+            assert_eq!(components(&added, 0)[3..6], components(&arr, 0)[3..6], "{tz} at {instant}");
+            assert_eq!(components(&added, 0)[2], components(&arr, 0)[2] + 1, "{tz} at {instant}");
+
+            let back = added.add_days(-1).unwrap();
+            assert_eq!(back.data[0], instant, "{tz} at {instant} and back");
+        }
+    }
+
+    #[test]
+    fn test_add_days_to_a_skipped_midnight_resolves_to_the_transition() {
+        // Midnight of 5 September 2026 in Santiago, at 04:00 UTC with the offset -04:00.
+        let arr = zoned(&[1_788_580_800], "America/Santiago", TimeUnit::Seconds);
+        let added = arr.add_days(1).unwrap();
+        // Applying the pre-transition offset to the skipped midnight yields
+        // 04:00 UTC, which is 01:00 local time at the transition.
+        assert_eq!(added.data[0], 1_788_667_200);
+        assert_eq!(added.data[0] - arr.data[0], 24 * 3_600);
+        assert_eq!(components(&added, 0)[..6], [2026, 9, 6, 1, 0, 0]);
+        assert_eq!(added.truncate(TimePeriod::Day).data[0], added.data[0]);
+    }
+
+    #[test]
+    fn test_add_days_keeps_null_rows_null_on_the_wall_time() {
+        let values: Vec<i64> = DAYS.iter().filter(|row| row.0 == "Europe/London").map(|row| row.1).collect();
+        let mut arr = zoned(&values, "Europe/London", TimeUnit::Seconds);
+        let mut mask = Bitmask::new_set_all(values.len(), true);
+        mask.set(2, false);
+        arr.null_mask = Some(mask);
+
+        let added = arr.add_days(1).unwrap();
+        for (i, value) in values.iter().enumerate() {
+            assert_eq!(added.is_null(i), i == 2, "row {i}");
+            if i != 2 {
+                let single = zoned(&[*value], "Europe/London", TimeUnit::Seconds);
+                assert_eq!(added.data[i], single.add_days(1).unwrap().data[0], "row {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_add_days_through_views_and_the_temporal_enum_reads_the_wall_time() {
+        let rows: Vec<&(&str, i64, i64, i64)> =
+            DAYS.iter().filter(|row| row.0 == "America/New_York" && row.2 == 1).collect();
+        let values: Vec<i64> = rows.iter().map(|row| row.1).collect();
+        let arr = zoned(&values, "America/New_York", TimeUnit::Seconds);
+        let temporal = TemporalArray::Datetime64(Arc::new(arr));
+
+        let TemporalArray::Datetime64(added) = temporal.add_days(1).unwrap() else {
+            panic!("add_days keeps the Datetime64 variant");
+        };
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(added.data[i], row.3, "enum row {i}");
+        }
+
+        let view = TemporalArrayV::new(temporal, 1, values.len() - 1);
+        let added = view.add_days(1).unwrap();
+        let TemporalArray::Datetime64(added) = &added.array else {
+            panic!("add_days keeps the Datetime64 variant");
+        };
+        for (i, row) in rows.iter().skip(1).enumerate() {
+            assert_eq!(added.data[i], row.3, "view row {i}");
         }
     }
 
@@ -2890,8 +3233,6 @@ mod time_zone_tests {
             &arr.sub_duration(duration).unwrap().data[..],
             &plain.sub_duration(duration).unwrap().data[..]
         );
-        // `add_days` adds days of 24 hours to the instant.
-        assert_eq!(&arr.add_days(1).unwrap().data[..], &plain.add_days(1).unwrap().data[..]);
         assert_eq!(
             &arr_later.diff(&arr, TimeUnit::Seconds).unwrap().data[..],
             &plain_later.diff(&plain, TimeUnit::Seconds).unwrap().data[..]

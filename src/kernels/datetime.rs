@@ -16,8 +16,8 @@
 //!
 //! The `_into` datetime kernels compute a result straight into a caller-provided
 //! buffer plus an optional output null mask. They back the allocating methods on
-//! [`DatetimeArray`] - `truncate`, `add_duration`, `add_months` and the truncation
-//! shorthands - which call these kernels and own the result allocation.
+//! [`DatetimeArray`], including `truncate`, `truncate_week`, `add_duration`,
+//! `add_days`, and `add_months`.
 //!
 //! These `_into` versions let you supply a single output buffer upfront which can
 //! be useful when writing to chunks in parallel, as it minimises re-allocations.
@@ -33,10 +33,11 @@
 //! Requires the `datetime_ops` feature.
 
 use num_traits::FromPrimitive;
-use time::{Date, Duration};
+use time::{Date, Duration, Weekday};
 
 use crate::enums::error::MinarrowError;
 use crate::enums::time_units::{TimePeriod, TimeUnit};
+use crate::ffi::arrow_dtype::Dt;
 use crate::traits::masked_array::MaskedArray;
 use crate::traits::type_unions::Integer;
 use crate::{Bitmask, DatetimeArray};
@@ -51,13 +52,29 @@ use crate::{Bitmask, DatetimeArray};
 /// sub-second steps (`Millisecond`, `Microsecond`). Sub-second steps are no-ops on
 /// arrays whose stored resolution is already at or coarser than the target.
 ///
-/// With the `time_zones` feature, calendar periods of timestamps with a time zone are
-/// floored on the wall time of that time zone, and `out` receives the UTC value of the
-/// start of the period.
+/// With the `time_zones` feature, calendar truncation uses local time and writes UTC
+/// timestamps. For periods of a day or longer, a repeated boundary resolves to its
+/// earlier occurrence and a skipped boundary resolves to the transition instant.
+/// Truncation to hours, minutes, or seconds preserves the input's UTC offset when
+/// it is valid at the boundary.
 pub fn truncate_into<T: Integer + FromPrimitive>(
     src: &DatetimeArray<T>,
     src_offset: usize,
     period: TimePeriod,
+    out: &mut [T],
+    out_mask: Option<&mut Bitmask>,
+) {
+    // `TimePeriod::Week` starts on Sunday, six days after Monday.
+    floor_period_into(src, src_offset, period, 6, out, out_mask);
+}
+
+/// Floors the source window to period boundaries. For weekly truncation,
+/// `week_start_from_monday` ranges from 0 (Monday) to 6 (Sunday).
+fn floor_period_into<T: Integer + FromPrimitive>(
+    src: &DatetimeArray<T>,
+    src_offset: usize,
+    period: TimePeriod,
+    week_start_from_monday: i64,
     out: &mut [T],
     mut out_mask: Option<&mut Bitmask>,
 ) {
@@ -85,6 +102,18 @@ pub fn truncate_into<T: Integer + FromPrimitive>(
         _ => None,
     };
 
+    let day_or_longer = matches!(
+        period,
+        TimePeriod::Year
+            | TimePeriod::Quarter
+            | TimePeriod::Month
+            | TimePeriod::Week
+            | TimePeriod::Day
+    );
+
+    let mut resolved: Option<(i64, i64)> = None;
+    let zoned = matches!(&src.dtype, Dt::Timestamp(_, Some(_)));
+
     for i in 0..len {
         let original = src.data[src_offset + i];
         out[i] = original;
@@ -100,11 +129,22 @@ pub fn truncate_into<T: Integer + FromPrimitive>(
                     None => {
                         let offset = wall_time_offset(v);
                         v.checked_add(offset)
-                            .and_then(|wall| floor_calendar(wall, period, per_second))
+                            .and_then(|wall| floor_calendar(wall, period, per_second, week_start_from_monday))
                             .and_then(|floored| {
-                                // Use the input's offset for the start of the period.
-                                // Resolve the wall time when a transition lies between
-                                // the start of the period and the input.
+                                // Resolve calendar boundaries independently of the input offset
+                                // so both occurrences of midnight share one period start.
+                                if day_or_longer && zoned {
+                                    if let Some((wall, start)) = resolved
+                                        && wall == floored
+                                    {
+                                        return Some(start);
+                                    }
+                                    let start = wall_time_values(floored).0;
+                                    resolved = Some((floored, start));
+                                    return Some(start);
+                                }
+                                // Keep repeated sub-day intervals distinct by using the
+                                // input offset when it is valid at the floored local time.
                                 let value = floored.checked_sub(offset)?;
                                 if wall_time_offset(value) == offset {
                                     Some(value)
@@ -129,6 +169,30 @@ pub fn truncate_into<T: Integer + FromPrimitive>(
     }
 }
 
+/// Floor each value of `src` in the window `[src_offset, src_offset + out.len())` to
+/// 00:00 on the most recent `first_day`, writing into `out`.
+///
+/// `None` selects Monday. `Some(Weekday::Sunday)` matches [`truncate_into`]
+/// with `TimePeriod::Week`.
+///
+/// Values outside the `time` crate's date range, week starts before `Date::MIN`, and
+/// results that overflow the storage type are marked null in `out_mask` and keep their
+/// input value in `out`.
+///
+/// With the `time_zones` feature, week boundaries use local midnight and are written
+/// as UTC timestamps. A repeated midnight resolves to its earlier occurrence and a
+/// skipped midnight resolves to the transition instant.
+pub fn truncate_week_into<T: Integer + FromPrimitive>(
+    src: &DatetimeArray<T>,
+    src_offset: usize,
+    first_day: Option<Weekday>,
+    out: &mut [T],
+    out_mask: Option<&mut Bitmask>,
+) {
+    let week_start_from_monday = first_day.map_or(0, |day| day.number_days_from_monday() as i64);
+    floor_period_into(src, src_offset, TimePeriod::Week, week_start_from_monday, out, out_mask);
+}
+
 const UNIX_EPOCH_JULIAN_DAY: i64 = 2_440_588;
 const SECONDS_PER_DAY: i64 = 86_400;
 const MIN_JULIAN_DAY: i64 = Date::MIN.to_julian_day() as i64;
@@ -142,13 +206,14 @@ const MAX_EPOCH_DAY: i64 = MAX_JULIAN_DAY - UNIX_EPOCH_JULIAN_DAY;
 /// The value is split into an epoch day and a second of day, the relevant
 /// component is floored, and the result is scaled back by `per_second`, where
 /// `None` identifies the `Days` unit. `Quarter` starts on 1 January, 1 April,
-/// 1 July or 1 October, and `Week` starts on Sunday 00:00 UTC.
+/// 1 July or 1 October. Weekly truncation uses midnight on the weekday
+/// specified by `week_start_from_monday`.
 ///
 /// Returns `None` for values outside the `time` crate's date range, for `Week`
 /// results that start before `Date::MIN`, and when scaling the result overflows
 /// `i64`. The `Days` unit converts through an `i32` Julian day, matching
 /// `DatetimeArray::i64_to_datetime`.
-fn floor_calendar(v: i64, period: TimePeriod, per_second: Option<i64>) -> Option<i64> {
+fn floor_calendar(v: i64, period: TimePeriod, per_second: Option<i64>, week_start_from_monday: i64) -> Option<i64> {
     // Split into the days since the epoch and the second of day, applying the
     // same range check as `i64_to_datetime`.
     let (day, second_of_day) = match per_second {
@@ -177,10 +242,9 @@ fn floor_calendar(v: i64, period: TimePeriod, per_second: Option<i64>) -> Option
         TimePeriod::Year => year_quarter_and_month_start(day).0 * SECONDS_PER_DAY,
         TimePeriod::Quarter => year_quarter_and_month_start(day).1 * SECONDS_PER_DAY,
         TimePeriod::Month => year_quarter_and_month_start(day).2 * SECONDS_PER_DAY,
-        // The epoch day is a Thursday, so `(day + 4) mod 7` counts the days back
-        // to the preceding Sunday.
         TimePeriod::Week => {
-            let week_start = day - (day + 4).rem_euclid(7);
+            // Add 3 to express the Thursday-based epoch in Monday-based weekdays.
+            let week_start = day - (day + 3 - week_start_from_monday).rem_euclid(7);
             if week_start < MIN_EPOCH_DAY {
                 return None;
             }
@@ -307,6 +371,64 @@ pub fn add_duration_into<T: Integer + FromPrimitive>(
                 }
                 None => false,
             }
+        };
+        if let Some(mask) = out_mask.as_deref_mut() {
+            mask.set(i, valid);
+        }
+    }
+    Ok(())
+}
+
+/// Add `days` to the source window starting at `src_offset`, writing `out.len()` results.
+///
+/// Each day is 24 hours for timestamps without a time zone. With `time_zones`
+/// enabled, zoned timestamps advance by calendar days in local time. Repeated
+/// local times resolve to the earlier occurrence. Skipped local times use the
+/// UTC offset in effect before the transition.
+///
+/// If the day count overflows when scaled to the storage unit, returns an
+/// error before writing any output. Null inputs and unrepresentable results
+/// retain their original value in `out` and are marked null in `out_mask`, if supplied.
+pub fn add_days_into<T: Integer + FromPrimitive>(
+    src: &DatetimeArray<T>,
+    src_offset: usize,
+    days: i64,
+    out: &mut [T],
+    mut out_mask: Option<&mut Bitmask>,
+) -> Result<(), MinarrowError> {
+    let values_per_day: i64 = match src.time_unit() {
+        TimeUnit::Seconds => 86_400,
+        TimeUnit::Milliseconds => 86_400_000,
+        TimeUnit::Microseconds => 86_400_000_000,
+        TimeUnit::Nanoseconds => 86_400_000_000_000,
+        TimeUnit::Days => 1,
+    };
+    let days_value = days
+        .checked_mul(values_per_day)
+        .ok_or_else(|| MinarrowError::Overflow {
+            value: format!("{days} days"),
+            target: "i64",
+        })?;
+    let wall_time_offset = src.wall_time_offset();
+    let wall_time_values = src.wall_time_values();
+    for i in 0..out.len() {
+        let original = src.data[src_offset + i];
+        out[i] = original;
+        let computed = if src.is_null(src_offset + i) {
+            None
+        } else {
+            original
+                .to_i64()
+                .and_then(|v| v.checked_add(wall_time_offset(v)))
+                .and_then(|wall| wall.checked_add(days_value))
+                .and_then(|wall| T::from_i64(wall_time_values(wall).1))
+        };
+        let valid = match computed {
+            Some(t) => {
+                out[i] = t;
+                true
+            }
+            None => false,
         };
         if let Some(mask) = out_mask.as_deref_mut() {
             mask.set(i, valid);
@@ -1067,6 +1189,129 @@ mod floor_tests {
                             Dt::Duration32(unit),
                         );
                     assert_same(&src32, 0, n, &format!("i32 unit={unit:?} scenario={scenario}"));
+                }
+            }
+        }
+    }
+
+    /// Reference implementation using calendar operations from the `time` crate.
+    fn week_start_reference<T: Integer + FromPrimitive>(
+        v: i64,
+        unit: TimeUnit,
+        first_day: time::Weekday,
+    ) -> Option<T> {
+        let dt = match unit {
+            // The Julian day conversion wraps through `i32`, as in `floor_calendar`.
+            TimeUnit::Days => Date::from_julian_day(v.wrapping_add(2_440_588) as i32)
+                .ok()?
+                .midnight()
+                .assume_utc(),
+            _ => DatetimeArray::<T>::i64_to_datetime(v, unit)?,
+        };
+        let days_back = (dt.weekday().number_days_from_monday() as i64
+            - first_day.number_days_from_monday() as i64)
+            .rem_euclid(7);
+        let start = dt
+            .date()
+            .checked_sub(time::Duration::days(days_back))?
+            .with_hms(0, 0, 0)
+            .ok()?
+            .assume_utc();
+        let value = match unit {
+            TimeUnit::Days => start.unix_timestamp() / 86_400,
+            _ => start.unix_timestamp().checked_mul(units_per_day(unit) / 86_400)?,
+        };
+        T::from_i64(value)
+    }
+
+    const WEEKDAYS: [time::Weekday; 7] = [
+        time::Weekday::Monday,
+        time::Weekday::Tuesday,
+        time::Weekday::Wednesday,
+        time::Weekday::Thursday,
+        time::Weekday::Friday,
+        time::Weekday::Saturday,
+        time::Weekday::Sunday,
+    ];
+
+    fn assert_week_matches_reference<T: Integer + FromPrimitive + std::fmt::Debug>(
+        src: &DatetimeArray<T>,
+        offset: usize,
+        context: &str,
+    ) {
+        let len = src.len() - offset;
+        let unit = src.time_unit();
+        for first_day in WEEKDAYS {
+            let mut out = vec![T::zero(); len];
+            let mut mask = Bitmask::new_set_all(len, true);
+            truncate_week_into(src, offset, Some(first_day), &mut out, Some(&mut mask));
+            for i in 0..len {
+                let input = src.data[offset + i];
+                let expected = if src.is_null(offset + i) {
+                    None
+                } else {
+                    week_start_reference::<T>(input.to_i64().unwrap(), unit, first_day)
+                };
+                let context = format!("{first_day:?} row {i} v={input:?} {context}");
+                assert_eq!(out[i], expected.unwrap_or(input), "value {context}");
+                assert_eq!(mask.get(i), expected.is_some(), "mask {context}");
+            }
+            if first_day == time::Weekday::Sunday {
+                let mut sunday = vec![T::zero(); len];
+                let mut sunday_mask = Bitmask::new_set_all(len, true);
+                truncate_into(src, offset, TimePeriod::Week, &mut sunday, Some(&mut sunday_mask));
+                assert_eq!(out, sunday, "Sunday weeks equal TimePeriod::Week {context}");
+                assert_eq!(mask, sunday_mask, "Sunday weeks equal TimePeriod::Week {context}");
+            }
+        }
+    }
+
+    #[test]
+    fn truncate_week_matches_reference_at_boundaries() {
+        for unit in UNITS {
+            let values = boundary_values(unit);
+            let src = DatetimeArray::<i64>::from_slice(&values, Dt::Timestamp(unit, None));
+            assert_week_matches_reference(&src, 0, &format!("i64 unit={unit:?}"));
+            let values32: Vec<i32> = values.iter().filter_map(|v| i32::try_from(*v).ok()).collect();
+            let src32 = DatetimeArray::<i32>::from_slice(&values32, Dt::Duration32(unit));
+            assert_week_matches_reference(&src32, 0, &format!("i32 unit={unit:?}"));
+        }
+    }
+
+    #[test]
+    fn truncate_week_matches_reference_with_nulls_and_offsets() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for unit in UNITS {
+            let per_day = units_per_day(unit);
+            for scenario in 0..2 {
+                let values: Vec<i64> = (0..4000)
+                    .map(|_| match scenario {
+                        // The full i64 range.
+                        0 => rng.next() as i64,
+                        // Within roughly 270 years of the epoch.
+                        _ => (rng.next() as i64 % 100_000) * per_day
+                            + (rng.next() % per_day as u64) as i64,
+                    })
+                    .collect();
+                for density in [0u64, 5, 50] {
+                    let mut mask = Bitmask::new_set_all(values.len(), true);
+                    for i in 0..values.len() {
+                        if rng.next() % 100 < density {
+                            mask.set(i, false);
+                        }
+                    }
+                    let src = DatetimeArray::<i64>::new(
+                        Vec64::from_slice(&values),
+                        Some(mask),
+                        Dt::Timestamp(unit, None),
+                    );
+                    for offset in [0, 3, 65] {
+                        assert_week_matches_reference(
+                            &src,
+                            offset,
+                            &format!("unit={unit:?} scenario={scenario} density={density} offset={offset}"),
+                        );
+                    }
                 }
             }
         }
