@@ -20,7 +20,7 @@
 //! Implemented by both `DatetimeArray<T>` and `TemporalArray`, enabling datetime
 //! operations on enum-wrapped arrays without extracting the inner variant first.
 
-use time::Duration;
+use time::{Duration, Weekday};
 
 use crate::{
     enums::{
@@ -83,7 +83,13 @@ pub trait DatetimeOps: Sized {
     /// Subtracts a duration from all datetime values in the array.
     fn sub_duration(&self, duration: Duration) -> Result<Self, MinarrowError>;
 
-    /// Adds a number of days to all datetime values.
+    /// Add calendar days to each value in its local time zone.
+    ///
+    /// For timestamps without a time zone, each day is 24 hours. Zoned timestamps
+    /// keep their local time of day when it exists on the target date. A repeated
+    /// time resolves to the earlier occurrence. A skipped time uses the UTC
+    /// offset in effect before the transition. Use [`Self::add_duration`] for a
+    /// fixed elapsed time.
     fn add_days(&self, days: i64) -> Result<Self, MinarrowError>;
 
     /// Adds a number of months to all datetime values.
@@ -117,6 +123,13 @@ pub trait DatetimeOps: Sized {
     ///
     /// `period` accepts a [`TimePeriod`] or its string label (e.g. `"day"`).
     fn truncate<P: Into<TimePeriod>>(&self, period: P) -> Self;
+
+    /// Truncate to the start of the week in local time.
+    ///
+    /// `None` selects Monday. `Some(Weekday::Sunday)` matches
+    /// `truncate(TimePeriod::Week)`. A repeated midnight resolves to its earlier
+    /// occurrence and a skipped midnight resolves to the transition instant.
+    fn truncate_week(&self, first_day: Option<Weekday>) -> Self;
 
     /// Truncate to microsecond boundaries.
     fn us(&self) -> Self;
