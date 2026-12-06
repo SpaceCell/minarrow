@@ -237,54 +237,6 @@ overflow wraps consistently with add/subtract/multiply.
 - Schema-level metadata preserved during arena-based table consolidation when
   the `table_metadata` feature is enabled.
 
-# Minarrow-py / Minarrow-pyo3
-
-## Unreleased
-
-### Fixed
-* `Matrix` in minarrow-py is now held behind an `Arc`. Its 64-byte alignment requirement is not met by Python object storage, which aborted debug builds with a misaligned pointer dereference when a `Matrix` was created, for example through `Matrix.from_table`.
-
-## 0.19.0 - 2026-10-27
-* Versions aligned with minarrow 0.19.0.
-* minarrow-pyo3 now publishes its source root to dependent build scripts as `DEP_MINARROW_PYO3_ROOT`, and adds `From<PyArray> for Array`.
-
-## 0.18.0 - 2026-09-09
-
-### Added
-- Decimal array support in both packages:
-  - **pyo3**: Decimal32/64/128 export and import via the Arrow C Data
-    Interface PyCapsule protocol. All widths map to PyArrow `decimal128`
-    for interoperability. Zero-copy confirmed.
-  - **minarrow-py**: construction from `list[int]` via dtype strings
-    (`decimal128(P,S)`, `decimal64(P,S)`, `decimal32(P,S)`), element
-    access returning `decimal.Decimal`, scale-aware `repr`, and PyArrow
-    round-trips via `from_arrow()` / `to_arrow()`.
-- `.precision` and `.scale` properties on `Array` for all numeric types.
-- `decimal` feature flag (default-on) in both packages.
-
-## 0.17.0 - 2026-08-15
-
-### Added
-- `PyMatrix` class with construction from rows, columns or a `PyTable`,
-  indexing, transpose, row/column extraction and `to_table()`.
-- `PyCube` class with construction from a list of tables, positional and named
-  indexing, iteration, and `from_table` for column-based splitting.
-- Temporal dtype support in `build_array`: `Date32`, `Date64`, `Time32`,
-  `Time64`, `Duration32`, `Duration64` and `Timestamp` with unit specifiers.
-- `py_to_scalar` publicly re-exported from minarrow-py.
-- `PyArray` and `PyTable` publicly re-exported from minarrow-py for downstream
-  pyo3 crates.
-- Efficient `read_sequence<T>` extraction into `Vec64<T>`, avoiding double
-  allocation through pyo3's `Vec` path.
-
-### Changed
-- `parse_dtype` categorical alias respects `default_categorical_8`, returning
-  `UInt8` when that feature is active.
-- `default_categorical_8` feature propagates from minarrow-py to minarrow-pyo3.
-- Bumped minarrow dependency to 0.17.0.
-
----
-
 ## 0.16.2 - 2026-07-23
 
 ### Added
