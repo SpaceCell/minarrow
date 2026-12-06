@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-10-27
+- Versions aligned with minarrow 0.19.0.
+- minarrow-pyo3 now publishes its source root to dependent build scripts as `DEP_MINARROW_PYO3_ROOT`, and adds `From<PyArray> for Array`.
+
 ## [0.18.3] - 2026-10-01
 - Bumped `minarrow` dependency from 0.18.2 to 0.18.3 for compatibility with the 2026-09-30 Rust nightly.
 
@@ -18,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.18.0] - 2026-09-09
 - Bumped `minarrow` dependency from 0.17.0 to 0.18.0.
+
+### Added
+- Decimal32/64/128 export and import via the Arrow C Data Interface
+  PyCapsule protocol. All widths map to PyArrow `decimal128` for
+  interoperability. Zero-copy confirmed.
+- `decimal` feature flag (default-on).
 
 ## [0.17.0] - 2026-08-15
 - Bumped `minarrow` dependency from 0.16.2 to 0.17.0.
