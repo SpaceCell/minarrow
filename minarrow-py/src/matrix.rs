@@ -25,6 +25,8 @@
 //! `stride` may exceed `n_rows`. The padding is internal, so `n_rows`,
 //! `n_cols`, indexing and iteration all read the logical shape.
 
+use std::sync::Arc;
+
 use minarrow::{Matrix, Table};
 use pyo3::exceptions::{PyIndexError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -33,17 +35,26 @@ use pyo3::types::PyTuple;
 use crate::table::{PyTable, PyTableInner};
 
 /// A dense, column-major `f64` matrix.
+///
+/// Held behind an `Arc` because `Matrix` requires 64-byte alignment, which
+/// Python object storage does not provide.
 #[pyclass(name = "Matrix", module = "minarrow")]
 #[derive(Clone)]
-pub struct PyMatrix(pub Matrix);
+pub struct PyMatrix(pub Arc<Matrix>);
 
 impl From<Matrix> for PyMatrix {
     fn from(matrix: Matrix) -> Self {
-        PyMatrix(matrix)
+        PyMatrix(Arc::new(matrix))
     }
 }
 
 impl From<&PyMatrix> for Matrix {
+    fn from(py_matrix: &PyMatrix) -> Self {
+        (*py_matrix.0).clone()
+    }
+}
+
+impl From<&PyMatrix> for Arc<Matrix> {
     fn from(py_matrix: &PyMatrix) -> Self {
         py_matrix.0.clone()
     }
@@ -80,7 +91,7 @@ impl PyMatrix {
         if let Some(name) = name {
             matrix.set_name(name);
         }
-        Ok(PyMatrix(matrix))
+        Ok(PyMatrix(Arc::new(matrix)))
     }
 
     /// Build a matrix from columns, which is the layout it already stores.
@@ -101,7 +112,7 @@ impl PyMatrix {
         if let Some(name) = name {
             matrix.set_name(name);
         }
-        Ok(PyMatrix(matrix))
+        Ok(PyMatrix(Arc::new(matrix)))
     }
 
     /// Build a matrix from a table's columns.
@@ -113,7 +124,7 @@ impl PyMatrix {
     #[staticmethod]
     fn from_table(table: PyRef<'_, PyTable>) -> PyResult<Self> {
         Matrix::try_from(&table.0.as_view())
-            .map(PyMatrix)
+            .map(PyMatrix::from)
             .map_err(|e| PyValueError::new_err(format!("{e}")))
     }
 
@@ -200,12 +211,12 @@ impl PyMatrix {
 
     /// The matrix with rows and columns exchanged, in a fresh buffer.
     fn transpose(&self) -> Self {
-        PyMatrix(self.0.transpose())
+        PyMatrix(Arc::new(self.0.transpose()))
     }
 
     #[getter]
     fn T(&self) -> Self {
-        PyMatrix(self.0.transpose())
+        PyMatrix(Arc::new(self.0.transpose()))
     }
 
     /// The rows at the given positions, in the order given.
@@ -216,12 +227,12 @@ impl PyMatrix {
                 self.0.n_rows
             )));
         }
-        Ok(PyMatrix(self.0.gather_rows(&indices)))
+        Ok(PyMatrix(Arc::new(self.0.gather_rows(&indices))))
     }
 
     /// The same values as a table, each column named by its position.
     fn to_table(&self) -> PyTable {
-        let table: Table = self.0.clone().to_table_gen();
+        let table: Table = (*self.0).clone().to_table_gen();
         PyTable(PyTableInner::from(table))
     }
 
@@ -236,5 +247,26 @@ impl PyMatrix {
                 self.0.n_rows, self.0.n_cols
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Py::new` places the `PyMatrix` in Python object storage, which is
+    /// 16-byte aligned. Debug builds abort on a misaligned pointer
+    /// dereference when the contents require 64-byte alignment.
+    #[test]
+    fn pymatrix_python_storage_alignment() {
+        Python::initialize();
+        Python::attach(|py| {
+            let matrix = Matrix::from(&[vec![1.0, 2.0, 3.0], vec![4.0, 5.0, 6.0]][..]);
+            let obj = Py::new(py, PyMatrix::from(matrix)).unwrap();
+            let bound = obj.bind(py).borrow();
+            assert_eq!(bound.0.n_rows, 3);
+            assert_eq!(bound.0.n_cols, 2);
+            assert_eq!(bound.0.get(2, 1), 6.0);
+        });
     }
 }
