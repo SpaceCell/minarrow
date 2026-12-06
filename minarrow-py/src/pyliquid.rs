@@ -279,7 +279,7 @@ impl PyInput for Value {
             Value::SuperTableView(_) => Ok(py.None().into_bound(py)), // unimplemented
             #[cfg(feature = "matrix")]
             Value::Matrix(m) => {
-                let obj = crate::matrix::PyMatrix((**m).clone());
+                let obj = crate::matrix::PyMatrix(m.clone());
                 Ok(Bound::new(py, obj)?.into_any())
             }
             #[cfg(feature = "matrix")]

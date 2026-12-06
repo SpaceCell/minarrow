@@ -239,6 +239,11 @@ overflow wraps consistently with add/subtract/multiply.
 
 # Minarrow-py / Minarrow-pyo3
 
+## Unreleased
+
+### Fixed
+* `Matrix` in minarrow-py is now held behind an `Arc`. Its 64-byte alignment requirement is not met by Python object storage, which aborted debug builds with a misaligned pointer dereference when a `Matrix` was created, for example through `Matrix.from_table`.
+
 ## 0.19.0 - 2026-10-27
 * Versions aligned with minarrow 0.19.0.
 * minarrow-pyo3 now publishes its source root to dependent build scripts as `DEP_MINARROW_PYO3_ROOT`, and adds `From<PyArray> for Array`.
