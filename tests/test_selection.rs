@@ -424,3 +424,39 @@ fn test_negative_row_selection_on_table() {
     assert_eq!(table.r(-2..).n_rows(), 2);
     assert_eq!(table.r(..-1).n_rows(), n - 1);
 }
+
+#[test]
+fn test_range_and_step_follow_python_slices() {
+    let positions = |s: &dyn DataSelector| -> Vec<usize> {
+        s.resolve_positions(5).unwrap_or_else(|| mask_indices(&s.resolve_mask(5)))
+    };
+    assert_eq!(positions(&(.., 2)), vec![0, 2, 4]);
+    assert_eq!(positions(&(1i32.., 2)), vec![1, 3]);
+    assert_eq!(positions(&(.., -1)), vec![4, 3, 2, 1, 0]);
+    assert_eq!(positions(&(-2i32.., -2)), vec![3, 1]);
+    assert_eq!(positions(&(1i32..-1, 1)), vec![1, 2, 3]);
+    assert_eq!(positions(&(5i32..1, -1)), vec![4, 3, 2]);
+    assert_eq!(positions(&(..-1i32, 2)), vec![0, 2]);
+    assert_eq!(positions(&(9i32.., 1)), Vec::<usize>::new());
+    assert_eq!((-3i32.., 1).resolve_range(5), (2, 3));
+    assert!((.., 1).is_contiguous());
+}
+
+#[test]
+#[should_panic(expected = "step cannot be zero")]
+fn test_step_of_zero_panics() {
+    (.., 0).resolve_mask(5);
+}
+
+#[test]
+fn test_stepped_row_selection_keeps_step_order() {
+    let table = create_test_table();
+    let n = table.n_rows;
+    assert_eq!(table.r((.., 2)).n_rows(), n.div_ceil(2));
+    let reversed = table.r((.., -1)).to_table();
+    let last = table.cols[0].array.len() - 1;
+    assert_eq!(
+        format!("{:?}", reversed.cols[0].array.slice_clone(0, 1)),
+        format!("{:?}", table.cols[0].array.slice_clone(last, 1))
+    );
+}

@@ -818,6 +818,8 @@ impl RowSelection for TableV {
                 return self.from_self(0, 0);
             }
             self.from_self(start, len)
+        } else if let Some(positions) = selection.resolve_positions(self.len) {
+            TableV::from(self.gather_rows(&positions))
         } else {
             let mask = selection.resolve_mask(self.len);
             let materialised_table = self.gather_rows_mask(&mask);

@@ -1321,6 +1321,8 @@ impl RowSelection for Table {
                 return TableV::from_table(self.clone(), 0, 0);
             }
             TableV::from_table(self.clone(), offset, len)
+        } else if let Some(positions) = selection.resolve_positions(self.n_rows) {
+            TableV::from(TableV::from(self.clone()).gather_rows(&positions))
         } else {
             let mask = selection.resolve_mask(self.n_rows);
             let table_v = TableV::from(self.clone());

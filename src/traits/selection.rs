@@ -83,6 +83,12 @@ pub trait DataSelector {
         (idx, idx + 1, true)
     }
 
+    /// Returns explicit indices in the order they should be gathered.
+    /// Return `None` to use [`resolve_mask`](Self::resolve_mask).
+    fn resolve_positions(&self, _count: usize) -> Option<Vec<usize>> {
+        None
+    }
+
     /// Produce an owned version of this selector.
     fn to_owned(&self) -> Box<dyn DataSelector + Send + Sync>;
 }
@@ -948,7 +954,127 @@ impl DataSelector for Box<dyn DataSelector + Send + Sync> {
         (**self).resolve_axis(dim_size)
     }
 
+    fn resolve_positions(&self, count: usize) -> Option<Vec<usize>> {
+        (**self).resolve_positions(count)
+    }
+
     fn to_owned(&self) -> Box<dyn DataSelector + Send + Sync> {
         (**self).to_owned()
     }
+}
+
+/// A Python-style `start:stop:step` range. The start and stop are optional,
+/// and the stop is exclusive.
+///
+/// Negative bounds count from the end. Out-of-range bounds are clamped.
+/// A negative step reverses the selection. Resolving a range with a zero step panics.
+///
+/// Written by callers as a range paired with a step, such as `(.., -1)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StepRange {
+    start: Option<i32>,
+    stop: Option<i32>,
+    step: i32,
+}
+
+impl StepRange {
+
+    fn positions(&self, count: usize) -> Vec<usize> {
+        assert!(self.step != 0, "step cannot be zero");
+        let count = count as i64;
+        let step = self.step as i64;
+        let (lower, upper) = if step > 0 { (0, count) } else { (-1, count - 1) };
+        let bound = |value: Option<i32>, default: i64| match value {
+            None => default,
+            Some(v) if v < 0 => (v as i64 + count).max(lower),
+            Some(v) => (v as i64).min(upper),
+        };
+        let start = bound(self.start, if step > 0 { lower } else { upper });
+        let stop = bound(self.stop, if step > 0 { upper } else { lower });
+        let mut positions = Vec::new();
+        let mut at = start;
+        while (step > 0 && at < stop) || (step < 0 && at > stop) {
+            positions.push(at as usize);
+            at += step;
+        }
+        positions
+    }
+}
+
+impl DataSelector for StepRange {
+    fn resolve_mask(&self, count: usize) -> Bitmask {
+        let mut mask = Bitmask::new_set_all(count, false);
+        for at in self.positions(count) {
+            mask.set_true(at);
+        }
+        mask
+    }
+
+    fn resolve_range(&self, count: usize) -> (usize, usize) {
+        let positions = self.positions(count);
+        match (positions.first(), positions.len()) {
+            (Some(&start), len) => (start, len),
+            (None, _) => (0, 0),
+        }
+    }
+
+    fn is_contiguous(&self) -> bool {
+        self.step == 1
+    }
+
+    fn resolve_positions(&self, count: usize) -> Option<Vec<usize>> {
+        (self.step != 1).then(|| self.positions(count))
+    }
+
+    fn to_owned(&self) -> Box<dyn DataSelector + Send + Sync> {
+        Box::new(*self)
+    }
+}
+
+// Stepped selection from a range and a step, as Python writes `start:stop:step`,
+// for example `r((.., 2))` or `r((.., -1))`.
+macro_rules! impl_stepped_range {
+    ($($range:ty => |$r:ident| $bounds:expr),+ $(,)?) => {$(
+        impl DataSelector for ($range, i32) {
+            fn resolve_mask(&self, count: usize) -> Bitmask {
+                self.step_range().resolve_mask(count)
+            }
+
+            fn resolve_range(&self, count: usize) -> (usize, usize) {
+                self.step_range().resolve_range(count)
+            }
+
+            fn is_contiguous(&self) -> bool {
+                self.1 == 1
+            }
+
+            fn resolve_positions(&self, count: usize) -> Option<Vec<usize>> {
+                self.step_range().resolve_positions(count)
+            }
+
+            fn to_owned(&self) -> Box<dyn DataSelector + Send + Sync> {
+                Box::new(self.step_range())
+            }
+        }
+
+        impl StepRangeOf for ($range, i32) {
+            fn step_range(&self) -> StepRange {
+                let $r = &self.0;
+                let (start, stop) = $bounds;
+                StepRange { start, stop, step: self.1 }
+            }
+        }
+    )+};
+}
+
+/// Converts a range and step pair into its step range.
+trait StepRangeOf {
+    fn step_range(&self) -> StepRange;
+}
+
+impl_stepped_range! {
+    RangeFull => |_r| (None, None),
+    Range<i32> => |r| (Some(r.start), Some(r.end)),
+    RangeFrom<i32> => |r| (Some(r.start), None),
+    RangeTo<i32> => |r| (None, Some(r.end)),
 }
