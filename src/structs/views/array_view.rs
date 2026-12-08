@@ -1969,6 +1969,8 @@ impl RowSelection for ArrayV {
             }
             let new_offset = self.offset + start;
             ArrayV::new(self.array.clone(), new_offset, len)
+        } else if let Some(positions) = selection.resolve_positions(self.len()) {
+            ArrayV::new(self.gather_indices(&positions), 0, positions.len())
         } else {
             let mask = selection.resolve_mask(self.len());
             let gathered_array = self.gather_mask(&mask);

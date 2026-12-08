@@ -714,6 +714,9 @@ impl RowSelection for FieldArray {
                 return ArrayV::new(self.array.clone(), 0, 0);
             }
             ArrayV::new(self.array.clone(), offset, len)
+        } else if let Some(positions) = selection.resolve_positions(self.array.len()) {
+            let view = ArrayV::from(self.array.clone());
+            ArrayV::new(view.gather_indices(&positions), 0, positions.len())
         } else {
             let mask = selection.resolve_mask(self.array.len());
             let view = ArrayV::from(self.array.clone());

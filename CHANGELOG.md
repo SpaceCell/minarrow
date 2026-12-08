@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - The `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` macros received a `Dt` argument in place of a `TimeUnit`.
 
 ## Added
+* Row selection accepts a range paired with a step, following Python's `start:stop:step`. `r((.., 2))` selects every second row and `r((.., -1))` reverses the rows.
+* `DataSelector::resolve_positions` lets selectors specify the order in which rows are gathered. The default uses the selection mask.
 * Row selection supports negative `i32` indices and range bounds. `r(-1)` selects the last row, `r(-3..)` the last three rows and `r(..-1)` all but the last row.
 * Substring search for string and categorical windows through `kernels::string::{contains_str, contains_dict}`. Both kernels support case-insensitive matching, return `false` for null rows and match every non-null row when the pattern is empty.
 

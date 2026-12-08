@@ -7254,6 +7254,9 @@ impl crate::traits::selection::RowSelection for Array {
                 return ArrayV::new(self.clone(), 0, 0);
             }
             ArrayV::new(self.clone(), offset, len)
+        } else if let Some(positions) = selection.resolve_positions(self.len()) {
+            let full_view = ArrayV::new(self.clone(), 0, self.len());
+            ArrayV::new(full_view.gather_indices(&positions), 0, positions.len())
         } else {
             let mask = selection.resolve_mask(self.len());
             let full_view = ArrayV::new(self.clone(), 0, self.len());
