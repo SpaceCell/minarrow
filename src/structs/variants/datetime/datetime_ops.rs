@@ -854,22 +854,26 @@ impl<T: Integer + FromPrimitive> DatetimeOps for DatetimeArray<T> {
             if self.is_null(i) {
                 result.push_null();
             } else if let Some(dt) = self.value_to_datetime(i) {
-                // Convert to new unit
-                let new_val: i64 = match new_unit {
-                    TimeUnit::Seconds => dt.unix_timestamp(),
-                    TimeUnit::Milliseconds => {
-                        dt.unix_timestamp() * 1_000i64 + (dt.nanosecond() / 1_000_000) as i64
-                    }
-                    TimeUnit::Microseconds => {
-                        dt.unix_timestamp() * 1_000_000i64 + (dt.nanosecond() / 1_000) as i64
-                    }
-                    TimeUnit::Nanoseconds => {
-                        dt.unix_timestamp() * 1_000_000_000i64 + dt.nanosecond() as i64
-                    }
-                    TimeUnit::Days => dt.unix_timestamp() / 86400i64,
+                // Convert to new unit. A value outside the `i64` range of the new
+                // unit becomes null.
+                let new_val: Option<i64> = match new_unit {
+                    TimeUnit::Seconds => Some(dt.unix_timestamp()),
+                    TimeUnit::Milliseconds => dt
+                        .unix_timestamp()
+                        .checked_mul(1_000i64)
+                        .and_then(|v| v.checked_add((dt.nanosecond() / 1_000_000) as i64)),
+                    TimeUnit::Microseconds => dt
+                        .unix_timestamp()
+                        .checked_mul(1_000_000i64)
+                        .and_then(|v| v.checked_add((dt.nanosecond() / 1_000) as i64)),
+                    TimeUnit::Nanoseconds => dt
+                        .unix_timestamp()
+                        .checked_mul(1_000_000_000i64)
+                        .and_then(|v| v.checked_add(dt.nanosecond() as i64)),
+                    TimeUnit::Days => Some(dt.unix_timestamp() / 86400i64),
                 };
 
-                if let Some(new_val_t) = T::from_i64(new_val) {
+                if let Some(new_val_t) = new_val.and_then(T::from_i64) {
                     result.push(new_val_t);
                 } else {
                     result.push_null();
@@ -1945,6 +1949,22 @@ mod tests {
             Dt::Date32
         );
         assert!(date32.cast_time_unit(TimeUnit::Seconds).is_err());
+    }
+
+    #[test]
+    fn cast_time_unit_overflow_is_null() {
+        // 9_300_000_000 seconds falls in the year 2264, beyond the `i64`
+        // nanosecond range that ends on 2262-04-11.
+        let arr = DatetimeArray::<i64>::from_slice(
+            &[9_300_000_000, 1],
+            Dt::Timestamp(TimeUnit::Seconds, None),
+        );
+        let cast = arr.cast_time_unit(TimeUnit::Nanoseconds).unwrap();
+        assert_eq!(cast.value(0), None);
+        assert_eq!(cast.value(1), Some(1_000_000_000));
+
+        let micros = arr.cast_time_unit(TimeUnit::Microseconds).unwrap();
+        assert_eq!(micros.value(0), Some(9_300_000_000_000_000));
     }
 }
 

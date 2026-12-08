@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Bugfixes
 * `ArrayV` equality involving cached nulls. Identical windows previously compared unequal when (only) one had computed its cached null count.
 * `Bitmask::extend` length handling has been corrected for appended bits, which applies to null masks in `SuperArrayV` consolidation.
+* `DatetimeOps::cast_time_unit` now returns null for values outside the `i64` range of the target unit. The conversion previously overflowed, for example when casting seconds after the year 2262 to nanoseconds.
 * `TryFrom<Value>` for `Array` and `ArrayV` now resolves `SuperArrayView` chunks to the field type, or to the resolved common type without a field, when `allow_mixed_array_batches` is enabled. Mixed chunk types previously caused a panic.
 * The `Display` output of `Table`, `TableV`, `SuperArray`, `FieldArray` and `DatetimeArray` now writes column types and time units through their `Display` implementations. They were previously written through `Debug`, and therefore builds that compile `Debug` formatting as empty, such as with `-Zfmt-debug=none`, printed headers without their types. Temporal column types in table headers now read as their `Display` form - for example `Timestamp(Milliseconds)`.
 
