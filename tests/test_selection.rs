@@ -394,3 +394,33 @@ fn test_array_selectors_equal_their_reference_forms() {
     assert_eq!(rows.n_rows(), 3);
     assert_eq!(rows.n_rows(), rows_ref.n_rows());
 }
+
+#[test]
+fn test_negative_i32_selectors_count_from_the_end() {
+    let resolved = |s: &dyn DataSelector| (mask_indices(&s.resolve_mask(5)), s.resolve_range(5));
+    assert_eq!(resolved(&-1i32), (vec![4], (4, 1)));
+    assert_eq!(resolved(&-5i32), (vec![0], (0, 1)));
+    assert_eq!(resolved(&(-3i32..)), (vec![2, 3, 4], (2, 3)));
+    assert_eq!(resolved(&(..-1i32)), (vec![0, 1, 2, 3], (0, 4)));
+    assert_eq!(resolved(&(-3i32..-1)), (vec![2, 3], (2, 2)));
+    assert_eq!(resolved(&(-3i32..=-1)), (vec![2, 3, 4], (2, 3)));
+    assert_eq!(resolved(&(1i32..-1)), (vec![1, 2, 3], (1, 3)));
+}
+
+#[test]
+fn test_out_of_range_i32_selectors_select_nothing() {
+    assert!(mask_indices(&7i32.resolve_mask(5)).is_empty());
+    assert!(mask_indices(&(-6i32).resolve_mask(5)).is_empty());
+    assert_eq!((-6i32).resolve_range(5), (0, 0));
+    assert!(mask_indices(&(-9i32..=-6).resolve_mask(5)).is_empty());
+    assert_eq!(mask_indices(&(-9i32..).resolve_mask(5)), vec![0, 1, 2, 3, 4]);
+}
+
+#[test]
+fn test_negative_row_selection_on_table() {
+    let table = create_test_table();
+    let n = table.n_rows;
+    assert_eq!(table.r(-1).n_rows(), 1);
+    assert_eq!(table.r(-2..).n_rows(), 2);
+    assert_eq!(table.r(..-1).n_rows(), n - 1);
+}

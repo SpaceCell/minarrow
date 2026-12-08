@@ -495,23 +495,26 @@ impl DataSelector for usize {
     }
 }
 
-/// Single data index from a plain integer literal. Negative values
-/// resolve to nothing.
+// Negative indices count from the end and clamp at zero.
+fn position(index: i32, count: usize) -> usize {
+    if index < 0 { count.saturating_sub(index.unsigned_abs() as usize) } else { index as usize }
+}
+
+/// Selects one element by index. Negative indices count from the end.
+/// An out-of-bounds index yields an empty selection.
 impl DataSelector for i32 {
     fn resolve_mask(&self, count: usize) -> Bitmask {
         let mut mask = Bitmask::new_set_all(count, false);
-        if *self >= 0 && (*self as usize) < count {
-            mask.set_true(*self as usize);
+        let (start, len) = self.resolve_range(count);
+        if len == 1 {
+            mask.set_true(start);
         }
         mask
     }
 
     fn resolve_range(&self, count: usize) -> (usize, usize) {
-        if *self >= 0 && (*self as usize) < count {
-            (*self as usize, 1)
-        } else {
-            (0, 0)
-        }
+        let in_range = if *self < 0 { self.unsigned_abs() as usize <= count } else { (*self as usize) < count };
+        if in_range { (position(*self, count), 1) } else { (0, 0) }
     }
 
     /// A single index is a contiguous window of length one.
@@ -636,22 +639,21 @@ impl DataSelector for Range<usize> {
     }
 }
 
-/// Data range selection from plain integer literals. Negative bounds
-/// clamp to zero.
+/// Selects a half-open range. Negative bounds count from the end.
+/// Bounds are clamped to `0..=count`.
 impl DataSelector for Range<i32> {
     fn resolve_mask(&self, count: usize) -> Bitmask {
         let mut mask = Bitmask::new_set_all(count, false);
-        let start = self.start.max(0) as usize;
-        let end = (self.end.max(0) as usize).min(count);
-        if start < end {
-            mask.set_range(start, end, true);
+        let (start, len) = self.resolve_range(count);
+        if len > 0 {
+            mask.set_range(start, start + len, true);
         }
         mask
     }
 
     fn resolve_range(&self, count: usize) -> (usize, usize) {
-        let start = self.start.max(0) as usize;
-        let end = (self.end.max(0) as usize).min(count);
+        let start = position(self.start, count).min(count);
+        let end = position(self.end, count).min(count);
         if start < end { (start, end - start) } else { (0, 0) }
     }
 
@@ -706,10 +708,11 @@ impl DataSelector for RangeFrom<usize> {
     }
 }
 
-/// Data range from selection from a plain integer literal.
+/// Selects from the start index to the end of the data.
+/// A negative start counts from the end.
 impl DataSelector for RangeFrom<i32> {
     fn resolve_mask(&self, count: usize) -> Bitmask {
-        let start = self.start.max(0) as usize;
+        let start = position(self.start, count);
         let mut mask = Bitmask::new_set_all(count, false);
         if start < count {
             mask.set_range(start, count, true);
@@ -718,7 +721,7 @@ impl DataSelector for RangeFrom<i32> {
     }
 
     fn resolve_range(&self, count: usize) -> (usize, usize) {
-        let start = self.start.max(0) as usize;
+        let start = position(self.start, count);
         if start < count { (start, count - start) } else { (0, 0) }
     }
 
@@ -774,11 +777,10 @@ impl DataSelector for RangeTo<usize> {
     }
 }
 
-/// Data range to selection from a plain integer literal. Negative bounds
-/// clamp to zero.
+/// Selects up to the exclusive end index. A negative end counts from the end.
 impl DataSelector for RangeTo<i32> {
     fn resolve_mask(&self, count: usize) -> Bitmask {
-        let end = (self.end.max(0) as usize).min(count);
+        let end = position(self.end, count).min(count);
         let mut mask = Bitmask::new_set_all(count, false);
         if end > 0 {
             mask.set_range(0, end, true);
@@ -787,7 +789,7 @@ impl DataSelector for RangeTo<i32> {
     }
 
     fn resolve_range(&self, count: usize) -> (usize, usize) {
-        let end = (self.end.max(0) as usize).min(count);
+        let end = position(self.end, count).min(count);
         (0, end)
     }
 
@@ -870,28 +872,25 @@ impl DataSelector for RangeInclusive<usize> {
     }
 }
 
-/// Data inclusive range selection from plain integer literals. Negative
-/// bounds clamp to zero.
+/// Selects an inclusive range. Negative bounds count from the end.
 impl DataSelector for RangeInclusive<i32> {
     fn resolve_mask(&self, count: usize) -> Bitmask {
-        if *self.end() < 0 {
-            return Bitmask::new_set_all(count, false);
-        }
-        let start = (*self.start()).max(0) as usize;
-        let end = (*self.end() as usize + 1).min(count);
         let mut mask = Bitmask::new_set_all(count, false);
-        if start < end {
-            mask.set_range(start, end, true);
+        let (start, len) = self.resolve_range(count);
+        if len > 0 {
+            mask.set_range(start, start + len, true);
         }
         mask
     }
 
     fn resolve_range(&self, count: usize) -> (usize, usize) {
-        if *self.end() < 0 {
+        let last = *self.end();
+        // Clamping an end before the first element would include that element.
+        if last < 0 && last.unsigned_abs() as usize > count {
             return (0, 0);
         }
-        let start = (*self.start()).max(0) as usize;
-        let end = (*self.end() as usize + 1).min(count);
+        let start = position(*self.start(), count).min(count);
+        let end = (position(last, count) + 1).min(count);
         if start < end { (start, end - start) } else { (0, 0) }
     }
 
