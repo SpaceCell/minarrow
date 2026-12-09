@@ -45,6 +45,7 @@
 use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 use std::ops::{Index, Range};
+use std::sync::Arc;
 
 use num_traits::{NumCast, Zero};
 #[cfg(feature = "parallel_proc")]
@@ -511,6 +512,24 @@ impl<T: Integer> StringArray<T> {
             offsets: offsets.into(),
             data,
             null_mask,
+        })
+    }
+
+    /// Converts owned buffers for the string offsets, bytes, and null mask to
+    /// shared storage.
+    ///
+    /// If any of these buffers are owned and the `Arc` has multiple strong
+    /// references, the array is cloned before conversion.
+    pub(crate) fn into_shared(self: Arc<Self>) -> Arc<Self> {
+        let mask_owned = self.null_mask.as_ref().is_some_and(|m| m.bits.is_owned());
+        if !self.offsets.is_owned() && !self.data.is_owned() && !mask_owned {
+            return self;
+        }
+        let arr = Arc::try_unwrap(self).unwrap_or_else(|arc| (*arc).clone());
+        Arc::new(StringArray {
+            offsets: arr.offsets.into_shared(),
+            data: arr.data.into_shared(),
+            null_mask: arr.null_mask.map(Bitmask::into_shared),
         })
     }
 }

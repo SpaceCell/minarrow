@@ -957,6 +957,14 @@ impl Bitmask {
         Some(Bitmask { bits, len })
     }
 
+    /// Converts the bit buffer to shared storage via [`Buffer::into_shared`].
+    pub(crate) fn into_shared(self) -> Self {
+        Bitmask {
+            bits: self.bits.into_shared(),
+            len: self.len,
+        }
+    }
+
     /// Slices by copying the data
     ///
     /// The copy runs one 64-bit word at a time. A byte-aligned `offset` copies

@@ -462,6 +462,29 @@ impl Table {
         table
     }
 
+    /// Converts each column's owned buffers to shared storage using
+    /// [`Array::into_shared`].
+    ///
+    /// A column with a single strong reference to its array reuses its existing
+    /// allocations. A column with owned buffers and multiple strong references
+    /// to its array is cloned before conversion.
+    ///
+    /// With the `views` feature, `table.slice(offset, len).to_table()` can reuse
+    /// the shared column buffers. For partial slices, Boolean values and null
+    /// masks are shared when the starting row is a multiple of eight and copied
+    /// otherwise. String offsets are copied and rebased to zero.
+    pub fn into_shared(self) -> Table {
+        let cols = self
+            .cols
+            .into_iter()
+            .map(|fa| FieldArray {
+                array: fa.array.into_shared(),
+                ..fa
+            })
+            .collect();
+        Table { cols, ..self }
+    }
+
     /// Returns a zero-copy view over rows `[offset, offset+len)`.
     /// This view borrows from the parent table and does not copy data.
     #[cfg(feature = "views")]
@@ -2345,6 +2368,362 @@ mod tests {
             } else {
                 panic!("Expected Float64");
             }
+        }
+    }
+
+    #[cfg(feature = "views")]
+    mod into_shared {
+        use std::mem::size_of;
+
+        use super::*;
+        use crate::{Buffer, CategoricalArray, FloatArray, StringArray, TextArray, Vec64};
+        #[cfg(feature = "decimal")]
+        use crate::DecimalArray;
+        #[cfg(feature = "datetime")]
+        use crate::{DatetimeArray, Dt, TemporalArray, TimeUnit};
+
+        const ROWS: usize = 40;
+
+        fn null_mask() -> Bitmask {
+            let bits: Vec<bool> = (0..ROWS).map(|i| i % 3 != 0).collect();
+            Bitmask::from_bools(&bits)
+        }
+
+        fn owned<T>(values: impl Iterator<Item = T>) -> Buffer<T> {
+            Buffer::from(values.collect::<Vec64<T>>())
+        }
+
+        // Each enabled value type is represented by a nullable column with owned buffers.
+        fn every_type_table() -> Table {
+            macro_rules! numeric {
+                ($name:literal, $variant:ident, $array:ident, $t:ty) => {
+                    FieldArray::from_arr(
+                        $name,
+                        Array::NumericArray(NumericArray::$variant(Arc::new($array::<$t>::new(
+                            owned((0..ROWS).map(|i| i as $t)),
+                            Some(null_mask()),
+                        )))),
+                    )
+                };
+            }
+            macro_rules! categorical {
+                ($name:literal, $variant:ident, $t:ty) => {{
+                    let codes: Vec<$t> = (0..ROWS).map(|i| (i % 3) as $t).collect();
+                    let dictionary = ["x", "y", "z"].map(String::from);
+                    let array = CategoricalArray::<$t>::from_slices(&codes, &dictionary);
+                    FieldArray::from_arr(
+                        $name,
+                        Array::TextArray(TextArray::$variant(Arc::new(CategoricalArray {
+                            null_mask: Some(null_mask()),
+                            ..array
+                        }))),
+                    )
+                }};
+            }
+            macro_rules! string {
+                ($name:literal, $variant:ident, $t:ty) => {{
+                    let words: Vec<String> = (0..ROWS).map(|i| "w".repeat(i % 4)).collect();
+                    let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+                    let array = StringArray::<$t>::from_slice(&refs);
+                    FieldArray::from_arr(
+                        $name,
+                        Array::TextArray(TextArray::$variant(Arc::new(StringArray {
+                            null_mask: Some(null_mask()),
+                            ..array
+                        }))),
+                    )
+                }};
+            }
+
+            let bools: Vec<bool> = (0..ROWS).map(|i| i % 5 < 2).collect();
+            #[allow(unused_mut)]
+            let mut cols = vec![
+                numeric!("i32", Int32, IntegerArray, i32),
+                numeric!("i64", Int64, IntegerArray, i64),
+                numeric!("u32", UInt32, IntegerArray, u32),
+                numeric!("u64", UInt64, IntegerArray, u64),
+                numeric!("f32", Float32, FloatArray, f32),
+                numeric!("f64", Float64, FloatArray, f64),
+                string!("str32", String32, u32),
+                categorical!("cat32", Categorical32, u32),
+                FieldArray::from_arr(
+                    "bool",
+                    BooleanArray::new(Bitmask::from_bools(&bools), Some(null_mask())),
+                ),
+            ];
+            #[cfg(feature = "extended_numeric_types")]
+            cols.extend([
+                numeric!("i8", Int8, IntegerArray, i8),
+                numeric!("i16", Int16, IntegerArray, i16),
+                numeric!("u8", UInt8, IntegerArray, u8),
+                numeric!("u16", UInt16, IntegerArray, u16),
+            ]);
+            #[cfg(feature = "large_string")]
+            cols.push(string!("str64", String64, u64));
+            #[cfg(feature = "default_categorical_8")]
+            cols.push(categorical!("cat8", Categorical8, u8));
+            #[cfg(feature = "extended_categorical")]
+            cols.extend([
+                categorical!("cat16", Categorical16, u16),
+                categorical!("cat64", Categorical64, u64),
+            ]);
+            #[cfg(feature = "decimal")]
+            cols.extend([
+                FieldArray::from_arr(
+                    "dec32",
+                    Array::NumericArray(NumericArray::Decimal32(Arc::new(DecimalArray::new(
+                        owned((0..ROWS).map(|i| i as i32 * 25)),
+                        Some(null_mask()),
+                        9,
+                        2,
+                    )))),
+                ),
+                FieldArray::from_arr(
+                    "dec64",
+                    Array::NumericArray(NumericArray::Decimal64(Arc::new(DecimalArray::new(
+                        owned((0..ROWS).map(|i| i as i64 * 125)),
+                        Some(null_mask()),
+                        18,
+                        3,
+                    )))),
+                ),
+                FieldArray::from_arr(
+                    "dec128",
+                    Array::NumericArray(NumericArray::Decimal128(Arc::new(DecimalArray::new(
+                        owned((0..ROWS).map(|i| i as i128 * 625)),
+                        Some(null_mask()),
+                        30,
+                        4,
+                    )))),
+                ),
+            ]);
+            #[cfg(feature = "datetime")]
+            cols.extend([
+                FieldArray::from_arr(
+                    "date32",
+                    Array::TemporalArray(TemporalArray::Datetime32(Arc::new(DatetimeArray::new(
+                        owned((0..ROWS).map(|i| 19_000 + i as i32)),
+                        Some(null_mask()),
+                        Dt::Date32,
+                    )))),
+                ),
+                FieldArray::from_arr(
+                    "ts64",
+                    Array::TemporalArray(TemporalArray::Datetime64(Arc::new(DatetimeArray::new(
+                        owned((0..ROWS).map(|i| 1_000_000 + i as i64)),
+                        Some(null_mask()),
+                        Dt::Timestamp(TimeUnit::Microseconds, None),
+                    )))),
+                ),
+            ]);
+            Table::new("every_type", Some(cols))
+        }
+
+        fn fixed<T>(data: &Buffer<T>, row: usize) -> (*const u8, usize, bool) {
+            (data.as_slice().as_ptr().cast(), row * size_of::<T>(), data.is_shared())
+        }
+
+        // Returns the value buffer's base pointer, the row's byte offset,
+        // and the buffer's shared storage status.
+        fn values(array: &Array, row: usize) -> (*const u8, usize, bool) {
+            match array {
+                Array::NumericArray(inner) => match inner {
+                    #[cfg(feature = "extended_numeric_types")]
+                    NumericArray::Int8(a) => fixed(&a.data, row),
+                    #[cfg(feature = "extended_numeric_types")]
+                    NumericArray::Int16(a) => fixed(&a.data, row),
+                    NumericArray::Int32(a) => fixed(&a.data, row),
+                    NumericArray::Int64(a) => fixed(&a.data, row),
+                    #[cfg(feature = "extended_numeric_types")]
+                    NumericArray::UInt8(a) => fixed(&a.data, row),
+                    #[cfg(feature = "extended_numeric_types")]
+                    NumericArray::UInt16(a) => fixed(&a.data, row),
+                    NumericArray::UInt32(a) => fixed(&a.data, row),
+                    NumericArray::UInt64(a) => fixed(&a.data, row),
+                    NumericArray::Float32(a) => fixed(&a.data, row),
+                    NumericArray::Float64(a) => fixed(&a.data, row),
+                    #[cfg(feature = "decimal")]
+                    NumericArray::Decimal32(a) => fixed(&a.data, row),
+                    #[cfg(feature = "decimal")]
+                    NumericArray::Decimal64(a) => fixed(&a.data, row),
+                    #[cfg(feature = "decimal")]
+                    NumericArray::Decimal128(a) => fixed(&a.data, row),
+                    NumericArray::Null => unreachable!(),
+                },
+                Array::TextArray(inner) => match inner {
+                    TextArray::String32(a) => {
+                        (a.data.as_slice().as_ptr(), a.offsets[row] as usize, a.data.is_shared())
+                    }
+                    #[cfg(feature = "large_string")]
+                    TextArray::String64(a) => {
+                        (a.data.as_slice().as_ptr(), a.offsets[row] as usize, a.data.is_shared())
+                    }
+                    #[cfg(feature = "default_categorical_8")]
+                    TextArray::Categorical8(a) => fixed(&a.data, row),
+                    #[cfg(feature = "extended_categorical")]
+                    TextArray::Categorical16(a) => fixed(&a.data, row),
+                    TextArray::Categorical32(a) => fixed(&a.data, row),
+                    #[cfg(feature = "extended_categorical")]
+                    TextArray::Categorical64(a) => fixed(&a.data, row),
+                    TextArray::Null => unreachable!(),
+                },
+                #[cfg(feature = "datetime")]
+                Array::TemporalArray(inner) => match inner {
+                    TemporalArray::Datetime32(a) => fixed(&a.data, row),
+                    TemporalArray::Datetime64(a) => fixed(&a.data, row),
+                    TemporalArray::Null => unreachable!(),
+                },
+                Array::BooleanArray(a) => {
+                    (a.data.bits.as_slice().as_ptr(), row / 8, a.data.bits.is_shared())
+                }
+                Array::Null => unreachable!(),
+            }
+        }
+
+        fn mask_bytes(array: &Array) -> &Buffer<u8> {
+            &array.null_mask().expect("nullable column").bits
+        }
+
+        fn column<'a>(table: &'a Table, name: &str) -> &'a Array {
+            &table.cols.iter().find(|c| c.field.name == name).unwrap().array
+        }
+
+        #[test]
+        fn into_shared_keeps_the_buffers_of_a_uniquely_owned_table() {
+            let table = every_type_table();
+            let before: Vec<(*const u8, *const u8)> = table
+                .cols
+                .iter()
+                .map(|c| {
+                    assert!(!values(&c.array, 0).2, "{} starts owned", c.field.name);
+                    (values(&c.array, 0).0, mask_bytes(&c.array).as_slice().as_ptr())
+                })
+                .collect();
+
+            let shared = table.into_shared();
+            for (col, (data, mask)) in shared.cols.iter().zip(before) {
+                let name = &col.field.name;
+                let (ptr, _, is_shared) = values(&col.array, 0);
+                assert!(is_shared, "{name} values are shared");
+                assert_eq!(ptr, data, "{name} values keep their address");
+                assert!(mask_bytes(&col.array).is_shared(), "{name} mask is shared");
+                assert_eq!(mask_bytes(&col.array).as_slice().as_ptr(), mask, "{name} mask keeps its address");
+            }
+        }
+
+        #[test]
+        fn string_offsets_move_into_shared_storage() {
+            let table = every_type_table();
+            let Array::TextArray(TextArray::String32(before)) = column(&table, "str32") else {
+                unreachable!()
+            };
+            let offsets = before.offsets.as_slice().as_ptr();
+
+            let shared = table.into_shared();
+            let Array::TextArray(TextArray::String32(a)) = column(&shared, "str32") else {
+                unreachable!()
+            };
+            assert!(a.offsets.is_shared());
+            assert_eq!(a.offsets.as_slice().as_ptr(), offsets);
+        }
+
+        #[test]
+        fn windows_share_the_column_buffers_at_their_offset() {
+            let shared = every_type_table().into_shared();
+            let window = shared.slice(16, 20).to_table();
+            let copied = shared.slice_clone(16, 20);
+
+            for ((col, win), copy) in shared.cols.iter().zip(&window.cols).zip(&copied.cols) {
+                let name = &col.field.name;
+                let (base, pos, _) = values(&col.array, 16);
+                let (ptr, _, is_shared) = values(&win.array, 0);
+                assert!(is_shared, "{name} window values are shared");
+                assert_eq!(ptr, base.wrapping_add(pos), "{name} window starts at row 16");
+                assert!(mask_bytes(&win.array).is_shared(), "{name} window mask is shared");
+                assert_eq!(
+                    mask_bytes(&win.array).as_slice().as_ptr(),
+                    mask_bytes(&col.array).as_slice().as_ptr().wrapping_add(2),
+                    "{name} window mask starts at byte 2"
+                );
+                // Copy the window to clear any trailing bits in its final mask byte
+                // before comparing it with the independently copied slice.
+                assert_eq!(win.array.slice_clone(0, 20), copy.array, "{name} window holds the copied values");
+                assert_eq!(win.null_count, (16..36).filter(|i| i % 3 == 0).count());
+            }
+        }
+
+        #[test]
+        fn null_masks_share_bytes_only_at_byte_aligned_offsets() {
+            let shared = every_type_table().into_shared();
+            for (offset, shares) in [(0, true), (8, true), (24, true), (3, false), (13, false)] {
+                let window = shared.slice(offset, 12).to_table();
+                let expected: Vec<bool> = (offset..offset + 12).map(|i| i % 3 != 0).collect();
+                for col in &window.cols {
+                    let name = &col.field.name;
+                    let mask = col.array.null_mask().unwrap();
+                    assert_eq!(mask.bits.is_shared(), shares, "{name} at offset {offset}");
+                    let got: Vec<bool> = (0..12).map(|i| mask.get(i)).collect();
+                    assert_eq!(got, expected, "{name} at offset {offset}");
+                }
+            }
+        }
+
+        #[test]
+        fn arrays_with_other_references_are_copied_once() {
+            let table = every_type_table();
+            let held = table.clone();
+            let shared = table.into_shared();
+
+            for (col, original) in shared.cols.iter().zip(&held.cols) {
+                let name = &col.field.name;
+                let (ptr, _, is_shared) = values(&col.array, 0);
+                let (held_ptr, _, held_shared) = values(&original.array, 0);
+                assert!(is_shared, "{name} copy is shared");
+                assert!(!held_shared, "{name} held array stays owned");
+                assert_ne!(ptr, held_ptr, "{name} is copied");
+                assert_eq!(col.array, original.array, "{name} copy holds the same values");
+            }
+
+            // Verify that each slice points into the converted column's value buffer.
+            let window = shared.slice(8, 16).to_table();
+            for (col, win) in shared.cols.iter().zip(&window.cols) {
+                let (base, pos, _) = values(&col.array, 8);
+                assert_eq!(values(&win.array, 0).0, base.wrapping_add(pos), "{}", col.field.name);
+            }
+        }
+
+        #[test]
+        fn shared_columns_are_unchanged() {
+            let shared = every_type_table().into_shared();
+            let before: Vec<(*const u8, *const u8)> = shared
+                .cols
+                .iter()
+                .map(|c| (values(&c.array, 0).0, mask_bytes(&c.array).as_slice().as_ptr()))
+                .collect();
+
+            // Retain a second strong reference to each array during conversion.
+            let held = shared.clone();
+            let again = shared.into_shared();
+            for (col, (data, mask)) in again.cols.iter().zip(before) {
+                let name = &col.field.name;
+                assert_eq!(values(&col.array, 0).0, data, "{name} values are unchanged");
+                assert_eq!(mask_bytes(&col.array).as_slice().as_ptr(), mask, "{name} mask is unchanged");
+            }
+            drop(held);
+        }
+
+        #[cfg(not(feature = "shared_dict"))]
+        #[test]
+        fn categorical_dictionaries_are_unchanged() {
+            fn dictionary(table: &Table) -> *const String {
+                let Array::TextArray(TextArray::Categorical32(a)) = column(table, "cat32") else {
+                    unreachable!()
+                };
+                a.unique_values.as_ptr()
+            }
+            let table = every_type_table();
+            let before = dictionary(&table);
+            assert_eq!(dictionary(&table.into_shared()), before);
         }
     }
 }

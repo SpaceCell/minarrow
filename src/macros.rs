@@ -740,6 +740,24 @@ macro_rules! impl_masked_array {
                     )?
                     ..Default::default() })
             }
+
+            /// Converts owned buffers for the value buffer and null mask to shared
+            /// storage.
+            ///
+            /// If any of these buffers are owned and the `Arc` has multiple strong
+            /// references, the array is cloned before conversion.
+            pub(crate) fn into_shared(self: ::std::sync::Arc<Self>) -> ::std::sync::Arc<Self> {
+                let mask_owned = self.null_mask.as_ref().is_some_and(|m| m.bits.is_owned());
+                if !self.data.is_owned() && !mask_owned {
+                    return self;
+                }
+                let arr = ::std::sync::Arc::try_unwrap(self).unwrap_or_else(|arc| (*arc).clone());
+                ::std::sync::Arc::new(Self {
+                    data: arr.data.into_shared(),
+                    null_mask: arr.null_mask.map(|m| m.into_shared()),
+                    ..arr
+                })
+            }
         }
     };
 }

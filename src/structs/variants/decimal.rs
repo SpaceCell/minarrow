@@ -56,6 +56,7 @@
 //! ```
 
 use std::fmt::{Display, Formatter};
+use std::sync::Arc;
 
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
@@ -233,6 +234,24 @@ impl<T: Integer> DecimalArray<T> {
             null_mask,
             precision: self.precision,
             scale: self.scale,
+        })
+    }
+
+    /// Converts owned buffers for the decimal values and null mask to shared
+    /// storage.
+    ///
+    /// If any of these buffers are owned and the `Arc` has multiple strong
+    /// references, the array is cloned before conversion.
+    pub(crate) fn into_shared(self: Arc<Self>) -> Arc<Self> {
+        let mask_owned = self.null_mask.as_ref().is_some_and(|m| m.bits.is_owned());
+        if !self.data.is_owned() && !mask_owned {
+            return self;
+        }
+        let arr = Arc::try_unwrap(self).unwrap_or_else(|arc| (*arc).clone());
+        Arc::new(Self {
+            data: arr.data.into_shared(),
+            null_mask: arr.null_mask.map(Bitmask::into_shared),
+            ..arr
         })
     }
 }
