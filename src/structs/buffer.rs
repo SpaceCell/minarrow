@@ -902,6 +902,20 @@ pub fn split_at_first_align64(ptr: *const u8, len_bytes: usize) -> Option<(usize
 }
 
 impl<T: Copy> Buffer<T> {
+    /// Converts an owned `Vec64` to a shared buffer without copying its elements.
+    ///
+    /// The shared buffer spans the original element range. Use
+    /// [`Buffer::shared_window`] to share a subrange of the same allocation.
+    /// Existing shared, `LBuffer`-backed, and borrowed buffers are returned unchanged.
+    pub(crate) fn into_shared(self) -> Self {
+        if !self.is_owned() {
+            return self;
+        }
+        // SAFETY: `Copy` types have no drop logic.
+        let (owner, offset, len) = unsafe { self.into_shared_parts() };
+        Self::from_shared_column(owner, offset, len)
+    }
+
     /// Shorten this buffer to at most `new_len` elements.
     ///
     /// - `Owned`: in-place `Vec64::truncate`.

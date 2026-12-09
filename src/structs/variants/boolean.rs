@@ -48,6 +48,7 @@
 use std::fmt::{Display, Formatter};
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut, Index, Not, Range};
+use std::sync::Arc;
 
 #[cfg(feature = "parallel_proc")]
 use rayon::iter::IntoParallelIterator;
@@ -389,6 +390,24 @@ impl BooleanArray<()> {
             null_mask,
             len,
             _phantom: PhantomData,
+        })
+    }
+
+    /// Converts owned buffers for the Boolean values and null mask to shared
+    /// storage.
+    ///
+    /// If any of these buffers are owned and the `Arc` has multiple strong
+    /// references, the array is cloned before conversion.
+    pub(crate) fn into_shared(self: Arc<Self>) -> Arc<Self> {
+        let mask_owned = self.null_mask.as_ref().is_some_and(|m| m.bits.is_owned());
+        if !self.data.bits.is_owned() && !mask_owned {
+            return self;
+        }
+        let arr = Arc::try_unwrap(self).unwrap_or_else(|arc| (*arc).clone());
+        Arc::new(BooleanArray {
+            data: arr.data.into_shared(),
+            null_mask: arr.null_mask.map(Bitmask::into_shared),
+            ..arr
         })
     }
 }

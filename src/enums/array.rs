@@ -2351,6 +2351,68 @@ impl Array {
         })
     }
 
+    /// Converts the array's owned buffers to shared storage.
+    ///
+    /// Conversion reuses the existing allocations when the array's `Arc` has a
+    /// single strong reference. If the array has owned buffers and multiple
+    /// strong references, it is cloned before conversion.
+    ///
+    /// Conversion applies to values, string offsets, category codes, and null
+    /// masks. Arrays without owned buffers are returned unchanged. Categorical
+    /// dictionaries retain their entries.
+    ///
+    /// With the `views` feature, partial views can reuse the resulting shared
+    /// buffers. String offsets are copied and rebased to zero. Boolean values
+    /// and null masks require a byte-aligned starting offset to share storage.
+    pub fn into_shared(self) -> Self {
+        match self {
+            Array::NumericArray(inner) => Self::NumericArray(match inner {
+                #[cfg(feature = "extended_numeric_types")]
+                NumericArray::Int8(arr) => NumericArray::Int8(arr.into_shared()),
+                #[cfg(feature = "extended_numeric_types")]
+                NumericArray::Int16(arr) => NumericArray::Int16(arr.into_shared()),
+                NumericArray::Int32(arr) => NumericArray::Int32(arr.into_shared()),
+                NumericArray::Int64(arr) => NumericArray::Int64(arr.into_shared()),
+                #[cfg(feature = "extended_numeric_types")]
+                NumericArray::UInt8(arr) => NumericArray::UInt8(arr.into_shared()),
+                #[cfg(feature = "extended_numeric_types")]
+                NumericArray::UInt16(arr) => NumericArray::UInt16(arr.into_shared()),
+                NumericArray::UInt32(arr) => NumericArray::UInt32(arr.into_shared()),
+                NumericArray::UInt64(arr) => NumericArray::UInt64(arr.into_shared()),
+                NumericArray::Float32(arr) => NumericArray::Float32(arr.into_shared()),
+                NumericArray::Float64(arr) => NumericArray::Float64(arr.into_shared()),
+                #[cfg(feature = "decimal")]
+                NumericArray::Decimal32(arr) => NumericArray::Decimal32(arr.into_shared()),
+                #[cfg(feature = "decimal")]
+                NumericArray::Decimal64(arr) => NumericArray::Decimal64(arr.into_shared()),
+                #[cfg(feature = "decimal")]
+                NumericArray::Decimal128(arr) => NumericArray::Decimal128(arr.into_shared()),
+                NumericArray::Null => NumericArray::Null,
+            }),
+            Array::TextArray(inner) => Self::TextArray(match inner {
+                TextArray::String32(arr) => TextArray::String32(arr.into_shared()),
+                #[cfg(feature = "large_string")]
+                TextArray::String64(arr) => TextArray::String64(arr.into_shared()),
+                #[cfg(feature = "default_categorical_8")]
+                TextArray::Categorical8(arr) => TextArray::Categorical8(arr.into_shared()),
+                #[cfg(feature = "extended_categorical")]
+                TextArray::Categorical16(arr) => TextArray::Categorical16(arr.into_shared()),
+                TextArray::Categorical32(arr) => TextArray::Categorical32(arr.into_shared()),
+                #[cfg(feature = "extended_categorical")]
+                TextArray::Categorical64(arr) => TextArray::Categorical64(arr.into_shared()),
+                TextArray::Null => TextArray::Null,
+            }),
+            #[cfg(feature = "datetime")]
+            Array::TemporalArray(inner) => Self::TemporalArray(match inner {
+                TemporalArray::Datetime32(arr) => TemporalArray::Datetime32(arr.into_shared()),
+                TemporalArray::Datetime64(arr) => TemporalArray::Datetime64(arr.into_shared()),
+                TemporalArray::Null => TemporalArray::Null,
+            }),
+            Array::BooleanArray(arr) => Self::BooleanArray(arr.into_shared()),
+            Array::Null => Self::Null,
+        }
+    }
+
     /// Arrow physical type for this array.
     pub fn arrow_type(&self) -> ArrowType {
         match self {

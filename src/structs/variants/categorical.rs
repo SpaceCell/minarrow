@@ -37,6 +37,7 @@
 use std::collections::HashMap;
 use std::fmt::{Debug, Display, Formatter};
 use std::slice::{Iter, IterMut};
+use std::sync::Arc;
 
 #[cfg(feature = "parallel_proc")]
 use rayon::iter::ParallelIterator;
@@ -665,6 +666,24 @@ impl<T: Integer> CategoricalArray<T> {
             #[cfg(feature = "shared_dict")]
             dictionary: self.dictionary.clone(),
             null_mask,
+        })
+    }
+
+    /// Converts owned buffers for the category codes and null mask to shared
+    /// storage.
+    ///
+    /// If any of these buffers are owned and the `Arc` has multiple strong
+    /// references, the array is cloned before conversion.
+    pub(crate) fn into_shared(self: Arc<Self>) -> Arc<Self> {
+        let mask_owned = self.null_mask.as_ref().is_some_and(|m| m.bits.is_owned());
+        if !self.data.is_owned() && !mask_owned {
+            return self;
+        }
+        let arr = Arc::try_unwrap(self).unwrap_or_else(|arc| (*arc).clone());
+        Arc::new(Self {
+            data: arr.data.into_shared(),
+            null_mask: arr.null_mask.map(Bitmask::into_shared),
+            ..arr
         })
     }
 }
