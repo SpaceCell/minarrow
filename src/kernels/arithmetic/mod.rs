@@ -564,6 +564,16 @@ mod tests {
 
     #[cfg(feature = "datetime")]
     use crate::kernels::arithmetic::dispatch::apply_datetime_i64;
+    #[cfg(feature = "datetime")]
+    use crate::TemporalArray;
+
+    #[cfg(feature = "datetime")]
+    fn datetime64(result: TemporalArray) -> DatetimeArray<i64> {
+        match result {
+            TemporalArray::Datetime64(arr) => (*arr).clone(),
+            other => panic!("expected a 64-bit temporal result, got {other:?}"),
+        }
+    }
 
     #[cfg(feature = "datetime")]
     #[test]
@@ -578,7 +588,7 @@ mod tests {
         );
         let lhs_slice = (&lhs, 0, lhs.len());
         let rhs_slice = (&rhs, 0, rhs.len());
-        let out = apply_datetime_i64(lhs_slice, rhs_slice, ArithmeticOperator::Add).unwrap();
+        let out = datetime64(apply_datetime_i64(lhs_slice, rhs_slice, ArithmeticOperator::Add).unwrap());
         assert_eq!(out.data.as_slice(), &[1_010, 2_020, 3_030]);
         assert!(out.null_mask.is_none());
     }
@@ -597,26 +607,21 @@ mod tests {
         let lhs_slice = (&lhs, 0, lhs.len());
         let rhs_slice = (&rhs, 0, rhs.len());
 
-        let out = apply_datetime_i64(lhs_slice, rhs_slice, ArithmeticOperator::Add).unwrap();
+        let out = datetime64(apply_datetime_i64(lhs_slice, rhs_slice, ArithmeticOperator::Add).unwrap());
         assert_eq!(out.data.as_slice(), &[11, 22, 33, 44]);
 
-        let out = apply_datetime_i64(lhs_slice, rhs_slice, ArithmeticOperator::Subtract).unwrap();
+        let out = datetime64(apply_datetime_i64(lhs_slice, rhs_slice, ArithmeticOperator::Subtract).unwrap());
         assert_eq!(out.data.as_slice(), &[9, 18, 27, 36]);
 
-        let out = apply_datetime_i64(lhs_slice, rhs_slice, ArithmeticOperator::Multiply).unwrap();
-        assert_eq!(out.data.as_slice(), &[10, 40, 90, 160]);
-
-        let out = apply_datetime_i64(lhs_slice, rhs_slice, ArithmeticOperator::Divide).unwrap();
-        assert_eq!(out.data.as_slice(), &[10, 10, 10, 10]);
-
-        let out = apply_datetime_i64(lhs_slice, rhs_slice, ArithmeticOperator::Remainder).unwrap();
-        assert_eq!(out.data.as_slice(), &[0, 0, 0, 0]);
-
-        let out = apply_datetime_i64(lhs_slice, rhs_slice, ArithmeticOperator::Power).unwrap();
-        assert_eq!(
-            out.data.as_slice(),
-            &[10_i64.pow(1), 20_i64.pow(2), 30_i64.pow(3), 40_i64.pow(4)]
-        );
+        for op in [
+            ArithmeticOperator::Multiply,
+            ArithmeticOperator::Divide,
+            ArithmeticOperator::Remainder,
+            ArithmeticOperator::FloorDiv,
+            ArithmeticOperator::Power,
+        ] {
+            assert!(apply_datetime_i64(lhs_slice, rhs_slice, op).is_err());
+        }
     }
 
     #[cfg(feature = "datetime")]
@@ -634,14 +639,14 @@ mod tests {
         let lhs_slice = (&lhs, 0, lhs.len());
         let rhs_slice = (&rhs, 0, rhs.len());
 
-        let out = apply_datetime_i64(lhs_slice, rhs_slice, ArithmeticOperator::Add).unwrap();
+        let out = datetime64(apply_datetime_i64(lhs_slice, rhs_slice, ArithmeticOperator::Add).unwrap());
         assert_eq!(out.data.as_slice(), &[11, 22, 33, 44]);
 
         // Masked
         let mut lhs_masked = lhs.clone();
         lhs_masked.null_mask = Some(mask.clone());
         let lhs_slice_masked = (&lhs_masked, 0, lhs_masked.len());
-        let out = apply_datetime_i64(lhs_slice_masked, rhs_slice, ArithmeticOperator::Add).unwrap();
+        let out = datetime64(apply_datetime_i64(lhs_slice_masked, rhs_slice, ArithmeticOperator::Add).unwrap());
         let expected = vec![11, 0, 33, 44];
         let mask_vec: Vec<bool> = (0..4).map(|i| mask.get(i)).collect();
         assert_eq!(out.data.as_slice(), &expected);
@@ -663,7 +668,7 @@ mod tests {
         );
         let lhs_slice = (&lhs_empty, 0, lhs_empty.len());
         let rhs_slice = (&rhs_empty, 0, rhs_empty.len());
-        let out = apply_datetime_i64(lhs_slice, rhs_slice, ArithmeticOperator::Add).unwrap();
+        let out = datetime64(apply_datetime_i64(lhs_slice, rhs_slice, ArithmeticOperator::Add).unwrap());
         assert!(out.is_empty());
     }
 

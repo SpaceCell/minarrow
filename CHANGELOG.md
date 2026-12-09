@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - `Dt` consolidates the temporal Arrow types: `Date32`, `Date64`, `Time32`, `Time64`, `Duration32`, `Duration64`, `Timestamp` and `Interval`.
     - `DatetimeArray` holds its temporal type in `dtype: Dt`, replacing the more limited `time_unit` field.
     - The `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` macros received a `Dt` argument in place of a `TimeUnit`.
+* `apply_datetime_i32` and `apply_datetime_i64` now return `TemporalArray`, which supports 64-bit results for 32-bit inputs. To wrap the result in an `Array`, pass it to `Array::TemporalArray`.
 
 ## Added
 * Row selection accepts a range paired with a step, following Python's `start:stop:step`. `r((.., 2))` selects every second row and `r((.., -1))` reverses the rows.
@@ -32,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `ArrayV` equality involving cached nulls. Identical windows previously compared unequal when (only) one had computed its cached null count.
 * `Bitmask::extend` length handling has been corrected for appended bits, which applies to null masks in `SuperArrayV` consolidation.
 * `DatetimeOps::cast_time_unit` now returns null for values outside the `i64` range of the target unit. The conversion previously overflowed, for example when casting seconds after the year 2262 to nanoseconds.
+* Subtracting two timestamps with matching time zones returns a `Duration64` in the finer input unit. Subtracting two `Date32` values returns `Duration64(Seconds)` and requires `datetime_ops` to convert days to seconds. Subtracting two `Date64` values returns `Duration64(Milliseconds)`.
+* Subtracting timestamps with matching time zones or applying a `Duration64` offset to a timestamp uses the finer input unit. Converting between units requires the `datetime_ops` feature. Values that overflow during conversion produce null results.
+* Datetime arithmetic returns `KernelError::UnsupportedType` for multiplication, division, remainder, floor division and exponentiation.
+* Datetime arithmetic now propagates nulls from array windows using each input's own offset.
 * `TryFrom<Value>` for `Array` and `ArrayV` now resolves `SuperArrayView` chunks to the field type, or to the resolved common type without a field, when `allow_mixed_array_batches` is enabled. Mixed chunk types previously caused a panic.
 * The `Display` output of `Table`, `TableV`, `SuperArray`, `FieldArray` and `DatetimeArray` now writes column types and time units through their `Display` implementations. They were previously written through `Debug`, and therefore builds that compile `Debug` formatting as empty, such as with `-Zfmt-debug=none`, printed headers without their types. Temporal column types in table headers now read as their `Display` form - for example `Timestamp(Milliseconds)`.
 
