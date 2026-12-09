@@ -53,8 +53,12 @@ pub fn broadcast_table_with_operator(
         // Route through array broadcasting
         let result_array = resolve_binary_arithmetic(op, col_l.clone(), col_r.clone(), None)?;
 
-        // Create new FieldArray with the field schema from the left table
-        let result_field_array = FieldArray::new(table_l.fields[i].as_ref().clone(), result_array);
+        // Create new FieldArray with the field name and metadata from the left table,
+        // typed by the result
+        let field = &table_l.fields[i];
+        let result_field =
+            create_field_for_array(&field.name, &result_array, None, Some(field.metadata.clone()));
+        let result_field_array = FieldArray::new(result_field, result_array);
         result_field_arrays.push(result_field_array);
     }
 
@@ -105,11 +109,7 @@ pub fn broadcast_table_add(
             format!("col_{}", i)
         };
 
-        let field_dtype = if i < lhs_table.fields.len() {
-            lhs_table.fields[i].dtype.clone()
-        } else {
-            result_array.arrow_type()
-        };
+        let field_dtype = result_array.arrow_type();
 
         let field = Field::new(
             field_name,
@@ -754,5 +754,34 @@ mod tests {
         } else {
             panic!("Expected Int32 array");
         }
+    }
+
+    #[test]
+    fn promoted_columns_report_the_result_type() {
+        use crate::{ArrowType, FloatArray};
+
+        let ints = Table::new(
+            "ints".to_string(),
+            Some(vec![FieldArray::from_arr(
+                "value",
+                Array::from_int32(IntegerArray::from_slice(&[1, 2])),
+            )]),
+        );
+        let floats = Table::new(
+            "floats".to_string(),
+            Some(vec![FieldArray::from_arr(
+                "value",
+                Array::from_float64(FloatArray::from_slice(&[0.5, 0.25])),
+            )]),
+        );
+
+        let result =
+            broadcast_table_with_operator(ArithmeticOperator::Add, ints.clone(), floats.clone())
+                .unwrap();
+        assert_eq!(result.cols[0].array.arrow_type(), ArrowType::Float64);
+        assert_eq!(result.cols[0].field.dtype, ArrowType::Float64);
+
+        let result = broadcast_table_add(ints, floats, None).unwrap();
+        assert_eq!(result.cols[0].field.dtype, ArrowType::Float64);
     }
 }

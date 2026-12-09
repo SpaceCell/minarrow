@@ -62,7 +62,10 @@ pub fn broadcast_arrayview_to_table(
         .iter()
         .zip(new_cols?)
         .map(|(original_field_array, array)| {
-            FieldArray::new_arc(original_field_array.field.clone(), array)
+            let field = &original_field_array.field;
+            let result_field =
+                create_field_for_array(&field.name, &array, None, Some(field.metadata.clone()));
+            FieldArray::new(result_field, array)
         })
         .collect();
 

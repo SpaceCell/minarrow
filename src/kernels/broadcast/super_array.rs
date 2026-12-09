@@ -24,6 +24,7 @@ use crate::enums::operators::ArithmeticOperator;
 use crate::kernels::broadcast::array::{broadcast_array_add, broadcast_array_to_table};
 use crate::kernels::broadcast::broadcast_value;
 use crate::kernels::routing::arithmetic::resolve_binary_arithmetic;
+use crate::structs::field_array::create_field_for_array;
 use crate::traits::shape::Shape;
 use crate::{Bitmask, FieldArray, SuperArray, SuperArrayV, Table, Value};
 
@@ -99,10 +100,13 @@ pub fn broadcast_superarray_to_scalar(
                 Value::Scalar(scalar.clone()),
             )?;
             match chunk_result {
-                Value::Array(arr) => Ok(FieldArray::new(
-                    super_array.field_ref().clone(),
-                    Arc::unwrap_or_clone(arr),
-                )),
+                Value::Array(arr) => {
+                    let field = super_array.field_ref();
+                    let arr = Arc::unwrap_or_clone(arr);
+                    let result_field =
+                        create_field_for_array(&field.name, &arr, None, Some(field.metadata.clone()));
+                    Ok(FieldArray::new(result_field, arr))
+                }
                 _ => Err(MinarrowError::TypeError {
                     from: "Array chunk + Scalar",
                     to: "Array",
@@ -132,10 +136,13 @@ pub fn broadcast_superarrayview_to_scalar(
                 Value::Scalar(scalar.clone()),
             )?;
             match chunk_result {
-                Value::Array(arr) => Ok(FieldArray::new(
-                    (**super_array_view.field.as_ref().expect("broadcasting a SuperArrayV requires field metadata")).clone(),
-                    Arc::unwrap_or_clone(arr),
-                )),
+                Value::Array(arr) => {
+                    let field = super_array_view.field.as_ref().expect("broadcasting a SuperArrayV requires field metadata");
+                    let arr = Arc::unwrap_or_clone(arr);
+                    let result_field =
+                        create_field_for_array(&field.name, &arr, None, Some(field.metadata.clone()));
+                    Ok(FieldArray::new(result_field, arr))
+                }
                 _ => Err(MinarrowError::TypeError {
                     from: "ArrayView chunk + Scalar",
                     to: "Array",
@@ -286,10 +293,11 @@ pub fn broadcast_arrayview_to_superarray(
 
         match result {
             Value::Array(arr) => {
-                let field_array = FieldArray::new_arc(
-                    super_array.field.clone().unwrap(),
-                    Arc::unwrap_or_clone(arr),
-                );
+                let field = super_array.field.as_ref().unwrap();
+                let arr = Arc::unwrap_or_clone(arr);
+                let result_field =
+                    create_field_for_array(&field.name, &arr, None, Some(field.metadata.clone()));
+                let field_array = FieldArray::new(result_field, arr);
                 result_chunks.push(field_array);
             }
             _ => {
@@ -342,10 +350,11 @@ pub fn broadcast_superarray_to_arrayview(
 
         match result {
             Value::Array(arr) => {
-                let field_array = FieldArray::new_arc(
-                    super_array.field.clone().unwrap(),
-                    Arc::unwrap_or_clone(arr),
-                );
+                let field = super_array.field.as_ref().unwrap();
+                let arr = Arc::unwrap_or_clone(arr);
+                let result_field =
+                    create_field_for_array(&field.name, &arr, None, Some(field.metadata.clone()));
+                let field_array = FieldArray::new(result_field, arr);
                 result_chunks.push(field_array);
             }
             _ => {
@@ -398,11 +407,11 @@ pub fn broadcast_arrayview_to_superarrayview(
 
         match result {
             Value::Array(arr) => {
-                let field_array =
-                    FieldArray::new_arc(
-                        super_array_view.field.clone().expect("broadcasting a SuperArrayV requires field metadata"),
-                        Arc::unwrap_or_clone(arr),
-                    );
+                let field = super_array_view.field.as_ref().expect("broadcasting a SuperArrayV requires field metadata");
+                let arr = Arc::unwrap_or_clone(arr);
+                let result_field =
+                    create_field_for_array(&field.name, &arr, None, Some(field.metadata.clone()));
+                let field_array = FieldArray::new(result_field, arr);
                 result_chunks.push(field_array);
             }
             _ => {
@@ -455,11 +464,11 @@ pub fn broadcast_superarrayview_to_arrayview(
 
         match result {
             Value::Array(arr) => {
-                let field_array =
-                    FieldArray::new_arc(
-                        super_array_view.field.clone().expect("broadcasting a SuperArrayV requires field metadata"),
-                        Arc::unwrap_or_clone(arr),
-                    );
+                let field = super_array_view.field.as_ref().expect("broadcasting a SuperArrayV requires field metadata");
+                let arr = Arc::unwrap_or_clone(arr);
+                let result_field =
+                    create_field_for_array(&field.name, &arr, None, Some(field.metadata.clone()));
+                let field_array = FieldArray::new(result_field, arr);
                 result_chunks.push(field_array);
             }
             _ => {
