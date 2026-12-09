@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - `Dt` consolidates the temporal Arrow types: `Date32`, `Date64`, `Time32`, `Time64`, `Duration32`, `Duration64`, `Timestamp` and `Interval`.
     - `DatetimeArray` holds its temporal type in `dtype: Dt`, replacing the more limited `time_unit` field.
     - The `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` macros received a `Dt` argument in place of a `TimeUnit`.
-* `apply_datetime_i32` and `apply_datetime_i64` now return `TemporalArray`, which supports 64-bit results for 32-bit inputs. To wrap the result in an `Array`, pass it to `Array::TemporalArray`.
+* `apply_datetime_i32` and `apply_datetime_i64` now return `TemporalArray`, which supports 64-bit results for 32-bit inputs.
 
 ## Added
 * Row selection accepts a range paired with a step, following Python's `start:stop:step`. `r((.., 2))` selects every second row and `r((.., -1))` reverses the rows.
