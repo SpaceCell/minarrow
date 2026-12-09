@@ -432,7 +432,7 @@ macro_rules! impl_apply_fma_float {
 /// # Errors
 ///
 /// Operators other than `Add` and `Subtract` return `KernelError::UnsupportedType`.
-/// A required unit conversion returns the same error if `datetime_ops` is disabled.
+/// Required unit conversions return the same error if `datetime_ops` is disabled.
 ///
 /// # Result types
 /// | Left | Op | Right | Result |
