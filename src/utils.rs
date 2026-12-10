@@ -115,11 +115,10 @@ pub fn parse_datetime_str(s: &str) -> Option<i64> {
             }
         }
 
-        // Try parsing as time only "%H:%M:%S" (use today's date)
+        // Try parsing as time only "%H:%M:%S", on 1970-01-01. The fixed date
+        // gives the same result on every run, independent of the clock.
         if let Ok(time) = Time::parse(s, TIME_FORMAT.as_slice()) {
-            let today = OffsetDateTime::now_utc().date();
-            let dt_primitive = today.with_time(time);
-            let dt_utc = dt_primitive.assume_utc();
+            let dt_utc = OffsetDateTime::UNIX_EPOCH.replace_time(time);
             return Some(
                 dt_utc.unix_timestamp() * 1_000 + (dt_utc.nanosecond() / 1_000_000) as i64,
             );
@@ -522,9 +521,11 @@ mod datetime_text_tests {
     }
 
     #[test]
-    fn test_time_text_parses_as_that_time_today() {
-        let parsed = parse_datetime_str("09:30:00").expect("the time text parses");
-        assert_eq!(parsed.rem_euclid(86_400_000), 34_200_000);
+    fn test_time_text_parses_as_that_time_on_1970_01_01() {
+        // 09:30:00 is 34,200,000 ms into the first day of the epoch.
+        assert_eq!(parse_datetime_str("09:30:00"), Some(34_200_000));
+        assert_eq!(parse_datetime_str("00:00:00"), Some(0));
+        assert_eq!(parse_datetime_str("23:59:59"), Some(86_399_000));
     }
 
     #[test]
