@@ -575,8 +575,8 @@ impl Concatenate for Value {
                 to: "Value",
                 message: Some(format!(
                     "Cannot concatenate mismatched Value types: {} and {}",
-                    value_variant_name(&lhs),
-                    value_variant_name(&rhs)
+                    lhs.variant_name(),
+                    rhs.variant_name()
                 )),
             }),
         }
@@ -624,51 +624,57 @@ fn scalar_variant_name(scalar: &crate::Scalar) -> &'static str {
     }
 }
 
-/// Helper function to get value variant name for error messages
-pub(crate) fn value_variant_name(value: &Value) -> &'static str {
-    match value {
-        #[cfg(feature = "scalar_type")]
-        Value::Scalar(_) => "Scalar",
-        Value::Array(_) => "Array",
-        #[cfg(feature = "views")]
-        Value::ArrayView(_) => "ArrayView",
-        Value::Table(_) => "Table",
-        #[cfg(feature = "views")]
-        Value::TableView(_) => "TableView",
-        #[cfg(feature = "chunked")]
-        Value::SuperArray(_) => "SuperArray",
-        #[cfg(all(feature = "chunked", feature = "views"))]
-        Value::SuperArrayView(_) => "SuperArrayView",
-        #[cfg(feature = "chunked")]
-        Value::SuperTable(_) => "SuperTable",
-        #[cfg(all(feature = "chunked", feature = "views"))]
-        Value::SuperTableView(_) => "SuperTableView",
-        Value::FieldArray(_) => "FieldArray",
-        #[cfg(feature = "matrix")]
-        Value::Matrix(_) => "Matrix",
-        #[cfg(all(feature = "matrix", feature = "views"))]
-        Value::MatrixView(_) => "MatrixView",
-        #[cfg(feature = "ndarray")]
-        Value::NdArray(_) => "NdArray",
-        #[cfg(all(feature = "ndarray", feature = "views"))]
-        Value::NdArrayView(_) => "NdArrayView",
-        #[cfg(all(feature = "ndarray", feature = "chunked"))]
-        Value::SuperNdArray(_) => "SuperNdArray",
-        #[cfg(all(feature = "ndarray", feature = "chunked", feature = "views"))]
-        Value::SuperNdArrayView(_) => "SuperNdArrayView",
-        #[cfg(feature = "xarray")]
-        Value::XArray(_) => "XArray",
-        #[cfg(feature = "cube")]
-        Value::Cube(_) => "Cube",
-        Value::VecValue(_) => "VecValue",
-        Value::BoxValue(_) => "BoxValue",
-        Value::ArcValue(_) => "ArcValue",
-        Value::Tuple2(_) => "Tuple2",
-        Value::Tuple3(_) => "Tuple3",
-        Value::Tuple4(_) => "Tuple4",
-        Value::Tuple5(_) => "Tuple5",
-        Value::Tuple6(_) => "Tuple6",
-        Value::Custom(_) => "Custom",
+impl Value {
+    /// Returns the name of the value's variant, such as `"Table"` or
+    /// `"Scalar"`.
+    ///
+    /// Conversion errors such as `MinarrowError::TypeError` report the same
+    /// name in their `from` field.
+    pub fn variant_name(&self) -> &'static str {
+        match self {
+            #[cfg(feature = "scalar_type")]
+            Value::Scalar(_) => "Scalar",
+            Value::Array(_) => "Array",
+            #[cfg(feature = "views")]
+            Value::ArrayView(_) => "ArrayView",
+            Value::Table(_) => "Table",
+            #[cfg(feature = "views")]
+            Value::TableView(_) => "TableView",
+            #[cfg(feature = "chunked")]
+            Value::SuperArray(_) => "SuperArray",
+            #[cfg(all(feature = "chunked", feature = "views"))]
+            Value::SuperArrayView(_) => "SuperArrayView",
+            #[cfg(feature = "chunked")]
+            Value::SuperTable(_) => "SuperTable",
+            #[cfg(all(feature = "chunked", feature = "views"))]
+            Value::SuperTableView(_) => "SuperTableView",
+            Value::FieldArray(_) => "FieldArray",
+            #[cfg(feature = "matrix")]
+            Value::Matrix(_) => "Matrix",
+            #[cfg(all(feature = "matrix", feature = "views"))]
+            Value::MatrixView(_) => "MatrixView",
+            #[cfg(feature = "ndarray")]
+            Value::NdArray(_) => "NdArray",
+            #[cfg(all(feature = "ndarray", feature = "views"))]
+            Value::NdArrayView(_) => "NdArrayView",
+            #[cfg(all(feature = "ndarray", feature = "chunked"))]
+            Value::SuperNdArray(_) => "SuperNdArray",
+            #[cfg(all(feature = "ndarray", feature = "chunked", feature = "views"))]
+            Value::SuperNdArrayView(_) => "SuperNdArrayView",
+            #[cfg(feature = "xarray")]
+            Value::XArray(_) => "XArray",
+            #[cfg(feature = "cube")]
+            Value::Cube(_) => "Cube",
+            Value::VecValue(_) => "VecValue",
+            Value::BoxValue(_) => "BoxValue",
+            Value::ArcValue(_) => "ArcValue",
+            Value::Tuple2(_) => "Tuple2",
+            Value::Tuple3(_) => "Tuple3",
+            Value::Tuple4(_) => "Tuple4",
+            Value::Tuple5(_) => "Tuple5",
+            Value::Tuple6(_) => "Tuple6",
+            Value::Custom(_) => "Custom",
+        }
     }
 }
 
