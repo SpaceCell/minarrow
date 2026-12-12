@@ -17,7 +17,6 @@
 //! Contains From/TryFrom implementations and value creation macros.
 
 use super::Value;
-use super::impls::value_variant_name;
 #[cfg(feature = "cube")]
 use crate::Cube;
 #[cfg(feature = "matrix")]
@@ -65,7 +64,7 @@ impl Value {
     pub fn scalar(&self) -> &Scalar {
         match self {
             Value::Scalar(s) => s,
-            _ => panic!("Expected Value::Scalar, found {}", value_variant_name(self)),
+            _ => panic!("Expected Value::Scalar, found {}", self.variant_name()),
         }
     }
 
@@ -76,7 +75,7 @@ impl Value {
         match self {
             Value::Scalar(s) => Ok(s),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "Scalar",
                 message: None,
             }),
@@ -90,7 +89,7 @@ impl Value {
     pub fn arr(&self) -> &Array {
         match self {
             Value::Array(a) => a,
-            _ => panic!("Expected Value::Array, found {}", value_variant_name(self)),
+            _ => panic!("Expected Value::Array, found {}", self.variant_name()),
         }
     }
 
@@ -100,7 +99,7 @@ impl Value {
         match self {
             Value::Array(a) => Ok(a),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "Array",
                 message: None,
             }),
@@ -117,7 +116,7 @@ impl Value {
             Value::ArrayView(av) => av,
             _ => panic!(
                 "Expected Value::ArrayView, found {}",
-                value_variant_name(self)
+                self.variant_name()
             ),
         }
     }
@@ -129,7 +128,7 @@ impl Value {
         match self {
             Value::ArrayView(av) => Ok(av),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "ArrayV",
                 message: None,
             }),
@@ -145,7 +144,7 @@ impl Value {
             Value::FieldArray(fa) => fa,
             _ => panic!(
                 "Expected Value::FieldArray, found {}",
-                value_variant_name(self)
+                self.variant_name()
             ),
         }
     }
@@ -156,7 +155,7 @@ impl Value {
         match self {
             Value::FieldArray(fa) => Ok(fa),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "FieldArray",
                 message: None,
             }),
@@ -170,7 +169,7 @@ impl Value {
     pub fn table(&self) -> &Table {
         match self {
             Value::Table(t) => t,
-            _ => panic!("Expected Value::Table, found {}", value_variant_name(self)),
+            _ => panic!("Expected Value::Table, found {}", self.variant_name()),
         }
     }
 
@@ -180,7 +179,7 @@ impl Value {
         match self {
             Value::Table(t) => Ok(t),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "Table",
                 message: None,
             }),
@@ -197,7 +196,7 @@ impl Value {
             Value::TableView(tv) => tv,
             _ => panic!(
                 "Expected Value::TableView, found {}",
-                value_variant_name(self)
+                self.variant_name()
             ),
         }
     }
@@ -209,7 +208,7 @@ impl Value {
         match self {
             Value::TableView(tv) => Ok(tv),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "TableV",
                 message: None,
             }),
@@ -226,7 +225,7 @@ impl Value {
             Value::SuperArray(sa) => sa,
             _ => panic!(
                 "Expected Value::SuperArray, found {}",
-                value_variant_name(self)
+                self.variant_name()
             ),
         }
     }
@@ -238,7 +237,7 @@ impl Value {
         match self {
             Value::SuperArray(sa) => Ok(sa),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "SuperArray",
                 message: None,
             }),
@@ -255,7 +254,7 @@ impl Value {
             Value::SuperArrayView(sav) => sav,
             _ => panic!(
                 "Expected Value::SuperArrayView, found {}",
-                value_variant_name(self)
+                self.variant_name()
             ),
         }
     }
@@ -267,7 +266,7 @@ impl Value {
         match self {
             Value::SuperArrayView(sav) => Ok(sav),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "SuperArrayV",
                 message: None,
             }),
@@ -284,7 +283,7 @@ impl Value {
             Value::SuperTable(st) => st,
             _ => panic!(
                 "Expected Value::SuperTable, found {}",
-                value_variant_name(self)
+                self.variant_name()
             ),
         }
     }
@@ -296,7 +295,7 @@ impl Value {
         match self {
             Value::SuperTable(st) => Ok(st),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "SuperTable",
                 message: None,
             }),
@@ -313,7 +312,7 @@ impl Value {
             Value::SuperTableView(stv) => stv,
             _ => panic!(
                 "Expected Value::SuperTableView, found {}",
-                value_variant_name(self)
+                self.variant_name()
             ),
         }
     }
@@ -325,7 +324,7 @@ impl Value {
         match self {
             Value::SuperTableView(stv) => Ok(stv),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "SuperTableV",
                 message: None,
             }),
@@ -340,7 +339,7 @@ impl Value {
     pub fn mat(&self) -> &Matrix {
         match self {
             Value::Matrix(m) => m,
-            _ => panic!("Expected Value::Matrix, found {}", value_variant_name(self)),
+            _ => panic!("Expected Value::Matrix, found {}", self.variant_name()),
         }
     }
 
@@ -351,7 +350,7 @@ impl Value {
         match self {
             Value::Matrix(m) => Ok(m),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "Matrix",
                 message: None,
             }),
@@ -368,7 +367,7 @@ impl Value {
             Value::MatrixView(mv) => mv,
             _ => panic!(
                 "Expected Value::MatrixView, found {}",
-                value_variant_name(self)
+                self.variant_name()
             ),
         }
     }
@@ -380,7 +379,7 @@ impl Value {
         match self {
             Value::MatrixView(mv) => Ok(mv),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "MatrixV",
                 message: None,
             }),
@@ -395,7 +394,7 @@ impl Value {
     pub fn cube(&self) -> &Cube {
         match self {
             Value::Cube(c) => c,
-            _ => panic!("Expected Value::Cube, found {}", value_variant_name(self)),
+            _ => panic!("Expected Value::Cube, found {}", self.variant_name()),
         }
     }
 
@@ -406,7 +405,7 @@ impl Value {
         match self {
             Value::Cube(c) => Ok(c),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "Cube",
                 message: None,
             }),
@@ -422,7 +421,7 @@ impl Value {
             Value::VecValue(v) => v,
             _ => panic!(
                 "Expected Value::VecValue, found {}",
-                value_variant_name(self)
+                self.variant_name()
             ),
         }
     }
@@ -433,7 +432,7 @@ impl Value {
         match self {
             Value::VecValue(v) => Ok(v),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "Vec<Value>",
                 message: None,
             }),
@@ -449,7 +448,7 @@ impl Value {
             Value::BoxValue(b) => b,
             _ => panic!(
                 "Expected Value::BoxValue, found {}",
-                value_variant_name(self)
+                self.variant_name()
             ),
         }
     }
@@ -460,7 +459,7 @@ impl Value {
         match self {
             Value::BoxValue(b) => Ok(b),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "Box<Value>",
                 message: None,
             }),
@@ -476,7 +475,7 @@ impl Value {
             Value::ArcValue(a) => a,
             _ => panic!(
                 "Expected Value::ArcValue, found {}",
-                value_variant_name(self)
+                self.variant_name()
             ),
         }
     }
@@ -487,7 +486,7 @@ impl Value {
         match self {
             Value::ArcValue(a) => Ok(a),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "Arc<Value>",
                 message: None,
             }),
@@ -501,7 +500,7 @@ impl Value {
     pub fn t2(&self) -> &(Value, Value) {
         match self {
             Value::Tuple2(t) => t,
-            _ => panic!("Expected Value::Tuple2, found {}", value_variant_name(self)),
+            _ => panic!("Expected Value::Tuple2, found {}", self.variant_name()),
         }
     }
 
@@ -511,7 +510,7 @@ impl Value {
         match self {
             Value::Tuple2(t) => Ok(t),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "(Value, Value)",
                 message: None,
             }),
@@ -525,7 +524,7 @@ impl Value {
     pub fn t3(&self) -> &(Value, Value, Value) {
         match self {
             Value::Tuple3(t) => t,
-            _ => panic!("Expected Value::Tuple3, found {}", value_variant_name(self)),
+            _ => panic!("Expected Value::Tuple3, found {}", self.variant_name()),
         }
     }
 
@@ -535,7 +534,7 @@ impl Value {
         match self {
             Value::Tuple3(t) => Ok(t),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "(Value, Value, Value)",
                 message: None,
             }),
@@ -549,7 +548,7 @@ impl Value {
     pub fn t4(&self) -> &(Value, Value, Value, Value) {
         match self {
             Value::Tuple4(t) => t,
-            _ => panic!("Expected Value::Tuple4, found {}", value_variant_name(self)),
+            _ => panic!("Expected Value::Tuple4, found {}", self.variant_name()),
         }
     }
 
@@ -559,7 +558,7 @@ impl Value {
         match self {
             Value::Tuple4(t) => Ok(t),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "(Value, Value, Value, Value)",
                 message: None,
             }),
@@ -573,7 +572,7 @@ impl Value {
     pub fn t5(&self) -> &(Value, Value, Value, Value, Value) {
         match self {
             Value::Tuple5(t) => t,
-            _ => panic!("Expected Value::Tuple5, found {}", value_variant_name(self)),
+            _ => panic!("Expected Value::Tuple5, found {}", self.variant_name()),
         }
     }
 
@@ -583,7 +582,7 @@ impl Value {
         match self {
             Value::Tuple5(t) => Ok(t),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "(Value, Value, Value, Value, Value)",
                 message: None,
             }),
@@ -597,7 +596,7 @@ impl Value {
     pub fn t6(&self) -> &(Value, Value, Value, Value, Value, Value) {
         match self {
             Value::Tuple6(t) => t,
-            _ => panic!("Expected Value::Tuple6, found {}", value_variant_name(self)),
+            _ => panic!("Expected Value::Tuple6, found {}", self.variant_name()),
         }
     }
 
@@ -607,7 +606,7 @@ impl Value {
         match self {
             Value::Tuple6(t) => Ok(t),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "(Value, Value, Value, Value, Value, Value)",
                 message: None,
             }),
@@ -621,7 +620,7 @@ impl Value {
     pub fn custom(&self) -> &dyn CustomValue {
         match self {
             Value::Custom(c) => c.as_ref(),
-            _ => panic!("Expected Value::Custom, found {}", value_variant_name(self)),
+            _ => panic!("Expected Value::Custom, found {}", self.variant_name()),
         }
     }
 
@@ -631,7 +630,7 @@ impl Value {
         match self {
             Value::Custom(c) => Ok(c.as_ref()),
             _ => Err(MinarrowError::TypeError {
-                from: value_variant_name(self),
+                from: self.variant_name(),
                 to: "Custom",
                 message: None,
             }),
@@ -712,11 +711,11 @@ impl TryFrom<Value> for Scalar {
                 Scalar::try_from(Arc::try_unwrap(inner).unwrap_or_else(|arc| (*arc).clone()))
             }
             other => Err(MinarrowError::TypeError {
-                from: value_variant_name(&other),
+                from: other.variant_name(),
                 to: "Scalar",
                 message: Some(format!(
                     "Value::{} does not convert to Scalar",
-                    value_variant_name(&other)
+                    other.variant_name()
                 )),
             }),
         }
@@ -1107,8 +1106,8 @@ fn vecvalue_single_variant(values: &[Value], to: &'static str) -> Result<(), Min
             to,
             message: Some(format!(
                 "VecValue mixes different types {} and {}. A heterogeneous VecValue cannot coerce to {to}",
-                value_variant_name(first),
-                value_variant_name(mixed)
+                first.variant_name(),
+                mixed.variant_name()
             )),
         });
     }
@@ -1119,11 +1118,11 @@ impl TryFrom<Value> for Array {
     type Error = MinarrowError;
     fn try_from(v: Value) -> Result<Self, Self::Error> {
         let err = |v: &Value| MinarrowError::TypeError {
-            from: value_variant_name(v),
+            from: v.variant_name(),
             to: "Array",
             message: Some(format!(
                 "Value::{} does not convert to Array",
-                value_variant_name(v)
+                v.variant_name()
             )),
         };
         match v {
@@ -1320,11 +1319,11 @@ impl<'a> TryFrom<&'a Value> for BitmaskV<'a> {
     type Error = MinarrowError;
     fn try_from(v: &'a Value) -> Result<Self, Self::Error> {
         let err = |v: &Value| MinarrowError::TypeError {
-            from: value_variant_name(v),
+            from: v.variant_name(),
             to: "BitmaskV",
             message: Some(format!(
                 "Value::{} does not convert to BitmaskV",
-                value_variant_name(v)
+                v.variant_name()
             )),
         };
         match v {
@@ -1421,11 +1420,11 @@ impl TryFrom<Value> for Table {
     type Error = MinarrowError;
     fn try_from(v: Value) -> Result<Self, Self::Error> {
         let err = |v: &Value| MinarrowError::TypeError {
-            from: value_variant_name(v),
+            from: v.variant_name(),
             to: "Table",
             message: Some(format!(
                 "Value::{} does not convert to Table",
-                value_variant_name(v)
+                v.variant_name()
             )),
         };
         match v {
@@ -1572,11 +1571,11 @@ impl TryFrom<Value> for FieldArray {
                 FieldArray::try_from(Arc::try_unwrap(inner).unwrap_or_else(|arc| (*arc).clone()))
             }
             other => Err(MinarrowError::TypeError {
-                from: value_variant_name(&other),
+                from: other.variant_name(),
                 to: "FieldArray",
                 message: Some(format!(
                     "Value::{} does not convert to FieldArray",
-                    value_variant_name(&other)
+                    other.variant_name()
                 )),
             }),
         }
@@ -1791,11 +1790,11 @@ impl TryFrom<Value> for NdArrayV<f64> {
                 NdArrayV::<f64>::try_from(Arc::try_unwrap(inner).unwrap_or_else(|arc| (*arc).clone()))
             }
             other => Err(MinarrowError::TypeError {
-                from: value_variant_name(&other),
+                from: other.variant_name(),
                 to: "NdArrayV",
                 message: Some(format!(
                     "Value::{} does not convert to NdArrayV",
-                    value_variant_name(&other)
+                    other.variant_name()
                 )),
             }),
         }
@@ -1816,11 +1815,11 @@ impl TryFrom<Value> for SuperNdArray<f64> {
                 SuperNdArray::<f64>::try_from(Arc::try_unwrap(inner).unwrap_or_else(|arc| (*arc).clone()))
             }
             other => Err(MinarrowError::TypeError {
-                from: value_variant_name(&other),
+                from: other.variant_name(),
                 to: "SuperNdArray",
                 message: Some(format!(
                     "Value::{} does not convert to SuperNdArray",
-                    value_variant_name(&other)
+                    other.variant_name()
                 )),
             }),
         }
@@ -1841,11 +1840,11 @@ impl TryFrom<Value> for SuperNdArrayV<f64> {
                 SuperNdArrayV::<f64>::try_from(Arc::try_unwrap(inner).unwrap_or_else(|arc| (*arc).clone()))
             }
             other => Err(MinarrowError::TypeError {
-                from: value_variant_name(&other),
+                from: other.variant_name(),
                 to: "SuperNdArrayV",
                 message: Some(format!(
                     "Value::{} does not convert to SuperNdArrayV",
-                    value_variant_name(&other)
+                    other.variant_name()
                 )),
             }),
         }
@@ -1866,11 +1865,11 @@ impl TryFrom<Value> for XArray<f64> {
                 XArray::<f64>::try_from(Arc::try_unwrap(inner).unwrap_or_else(|arc| (*arc).clone()))
             }
             other => Err(MinarrowError::TypeError {
-                from: value_variant_name(&other),
+                from: other.variant_name(),
                 to: "XArray",
                 message: Some(format!(
                     "Value::{} does not convert to XArray",
-                    value_variant_name(&other)
+                    other.variant_name()
                 )),
             }),
         }
@@ -1994,11 +1993,11 @@ impl TryFrom<Value> for (Value, Value) {
                 Ok((a, b))
             }
             other => Err(MinarrowError::TypeError {
-                from: value_variant_name(&other),
+                from: other.variant_name(),
                 to: "Tuple2",
                 message: Some(format!(
                     "Value::{} does not convert to a 2-member tuple",
-                    value_variant_name(&other)
+                    other.variant_name()
                 )),
             }),
         }
@@ -2036,11 +2035,11 @@ impl TryFrom<Value> for (Value, Value, Value) {
                 Ok((a, b, c))
             }
             other => Err(MinarrowError::TypeError {
-                from: value_variant_name(&other),
+                from: other.variant_name(),
                 to: "Tuple3",
                 message: Some(format!(
                     "Value::{} does not convert to a 3-member tuple",
-                    value_variant_name(&other)
+                    other.variant_name()
                 )),
             }),
         }
@@ -2078,11 +2077,11 @@ impl TryFrom<Value> for (Value, Value, Value, Value) {
                 Ok((a, b, c, d))
             }
             other => Err(MinarrowError::TypeError {
-                from: value_variant_name(&other),
+                from: other.variant_name(),
                 to: "Tuple4",
                 message: Some(format!(
                     "Value::{} does not convert to a 4-member tuple",
-                    value_variant_name(&other)
+                    other.variant_name()
                 )),
             }),
         }
@@ -2120,11 +2119,11 @@ impl TryFrom<Value> for (Value, Value, Value, Value, Value) {
                 Ok((a, b, c, d, e))
             }
             other => Err(MinarrowError::TypeError {
-                from: value_variant_name(&other),
+                from: other.variant_name(),
                 to: "Tuple5",
                 message: Some(format!(
                     "Value::{} does not convert to a 5-member tuple",
-                    value_variant_name(&other)
+                    other.variant_name()
                 )),
             }),
         }
@@ -2162,11 +2161,11 @@ impl TryFrom<Value> for (Value, Value, Value, Value, Value, Value) {
                 Ok((a, b, c, d, e, f))
             }
             other => Err(MinarrowError::TypeError {
-                from: value_variant_name(&other),
+                from: other.variant_name(),
                 to: "Tuple6",
                 message: Some(format!(
                     "Value::{} does not convert to a 6-member tuple",
-                    value_variant_name(&other)
+                    other.variant_name()
                 )),
             }),
         }
