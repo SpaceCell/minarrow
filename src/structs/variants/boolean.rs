@@ -373,7 +373,7 @@ impl Display for BooleanArray<()> {
 
 impl BooleanArray<()> {
     /// Returns rows `[offset, offset + len)` as a zero-copy window when the
-    /// value bits are shared and `offset` is a multiple of 8.
+    /// value bits are shared and their window starts on a 64-byte boundary.
     ///
     /// The value bits and the null mask follow [`Bitmask::shared_window`],
     /// and a null mask that cannot be shared is copied. Returns `None`

@@ -221,8 +221,9 @@ impl<T: Integer> DecimalArray<T> {
     /// Returns rows `[offset, offset + len)` as a zero-copy window when the
     /// data buffer is shared.
     ///
-    /// The null mask shares bytes when `offset` is a multiple of 8, and is
-    /// copied otherwise. Returns `None` when the data buffer is owned.
+    /// The null mask shares bytes when its window starts on a 64-byte
+    /// boundary, see [`Bitmask::shared_window`], and is copied otherwise.
+    /// Returns `None` when the data buffer is owned.
     pub(crate) fn shared_window(&self, offset: usize, len: usize) -> Option<Self> {
         let data = self.data.shared_window(offset, len)?;
         let null_mask = self.null_mask.as_ref().map(|m| {
