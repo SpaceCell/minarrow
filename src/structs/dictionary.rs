@@ -487,7 +487,7 @@ impl<T: Integer> Dictionary<T> {
             remap.insert(code, new_code);
         }
         if shifted {
-            for (i, code) in cat.data.iter_mut().enumerate() {
+            for (i, code) in cat.data.as_mut_slice().iter_mut().enumerate() {
                 if null_mask.is_none_or(|m| m.get(i)) {
                     *code = remap[&Integer::to_usize(*code)];
                 }
@@ -798,6 +798,7 @@ impl CategoryManagerT {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Array, TextArray};
 
     #[test]
     fn empty_dictionary_starts_empty() {
@@ -963,6 +964,28 @@ mod tests {
         assert_eq!(cat.indices(), &[1, 2, 1]);
         assert_eq!(cat.get_str(0), Some("v9999"));
         assert_eq!(cat.get_str(1), Some("v5"));
+        assert!(cat.dictionary.shares_with(&shared));
+    }
+
+    // Codes in shared storage, such as decoded IPC buffers, are copied before
+    // they are remapped.
+    #[test]
+    fn add_remap_cat_remaps_codes_in_shared_storage() {
+        let shared: Dictionary<u32> = Dictionary::new();
+        shared.add_cat("x").unwrap();
+        let own: Dictionary<u32> = Dictionary::new();
+        own.add_cat("y").unwrap();
+        own.add_cat("z").unwrap();
+        let array = Array::from_categorical32(categorical(&[1, 0, 1], &own)).into_shared();
+        let Array::TextArray(TextArray::Categorical32(arc)) = array else {
+            panic!("the array stays a Categorical32");
+        };
+        let mut cat = Arc::try_unwrap(arc).expect("one reference");
+        assert!(cat.data.is_shared());
+        shared.add_remap_cat(&mut cat);
+        assert_eq!(cat.indices(), &[1, 2, 1]);
+        assert_eq!(cat.get_str(0), Some("z"));
+        assert_eq!(cat.get_str(1), Some("y"));
         assert!(cat.dictionary.shares_with(&shared));
     }
 
