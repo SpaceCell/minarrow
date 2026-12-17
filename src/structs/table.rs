@@ -471,8 +471,9 @@ impl Table {
     ///
     /// With the `views` feature, `table.slice(offset, len).to_table()` can reuse
     /// the shared column buffers. For partial slices, Boolean values and null
-    /// masks are shared when the starting row is a multiple of eight and copied
-    /// otherwise. String offsets are copied and rebased to zero.
+    /// masks are shared when the starting row is a multiple of 512, which starts
+    /// the mask on a 64-byte boundary, and copied otherwise. String offsets are
+    /// copied and rebased to zero.
     pub fn into_shared(self) -> Table {
         let cols = self
             .cols
@@ -2382,7 +2383,7 @@ mod tests {
         #[cfg(feature = "datetime")]
         use crate::{DatetimeArray, Dt, TemporalArray, TimeUnit};
 
-        const ROWS: usize = 40;
+        const ROWS: usize = 600;
 
         fn null_mask() -> Bitmask {
             let bits: Vec<bool> = (0..ROWS).map(|i| i % 3 != 0).collect();
@@ -2630,38 +2631,39 @@ mod tests {
         #[test]
         fn windows_share_the_column_buffers_at_their_offset() {
             let shared = every_type_table().into_shared();
-            let window = shared.slice(16, 20).to_table();
-            let copied = shared.slice_clone(16, 20);
+            let window = shared.slice(512, 20).to_table();
+            let copied = shared.slice_clone(512, 20);
 
             for ((col, win), copy) in shared.cols.iter().zip(&window.cols).zip(&copied.cols) {
                 let name = &col.field.name;
-                let (base, pos, _) = values(&col.array, 16);
+                let (base, pos, _) = values(&col.array, 512);
                 let (ptr, _, is_shared) = values(&win.array, 0);
                 assert!(is_shared, "{name} window values are shared");
-                assert_eq!(ptr, base.wrapping_add(pos), "{name} window starts at row 16");
+                assert_eq!(ptr, base.wrapping_add(pos), "{name} window starts at row 512");
                 assert!(mask_bytes(&win.array).is_shared(), "{name} window mask is shared");
                 assert_eq!(
                     mask_bytes(&win.array).as_slice().as_ptr(),
-                    mask_bytes(&col.array).as_slice().as_ptr().wrapping_add(2),
-                    "{name} window mask starts at byte 2"
+                    mask_bytes(&col.array).as_slice().as_ptr().wrapping_add(64),
+                    "{name} window mask starts at byte 64"
                 );
                 // Copy the window to clear any trailing bits in its final mask byte
                 // before comparing it with the independently copied slice.
                 assert_eq!(win.array.slice_clone(0, 20), copy.array, "{name} window holds the copied values");
-                assert_eq!(win.null_count, (16..36).filter(|i| i % 3 == 0).count());
+                assert_eq!(win.null_count, (512..532).filter(|i| i % 3 == 0).count());
             }
         }
 
         #[test]
-        fn null_masks_share_bytes_only_at_byte_aligned_offsets() {
+        fn null_masks_share_bytes_only_at_64_byte_boundaries() {
             let shared = every_type_table().into_shared();
-            for (offset, shares) in [(0, true), (8, true), (24, true), (3, false), (13, false)] {
+            for (offset, shares) in [(0, true), (512, true), (8, false), (24, false), (3, false), (13, false)] {
                 let window = shared.slice(offset, 12).to_table();
                 let expected: Vec<bool> = (offset..offset + 12).map(|i| i % 3 != 0).collect();
                 for col in &window.cols {
                     let name = &col.field.name;
                     let mask = col.array.null_mask().unwrap();
                     assert_eq!(mask.bits.is_shared(), shares, "{name} at offset {offset}");
+                    assert_eq!(mask.bits.as_slice().as_ptr() as usize % 64, 0, "{name} at offset {offset}");
                     let got: Vec<bool> = (0..12).map(|i| mask.get(i)).collect();
                     assert_eq!(got, expected, "{name} at offset {offset}");
                 }
@@ -2685,9 +2687,9 @@ mod tests {
             }
 
             // Verify that each slice points into the converted column's value buffer.
-            let window = shared.slice(8, 16).to_table();
+            let window = shared.slice(512, 16).to_table();
             for (col, win) in shared.cols.iter().zip(&window.cols) {
-                let (base, pos, _) = values(&col.array, 8);
+                let (base, pos, _) = values(&col.array, 512);
                 assert_eq!(values(&win.array, 0).0, base.wrapping_add(pos), "{}", col.field.name);
             }
         }

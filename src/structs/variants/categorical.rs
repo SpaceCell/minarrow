@@ -651,8 +651,9 @@ impl<T: Integer> CategoricalArray<T> {
     /// index buffer is shared.
     ///
     /// The dictionary is cloned, as in `slice_clone`. The null mask shares
-    /// bytes when `offset` is a multiple of 8, and is copied otherwise.
-    /// Returns `None` when the index buffer is owned.
+    /// bytes when its window starts on a 64-byte boundary, see
+    /// [`Bitmask::shared_window`], and is copied otherwise. Returns `None`
+    /// when the index buffer is owned.
     pub(crate) fn shared_window(&self, offset: usize, len: usize) -> Option<Self> {
         let data = self.data.shared_window(offset, len)?;
         let null_mask = self.null_mask.as_ref().map(|m| {

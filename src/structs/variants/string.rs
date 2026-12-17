@@ -491,9 +491,9 @@ impl<T: Integer> StringArray<T> {
     /// their bytes when the data buffer is shared.
     ///
     /// The `len + 1` offsets are rebased to start at zero, which copies them.
-    /// The null mask shares bytes when `offset` is a
-    /// multiple of 8, and is copied otherwise. Returns `None` when the data
-    /// buffer is owned.
+    /// The null mask shares bytes when its window starts on a 64-byte
+    /// boundary, see [`Bitmask::shared_window`], and is copied otherwise.
+    /// Returns `None` when the data buffer is owned.
     pub(crate) fn shared_window(&self, offset: usize, len: usize) -> Option<Self> {
         assert!(offset + len <= self.len(), "slice out of bounds");
         let start_byte = self.offsets[offset].to_usize();

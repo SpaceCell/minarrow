@@ -2450,8 +2450,8 @@ mod tests {
     }
 
     fn nullable_int64(shared: bool) -> Array {
-        let values: Vec<i64> = (0..40).collect();
-        let bits: Vec<bool> = (0..40).map(|i| i % 3 != 0).collect();
+        let values: Vec<i64> = (0..600).collect();
+        let bits: Vec<bool> = (0..600).map(|i| i % 3 != 0).collect();
         let (data, null_mask) = if shared {
             (shared_buffer(&values), shared_bitmask(&bits))
         } else {
@@ -2464,12 +2464,12 @@ mod tests {
     fn to_array_rewindows_shared_buffers_without_copying() {
         let array = nullable_int64(true);
         let base = int64_parts(&array).0.as_slice().as_ptr();
-        let windowed = ArrayV::new(array.clone(), 8, 20).to_array();
-        let copied = array.slice_clone(8, 20);
+        let windowed = ArrayV::new(array.clone(), 512, 20).to_array();
+        let copied = array.slice_clone(512, 20);
 
         let (data, mask) = int64_parts(&windowed);
         assert!(data.is_shared());
-        assert_eq!(data.as_slice().as_ptr(), base.wrapping_add(8));
+        assert_eq!(data.as_slice().as_ptr(), base.wrapping_add(512));
         assert!(mask.unwrap().bits.is_shared());
         assert_eq!(data.as_slice(), int64_parts(&copied).0.as_slice());
         assert_eq!(mask_bits(mask, 20), mask_bits(int64_parts(&copied).1, 20));
@@ -2545,18 +2545,18 @@ mod tests {
     }
 
     #[test]
-    fn byte_aligned_windows_join_with_a_shared_mask() {
+    fn windows_at_64_byte_boundaries_join_with_a_shared_mask() {
         let array = nullable_int64(true);
-        let first = ArrayV::new(array.clone(), 0, 16).to_array();
-        let second = ArrayV::new(array.clone(), 16, 13).to_array();
+        let first = ArrayV::new(array.clone(), 0, 512).to_array();
+        let second = ArrayV::new(array.clone(), 512, 13).to_array();
 
         let joined = first.adjacent_window(&second).expect("windows join");
         let (data, mask) = int64_parts(&joined);
         assert!(data.is_shared());
         assert!(mask.unwrap().bits.is_shared());
         assert_eq!(
-            mask_bits(mask, 29),
-            Some((0..29).map(|i| i % 3 != 0).collect())
+            mask_bits(mask, 525),
+            Some((0..525).map(|i| i % 3 != 0).collect())
         );
     }
 
@@ -2597,24 +2597,24 @@ mod tests {
     fn boolean_windows_join_their_values_and_copy_owned_masks() {
         use crate::BooleanArray;
 
-        let bools: Vec<bool> = (0..32).map(|i| i % 5 < 2).collect();
-        let nulls: Vec<bool> = (0..32).map(|i| i % 3 != 0).collect();
+        let bools: Vec<bool> = (0..600).map(|i| i % 5 < 2).collect();
+        let nulls: Vec<bool> = (0..600).map(|i| i % 3 != 0).collect();
         // Shared value bits with an owned null mask.
         let array = Array::from_bool(BooleanArray::new(
             shared_bitmask(&bools),
             Some(Bitmask::from_bools(&nulls)),
         ));
-        let first = ArrayV::new(array.clone(), 0, 16).to_array();
-        let second = ArrayV::new(array.clone(), 16, 12).to_array();
+        let first = ArrayV::new(array.clone(), 0, 512).to_array();
+        let second = ArrayV::new(array.clone(), 512, 12).to_array();
 
         let joined = first.adjacent_window(&second).expect("values join");
         let Array::BooleanArray(a) = &joined else {
             panic!("expected Boolean");
         };
         assert!(a.data.bits.is_shared());
-        assert_eq!(mask_bits(Some(&a.data), 28).unwrap(), bools[..28]);
+        assert_eq!(mask_bits(Some(&a.data), 524).unwrap(), bools[..524]);
         assert!(!a.null_mask.as_ref().unwrap().bits.is_shared());
-        assert_eq!(mask_bits(a.null_mask.as_ref(), 28).unwrap(), nulls[..28]);
+        assert_eq!(mask_bits(a.null_mask.as_ref(), 524).unwrap(), nulls[..524]);
     }
 
     #[test]
@@ -2705,12 +2705,12 @@ mod tests {
     }
 
     #[test]
-    fn to_array_shares_boolean_values_from_byte_aligned_offsets() {
+    fn to_array_shares_boolean_values_from_64_byte_boundaries() {
         use crate::BooleanArray;
 
-        let bools: Vec<bool> = (0..40).map(|i| i % 5 < 2).collect();
+        let bools: Vec<bool> = (0..600).map(|i| i % 5 < 2).collect();
         let array = Array::from_bool(BooleanArray::new(shared_bitmask(&bools), None));
-        for (offset, shares) in [(8, true), (3, false)] {
+        for (offset, shares) in [(512, true), (8, false), (3, false)] {
             let windowed = ArrayV::new(array.clone(), offset, 20).to_array();
             let Array::BooleanArray(a) = &windowed else {
                 panic!("expected Boolean");

@@ -2286,7 +2286,8 @@ impl Array {
     ///
     /// The result holds the same values and null mask as
     /// [`Array::slice_clone`]. Null masks and Boolean values share bytes only
-    /// when `offset` is a multiple of 8, and are copied otherwise. String
+    /// when their window starts on a 64-byte boundary, and are copied
+    /// otherwise. String
     /// offsets are rebased to start at zero, which copies them.
     ///
     /// Returns `None` when the data buffers are owned.

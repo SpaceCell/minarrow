@@ -934,13 +934,15 @@ impl Bitmask {
     }
 
     /// Returns bits `[offset, offset + len)` as a zero-copy window when the
-    /// bits are shared and `offset` is a multiple of 8.
+    /// bits are shared and the window starts on a 64-byte boundary, which
+    /// the bitmask kernels require.
     ///
     /// The window spans the whole bytes that contain its bits, consistent
     /// with [`crate::LBuffer::bitmask_window`], and joins with the following
     /// window through [`Bitmask::adjacent_window`].
     ///
-    /// Returns `None` for owned bits, or when `offset` is not a multiple of 8.
+    /// Returns `None` for owned bits, or when the window starts off a
+    /// 64-byte boundary.
     ///
     /// # Panics
     /// Panics if `offset + len` exceeds the bitmask length.
@@ -954,6 +956,9 @@ impl Bitmask {
         }
         let first = offset / 8;
         let bits = self.bits.shared_window(first, (offset + len + 7) / 8 - first)?;
+        if bits.as_ptr() as usize % 64 != 0 {
+            return None;
+        }
         Some(Bitmask { bits, len })
     }
 
@@ -1482,6 +1487,37 @@ mod tests {
         assert!(m.get(1));
         assert!(!m.get(2));
         assert!(!m.get(5));
+    }
+
+    /// Returns a shared bitmask of `len` bits with every third bit set, over
+    /// one 64-byte aligned allocation.
+    fn shared_every_third(len: usize) -> Bitmask {
+        use crate::structs::shared_buffer::SharedBuffer;
+
+        let owned = Bitmask::from_bools(&(0..len).map(|i| i % 3 == 0).collect::<Vec<_>>());
+        let shared = SharedBuffer::from_vec64(Vec64::from_slice(owned.bits.as_slice()));
+        Bitmask::new(Buffer::from_shared(shared), len)
+    }
+
+    #[test]
+    fn test_shared_window_starts_on_a_64_byte_boundary() {
+        use crate::kernels::bitmask::popcount_bits;
+
+        let mask = shared_every_third(4096);
+        for offset in [8, 64, 136, 504] {
+            let window = mask.shared_window(offset, 1024).unwrap_or_else(|| mask.slice_clone(offset, 1024));
+            assert_eq!(window.bits.as_ptr() as usize % 64, 0, "the window at bit {offset} starts on a 64-byte boundary");
+            let expected = (offset..offset + 1024).filter(|i| i % 3 == 0).count();
+            assert_eq!(popcount_bits((&window, 0, 1024)), expected, "set bits of the window at bit {offset}");
+        }
+    }
+
+    #[test]
+    fn test_shared_window_at_a_64_byte_boundary_shares_the_bits() {
+        let mask = shared_every_third(4096);
+        let window = mask.shared_window(512, 1024).expect("bit 512 starts the mask's 65th byte, on a 64-byte boundary");
+        assert!(window.bits.is_shared());
+        assert_eq!(window.bits.as_ptr(), unsafe { mask.bits.as_ptr().add(64) });
     }
 
     #[test]
