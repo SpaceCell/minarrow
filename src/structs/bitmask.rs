@@ -807,15 +807,7 @@ impl Bitmask {
     /// Returns the bytes of the bit window `[offset, offset + len)` of the
     /// bit-packed `bits`, with the window's first bit at bit zero.
     ///
-    /// Each output byte is read from a pair of adjacent source bytes, shifted
-    /// down by `offset % 8` as one 16-bit value, and a final source byte with
-    /// no successor is shifted alone. Writing the window into its destination
-    /// is therefore the only copy, and no intermediate buffer is allocated.
-    /// Destinations filled through `extend`, or by zipping the bytes into a
-    /// slice, take the bytes without per-byte bounds checks.
-    ///
-    /// Bits of the final byte past `len` hold the source bits that follow the
-    /// window.
+    /// Each output byte is read from a pair of adjacent source bytes.
     ///
     /// # Panics
     /// Panics if `bits` holds fewer than `(offset + len).div_ceil(8)` bytes.
@@ -824,8 +816,7 @@ impl Bitmask {
         let shift = (offset % 8) as u32;
         let out_len = len.div_ceil(8);
         // The source holds one byte more than the output when the window
-        // reaches into a further byte, and otherwise its last byte has no
-        // successor
+        // reaches into a further byte, and otherwise its last byte does not have a successor
         let last = (out_len > 0 && bytes.len() == out_len).then(|| bytes[out_len - 1] >> shift);
         bytes
             .windows(2)
