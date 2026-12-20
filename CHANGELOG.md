@@ -11,20 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## 0.20.0 - 2026-12-20
 
-## Breaking
+This release predominantly consists of hardening and improvements from continued use of the library.
 
-* `SuperArrayV::field` is now `Option<Arc<Field>>`, matching `SuperArray`.
-* `SuperArray::resolve_batches` and `SuperArrayV::resolve_batches` without a field now resolve to the first chunk's type widened through `ArrowType::upcast` by the later chunks that share a common type with it. For example, Int64 and Float64 chunks resolve to Float64.
-   Note: They previously resolved to the first chunk's type, which narrowed later chunks and biased type discovery..
-* `Array::check_unify_batch_dtype` receives the target `ArrowType` instead of `Field`.
-
-* DateTime type annotation ownership:
-    - has been moved off `Field` in the first instance back to the source `DatetimeArray` so that it is self-describing.
-    - `Dt` consolidates the temporal Arrow types: `Date32`, `Date64`, `Time32`, `Time64`, `Duration32`, `Duration64`, `Timestamp` and `Interval`.
-    - `DatetimeArray` holds its temporal type in `dtype: Dt`, replacing the more limited `time_unit` field.
-    - The `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` macros received a `Dt` argument in place of a `TimeUnit`.
-* Time zone conversion has moved to the new `time_zones` feature. `TimezoneInfo` and `lookup_timezone` are removed. Without `time_zones`, timestamps with a time zone are printed and computed in UTC.
-* `DatetimeOps` has a new required method, `truncate_week`, and `TimePeriod` has a new variant, `Quarter`. Custom `DatetimeOps` implementations and exhaustive matches on `TimePeriod` need updating.
+It is recommended for all users to upgrade.
 
 ## Added
 * `Bitmask::window_bytes` yields the bytes of a bit window of a bit-packed buffer, with the window's first bit at bit zero. Windows that start within a byte are shifted as the bytes are yielded, with no intermediate buffer.
@@ -66,12 +55,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Slices of arrays with shared buffers are zero-copy windows where alignment allows, and adjacent windows join without allocating.
 * `Bitmask` appends copy whole bytes or words instead of single bits.
 
-## 0.19.0 - 2026-10-27
-
 ## Breaking
-* `default_categorical_8` now includes `Categorical32` with `Categorical8`. Previously this feature gated out `Categorical32` completely. Note: This change is only breaking for users who previously had the `default_categorical_8` feature activated for 256 maximum categories at a lower memory footprint.
-* Column selection views have been optimised to replace expensive gathering with optimised Bitmask processing. As a result, `DataSelector::resolve_indices` has been replaced by `resolve_mask`, returning a `Bitmask`, and `resolve_range`.
-* `Matrix::extract_rows` is renamed `gather_rows`.
+
+* `SuperArrayV::field` is now `Option<Arc<Field>>`, matching `SuperArray`.
+* `SuperArray::resolve_batches` and `SuperArrayV::resolve_batches` without a field now resolve to the first chunk's type widened through `ArrowType::upcast` by the later chunks that share a common type with it. For example, Int64 and Float64 chunks resolve to Float64.
+   Note: They previously resolved to the first chunk's type, which narrowed later chunks and biased type discovery..
+* `Array::check_unify_batch_dtype` receives the target `ArrowType` instead of `Field`.
+
+* DateTime type annotation ownership:
+    - has been moved off `Field` in the first instance back to the source `DatetimeArray` so that it is self-describing.
+    - `Dt` consolidates the temporal Arrow types: `Date32`, `Date64`, `Time32`, `Time64`, `Duration32`, `Duration64`, `Timestamp` and `Interval`.
+    - `DatetimeArray` holds its temporal type in `dtype: Dt`, replacing the more limited `time_unit` field.
+    - The `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` macros received a `Dt` argument in place of a `TimeUnit`.
+* Time zone conversion has moved to the new `time_zones` feature. `TimezoneInfo` and `lookup_timezone` are removed. Without `time_zones`, timestamps with a time zone are printed and computed in UTC.
+* `DatetimeOps` has a new required method, `truncate_week`, and `TimePeriod` has a new variant, `Quarter`. Custom `DatetimeOps` implementations and exhaustive matches on `TimePeriod` need updating.
+  
+## 0.19.0 - 2026-10-27
 
 ## Added
 * `Array::scatter_indices`, the write counterpart to `gather_indices`.
@@ -91,6 +90,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Scalar to scalar broadcasting arithmetic now correctly reflects the underlying `ArithmeticOperator`.
 * Fixed a regression on word-based mask bug-fixes for lengths ending part-way through a word affecting all-true and all-false masks.
 * Fixed a bug in table column order selections.
+
+## Breaking
+* `default_categorical_8` now includes `Categorical32` with `Categorical8`. Previously this feature gated out `Categorical32` completely. Note: This change is only breaking for users who previously had the `default_categorical_8` feature activated for 256 maximum categories at a lower memory footprint.
+* Column selection views have been optimised to replace expensive gathering with optimised Bitmask processing. As a result, `DataSelector::resolve_indices` has been replaced by `resolve_mask`, returning a `Bitmask`, and `resolve_range`.
+* `Matrix::extract_rows` is renamed `gather_rows`.
 
 ## Maintenance
 * Upgraded vec64 to 0.5.4.
