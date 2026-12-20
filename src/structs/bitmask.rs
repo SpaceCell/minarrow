@@ -789,7 +789,7 @@ impl Bitmask {
 
     /// Appends bits `[offset..offset+len)` from another bitmask into self.
     /// Byte-aligned sources copy whole bytes directly. Unaligned sources
-    /// shift bytes to align before copying.
+    /// shift bytes to align before copying, through [`Bitmask::window_bytes`].
     pub fn extend_from_bitmask_range(&mut self, other: &Bitmask, offset: usize, len: usize) {
         if len == 0 {
             return;
@@ -799,23 +799,40 @@ impl Bitmask {
             // Source is byte-aligned - pass the bytes starting at the offset
             self.extend_from_slice(&src_bytes[offset >> 3..], len);
         } else {
-            // Unaligned source - shift bytes to produce an aligned slice
-            let src_byte_start = offset >> 3;
-            let bit_shift = (offset & 7) as u32;
-            let n_src_bytes = ((len + 7) >> 3) + 1; // +1 for the shifted tail
-            let end = (src_byte_start + n_src_bytes).min(src_bytes.len());
-            let mut shifted = Vec::with_capacity(n_src_bytes);
-            for i in src_byte_start..end {
-                let lo = src_bytes[i] >> bit_shift;
-                let hi = if i + 1 < src_bytes.len() {
-                    src_bytes[i + 1] << (8 - bit_shift)
+            let shifted: Vec<u8> = Self::window_bytes(src_bytes, offset, len).collect();
+            self.extend_from_slice(&shifted, len);
+        }
+    }
+
+    /// Returns the bytes of the bit window `[offset, offset + len)` of the
+    /// bit-packed `bits`, with the window's first bit at bit zero.
+    ///
+    /// Byte-aligned windows yield their bytes as stored. Other offsets shift
+    /// each byte down by `offset % 8` and fill its high bits from the
+    /// following byte as the bytes are yielded. Writing the window into its
+    /// destination is therefore the only copy, and no intermediate buffer is
+    /// allocated.
+    ///
+    /// Bits of the final byte past `len` hold the source bits that follow the
+    /// window.
+    ///
+    /// # Panics
+    /// Panics if `bits` holds fewer than `(offset + len).div_ceil(8)` bytes.
+    pub fn window_bytes(bits: &[u8], offset: usize, len: usize) -> impl Iterator<Item = u8> + '_ {
+        let bytes = &bits[offset / 8..(offset + len).div_ceil(8)];
+        let shift = (offset % 8) as u32;
+        (0..len.div_ceil(8)).map(move |i| match shift {
+            0 => bytes[i],
+            _ => {
+                let lo = bytes[i] >> shift;
+                let hi = if i + 1 < bytes.len() {
+                    bytes[i + 1] << (8 - shift)
                 } else {
                     0
                 };
-                shifted.push(lo | hi);
+                lo | hi
             }
-            self.extend_from_slice(&shifted, len);
-        }
+        })
     }
 
     /// Extends the bitmask by appending `len` bits from a bit-packed `[u8]` slice.
@@ -1334,6 +1351,22 @@ impl Shape for Bitmask {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_bytes_place_the_window_at_bit_zero() {
+        let source: Vec<bool> = (0..77).map(|i| i % 3 == 0 || i % 7 == 2).collect();
+        let mask = Bitmask::from_bools(&source);
+        for offset in 0..20 {
+            for len in [0, 1, 7, 8, 9, 15, 16, 17, 40, 57] {
+                let bytes: Vec<u8> = Bitmask::window_bytes(mask.as_slice(), offset, len).collect();
+                assert_eq!(bytes.len(), len.div_ceil(8), "offset {offset}, len {len}");
+                for bit in 0..len {
+                    let value = (bytes[bit / 8] >> (bit % 8)) & 1 == 1;
+                    assert_eq!(value, source[offset + bit], "offset {offset}, len {len}, bit {bit}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn unsafe_mut_windows_write_one_allocation() {
