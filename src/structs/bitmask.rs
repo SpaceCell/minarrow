@@ -811,6 +811,7 @@ impl Bitmask {
     ///
     /// # Panics
     /// Panics if `bits` holds fewer than `(offset + len).div_ceil(8)` bytes.
+    #[inline]
     pub fn window_bytes(bits: &[u8], offset: usize, len: usize) -> impl Iterator<Item = u8> + '_ {
         let bytes = &bits[offset / 8..(offset + len).div_ceil(8)];
         let shift = (offset % 8) as u32;
