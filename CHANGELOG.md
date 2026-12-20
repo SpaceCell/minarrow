@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - The `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` macros received a `Dt` argument in place of a `TimeUnit`.
 
 ## Added
+* `Bitmask::window_bytes` yields the bytes of a bit window of a bit-packed buffer, with the window's first bit at bit zero. Windows that start within a byte are shifted as the bytes are yielded, with no intermediate buffer.
 * `Value::variant_name` returns the name of a value's variant, such as `"Table"`, as reported via the `from` field of conversion errors.
 * `Table::into_shared` and `Array::into_shared` convert owned buffers to shared storage. Conversion reuses existing allocations for uniquely referenced arrays and clones arrays with owned buffers when other strong references exist. With the `views` feature, slices can reuse shared column buffers. String offsets are copied and rebased, and Boolean values and null masks are copied when a slice starts within a byte.
 * Row selection accepts a range paired with a step, following Python's `start:stop:step`. `r((.., 2))` selects every second row and `r((.., -1))` reverses the rows.
