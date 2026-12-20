@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## Optimisations
+* `Bitmask::window_bytes` performance enhancements leveraging adjacency.
+
 ## 0.20.0 - 2026-12-20
 
 This release predominantly consists of hardening and improvements from continued use of the library.
