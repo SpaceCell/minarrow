@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 0.20.0 - 2026-12-20
+
 ## Breaking
 
 * `SuperArrayV::field` is now `Option<Arc<Field>>`, matching `SuperArray`.
@@ -21,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - `Dt` consolidates the temporal Arrow types: `Date32`, `Date64`, `Time32`, `Time64`, `Duration32`, `Duration64`, `Timestamp` and `Interval`.
     - `DatetimeArray` holds its temporal type in `dtype: Dt`, replacing the more limited `time_unit` field.
     - The `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` macros received a `Dt` argument in place of a `TimeUnit`.
+* Time zone conversion has moved to the new `time_zones` feature. `TimezoneInfo` and `lookup_timezone` are removed. Without `time_zones`, timestamps with a time zone are printed and computed in UTC.
+* `DatetimeOps` has a new required method, `truncate_week`, and `TimePeriod` has a new variant, `Quarter`. Custom `DatetimeOps` implementations and exhaustive matches on `TimePeriod` need updating.
 
 ## Added
 * `Bitmask::window_bytes` yields the bytes of a bit window of a bit-packed buffer, with the window's first bit at bit zero. Windows that start within a byte are shifted as the bytes are yielded, with no intermediate buffer.
@@ -30,6 +34,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `DataSelector::resolve_positions` lets selectors specify the order in which rows are gathered. The default uses the selection mask.
 * Row selection supports negative `i32` indices and range bounds. `r(-1)` selects the last row, `r(-3..)` the last three rows and `r(..-1)` all but the last row.
 * Substring search for string and categorical windows through `kernels::string::{contains_str, contains_dict}`. Both kernels support case-insensitive matching, return `false` for null rows and match every non-null row when the pattern is empty.
+* The `time_zones` feature converts timestamps that have a time zone through the IANA Time Zone Database, including daylight saving and historical transitions. Display, component extraction, truncation and month arithmetic use the wall time of the zone, and stored values remain UTC. The database adds about 440 KB to a release binary.
+* `TimePeriod::Quarter` truncates and steps by calendar quarter, with the label `"quarter"`.
+* `DatetimeOps::truncate_week` truncates to the start of the week in local time. Weeks start on Monday by default, or on a given `Weekday`. `add_days_into` and `truncate_week_into` write into buffers the caller provides.
+* `decimal_binary_into` runs decimal arithmetic into value and null mask buffers the caller provides.
+* `Matrix::fill` builds a matrix with every element set to one value.
+* `Dictionary::with_capacity` creates dictionaries larger than the default capacity.
+* `Array::set_range` sets every element of a range to one scalar value. `CategoricalArray::compact_dict` reduces a dictionary to the values its codes use.
+* `TryFrom<Table>` is implemented for `FieldArray` (one-column tables) and for `Scalar` (one-cell tables, under `scalar_type`). Single-element array views and 1 × 1 table views also convert to `Scalar`.
+* Field and column selection accept arrays by value, such as `["a", "b"]` and `[0, 2]`.
+* Super Array `From` trait and concatenation efficiency improvements.
+* The alternate format flag (`{:#}`) displays every row and element instead of a preview.
 
 ## Bugfixes
 * `ArrayV` equality involving cached nulls. Identical windows previously compared unequal when (only) one had computed its cached null count.
@@ -37,9 +52,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Arithmetic on `Table`, `TableV`, `SuperArray` and `SuperArrayV` now produces fields typed by their result arrays. The fields previously kept the left input's type, which mislabelled promoted columns, for example `Int32` plus `Float64`.
 * `TryFrom<Value>` for `Array` and `ArrayV` now resolves `SuperArrayView` chunks to the field type, or to the resolved common type without a field, when `allow_mixed_array_batches` is enabled. Mixed chunk types previously caused a panic.
 * The `Display` output of `Table`, `TableV`, `SuperArray`, `FieldArray` and `DatetimeArray` now writes column types and time units through their `Display` implementations. They were previously written through `Debug`, and therefore builds that compile `Debug` formatting as empty, such as with `-Zfmt-debug=none`, printed headers without their types. Temporal column types in table headers now read as their `Display` form - for example `Timestamp(Milliseconds)`.
+* Time-only text such as `"09:30:00"` now parses as that time on 1970-01-01 rather than on the current date, so the result no longer depends on when it is parsed.
+* Adding days to zoned timestamps keeps the local time of day across daylight saving transitions.
+* Categorical gather under `shared_dict` keeps the source's dictionary and codes.
+* `set_str` on string and categorical arrays, and shared dictionary code remapping, copy shared buffers before writing to them. Shared buffers include decoded IPC buffers.
+* Bitmask windows share bytes only when they start on a 64-byte boundary, which the bitmask kernels require. Other windows are copied.
 
 ## Optimisations
 * `TryFrom<Value> for ArrayV` from one-column `TableV` values and for views inside `BoxValue` and `ArcValue` are now zero-copy.
+* Categorical gather, scatter and shared dictionary remapping avoid per-element dispatch, and codes are remapped only when the dictionary changes.
+* Mixed tables and table views consolidate into one table in a single pass.
+* Arena consolidation keeps the shared dictionary of categorical columns under `shared_dict` instead of copying it.
+* Slices of arrays with shared buffers are zero-copy windows where alignment allows, and adjacent windows join without allocating.
+* `Bitmask` appends copy whole bytes or words instead of single bits.
 
 ## 0.19.0 - 2026-10-27
 
