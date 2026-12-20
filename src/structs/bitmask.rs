@@ -807,11 +807,12 @@ impl Bitmask {
     /// Returns the bytes of the bit window `[offset, offset + len)` of the
     /// bit-packed `bits`, with the window's first bit at bit zero.
     ///
-    /// Byte-aligned windows yield their bytes as stored. Other offsets shift
-    /// each byte down by `offset % 8` and fill its high bits from the
-    /// following byte as the bytes are yielded. Writing the window into its
-    /// destination is therefore the only copy, and no intermediate buffer is
-    /// allocated.
+    /// Each output byte is read from a pair of adjacent source bytes, shifted
+    /// down by `offset % 8` as one 16-bit value, and a final source byte with
+    /// no successor is shifted alone. Writing the window into its destination
+    /// is therefore the only copy, and no intermediate buffer is allocated.
+    /// Destinations filled through `extend`, or by zipping the bytes into a
+    /// slice, take the bytes without per-byte bounds checks.
     ///
     /// Bits of the final byte past `len` hold the source bits that follow the
     /// window.
@@ -821,18 +822,16 @@ impl Bitmask {
     pub fn window_bytes(bits: &[u8], offset: usize, len: usize) -> impl Iterator<Item = u8> + '_ {
         let bytes = &bits[offset / 8..(offset + len).div_ceil(8)];
         let shift = (offset % 8) as u32;
-        (0..len.div_ceil(8)).map(move |i| match shift {
-            0 => bytes[i],
-            _ => {
-                let lo = bytes[i] >> shift;
-                let hi = if i + 1 < bytes.len() {
-                    bytes[i + 1] << (8 - shift)
-                } else {
-                    0
-                };
-                lo | hi
-            }
-        })
+        let out_len = len.div_ceil(8);
+        // The source holds one byte more than the output when the window
+        // reaches into a further byte, and otherwise its last byte has no
+        // successor
+        let last = (out_len > 0 && bytes.len() == out_len).then(|| bytes[out_len - 1] >> shift);
+        bytes
+            .windows(2)
+            .take(out_len)
+            .map(move |pair| (u16::from_le_bytes([pair[0], pair[1]]) >> shift) as u8)
+            .chain(last)
     }
 
     /// Extends the bitmask by appending `len` bits from a bit-packed `[u8]` slice.
