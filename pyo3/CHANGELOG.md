@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-20
+- Versions aligned with minarrow 0.20.0.
+
 ## [0.19.0] - 2026-10-27
 - Versions aligned with minarrow 0.19.0.
 - minarrow-pyo3 now publishes its source root to dependent build scripts as `DEP_MINARROW_PYO3_ROOT`, and adds `From<PyArray> for Array`.
