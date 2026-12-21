@@ -140,11 +140,16 @@ impl Table {
     }
 
     /// Constructs a new Table with a specified name and optional columns.
-    /// If `cols` is provided, the number of rows will be inferred from the first column.
+    /// If `cols` is provided, the number of rows is inferred from the first
+    /// column that is not `Array::Null`, or 0 when there is none.
     pub fn new(name: impl Into<String>, cols: Option<Vec<FieldArray>>) -> Self {
         let name = name.into();
         let cols = cols.unwrap_or_else(Vec::new);
-        let n_rows = cols.first().map(|col| col.len()).unwrap_or(0);
+        let n_rows = cols
+            .iter()
+            .find(|col| !matches!(col.array, Array::Null))
+            .map(|col| col.len())
+            .unwrap_or(0);
 
         let name = if name.trim().is_empty() {
             let id = UNNAMED_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -252,10 +257,19 @@ impl Table {
     }
 
     /// Returns the number of rows.
+    ///
+    /// The row count is the shortest column length, excluding `Array::Null`
+    /// columns, which have no length. Tables of only `Array::Null` columns
+    /// return their recorded row count.
     #[cfg(feature = "lbuffer")]
     #[inline]
     pub fn n_rows(&self) -> usize {
-        self.cols.iter().map(|c| c.len()).min().unwrap_or(0)
+        self.cols
+            .iter()
+            .filter(|c| !matches!(c.array, Array::Null))
+            .map(|c| c.len())
+            .min()
+            .unwrap_or(self.n_rows)
     }
 
     /// Returns true if the table is empty (no columns or no rows).
@@ -1486,9 +1500,28 @@ mod tests {
     #[cfg(all(feature = "views", feature = "select"))]
     use crate::traits::selection::ColumnSelection;
     use crate::{Array, BooleanArray, IntegerArray, NumericArray};
+    use crate::ArrowType;
     #[cfg(all(feature = "views", feature = "chunked", feature = "size"))]
     use crate::{ByteSize, FloatArray, StringArray};
     use crate::{fa_bool, fa_i32, fa_i64, fa_u32};
+
+    fn null_column(name: &str) -> FieldArray {
+        FieldArray::new(Field::new(name, ArrowType::Null, true, None), Array::Null)
+    }
+
+    #[test]
+    fn null_columns_do_not_set_the_row_count() {
+        let null_last = Table::new("null_last", Some(vec![fa_i64!("values", 1, 2, 3), null_column("empty")]));
+        assert_eq!(null_last.n_rows(), 3);
+        let null_first = Table::new("null_first", Some(vec![null_column("empty"), fa_i64!("values", 1, 2, 3)]));
+        assert_eq!(null_first.n_rows(), 3);
+    }
+
+    #[test]
+    fn a_table_of_null_columns_has_no_rows() {
+        let table = Table::new("only_null", Some(vec![null_column("a"), null_column("b")]));
+        assert_eq!(table.n_rows(), 0);
+    }
 
     #[cfg(all(feature = "views", feature = "chunked", feature = "size"))]
     fn view_batch_table(rows: usize) -> Table {

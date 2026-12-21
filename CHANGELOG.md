@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Bugfixes
 * `FieldArray::refresh_null_count`, and with it `FieldArray::with_array_mut` and the concatenation methods, marks a non-nullable field nullable once its array holds nulls. Arrays that gain nulls through `with_array_mut` now keep their null masks when written to Arrow IPC or Parquet.
+* `Table::new` and, with `lbuffer`, `Table::n_rows` ignore `Array::Null` columns when counting rows.
 
 ## Optimisations
 * `Bitmask::window_bytes` performance enhancements leveraging adjacency.
