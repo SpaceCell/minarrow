@@ -121,9 +121,10 @@ impl ArrayV {
     /// Construct a windowed view of `array[offset..offset+len)`, with optional precomputed null count.
     #[inline]
     pub fn new(array: Array, offset: usize, len: usize) -> Self {
+        // `Array::Null` has no length, and any window over it is valid
         let array_len = array.len();
         assert!(
-            len <= array_len && offset <= array_len - len,
+            matches!(array, Array::Null) || (len <= array_len && offset <= array_len - len),
             "ArrayView: window out of bounds (offset = {offset}, len = {len}, array.len = {array_len})"
         );
         Self {
@@ -137,9 +138,10 @@ impl ArrayV {
     /// Construct a windowed view, supplying a precomputed null count.
     #[inline]
     pub fn new_nc(array: Array, offset: usize, len: usize, null_count: usize) -> Self {
+        // `Array::Null` has no length, and any window over it is valid
         let array_len = array.len();
         assert!(
-            len <= array_len && offset <= array_len - len,
+            matches!(array, Array::Null) || (len <= array_len && offset <= array_len - len),
             "ArrayView: window out of bounds (offset = {offset}, len = {len}, array.len = {array_len})"
         );
         let lock = OnceLock::new();
@@ -1989,6 +1991,28 @@ mod tests {
 
     use super::*;
     use crate::{Array, Bitmask, Buffer, IntegerArray, NumericArray, SharedBuffer, Vec64, vec64};
+
+    #[test]
+    fn windows_over_null_arrays_are_valid() {
+        let view = ArrayV::new(Array::Null, 2, 5);
+        assert_eq!(view.len(), 5);
+        let counted = ArrayV::new_nc(Array::Null, 0, 3, 3);
+        assert_eq!(counted.len(), 3);
+    }
+
+    #[test]
+    fn table_views_cover_null_columns() {
+        use crate::{ArrowType, Field, FieldArray, Table, TableV, fa_i64};
+        let table = Arc::new(Table::new(
+            "with_null",
+            Some(vec![
+                fa_i64!("values", 1, 2, 3, 4),
+                FieldArray::new(Field::new("empty", ArrowType::Null, true, None), Array::Null),
+            ]),
+        ));
+        let view = TableV::from_arc_table(table, 1, 3);
+        assert_eq!(view.len, 3);
+    }
 
     #[test]
     fn test_array_view_basic_indexing_and_slice() {
