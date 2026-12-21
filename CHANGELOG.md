@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## Bugfixes
+* `FieldArray::refresh_null_count`, and with it `FieldArray::with_array_mut` and the concatenation methods, marks a non-nullable field nullable once its array holds nulls. Arrays that gain nulls through `with_array_mut` now keep their null masks when written to Arrow IPC or Parquet.
+
 ## Optimisations
 * `Bitmask::window_bytes` performance enhancements leveraging adjacency.
 
@@ -72,7 +75,7 @@ It is recommended for all users to upgrade.
     - The `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` macros received a `Dt` argument in place of a `TimeUnit`.
 * Time zone conversion has moved to the new `time_zones` feature. `TimezoneInfo` and `lookup_timezone` are removed. Without `time_zones`, timestamps with a time zone are printed and computed in UTC.
 * `DatetimeOps` has a new required method, `truncate_week`, and `TimePeriod` has a new variant, `Quarter`. Custom `DatetimeOps` implementations and exhaustive matches on `TimePeriod` need updating.
-  
+
 ## 0.19.0 - 2026-10-27
 
 ## Added

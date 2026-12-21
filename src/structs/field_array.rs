@@ -294,9 +294,15 @@ impl FieldArray {
 
     /// Updates the cached null_count from the underlying array.
     /// Should be called after any mutation of the array that could change null count.
+    ///
+    /// Fields thats are not nullable are marked nullable once the array includes
+    /// nulls, keeping the field consistent with its data.
     #[inline]
     pub fn refresh_null_count(&mut self) {
         self.null_count = self.array.null_count();
+        if self.null_count > 0 && !self.field.nullable {
+            Arc::make_mut(&mut self.field).nullable = true;
+        }
     }
 
     /// Returns the cached null count.
@@ -1838,6 +1844,31 @@ mod tests {
         // Refresh the cache
         fa.refresh_null_count();
         assert_eq!(fa.null_count(), 1); // Cache now updated
+    }
+
+    #[cfg(feature = "scalar_type")]
+    #[test]
+    fn nulls_written_through_with_array_mut_mark_the_field_nullable() {
+        let mut fa = FieldArray::from_arr("a", Array::from_int64(IntegerArray::<i64>::from_slice(&[1, 2, 3])));
+        assert!(!fa.field.nullable, "an array without nulls gives a non-nullable field");
+
+        fa.with_array_mut(|array| array.set_range(1..2, crate::Scalar::Null)).unwrap();
+
+        assert!(fa.field.nullable, "the field is nullable once the array holds nulls");
+        assert_eq!(fa.null_count(), 1);
+        assert_eq!(fa.array.get_scalar(1), Some(crate::Scalar::Null));
+    }
+
+    #[cfg(feature = "scalar_type")]
+    #[test]
+    fn refresh_null_count_keeps_a_field_without_nulls_unchanged() {
+        let mut fa = FieldArray::from_arr("a", Array::from_int64(IntegerArray::<i64>::from_slice(&[1, 2, 3])));
+        let field = fa.field.clone();
+
+        fa.with_array_mut(|array| array.set_range(0..1, crate::Scalar::Int64(9))).unwrap();
+
+        assert_eq!(fa.field, field, "a field without nulls keeps its nullability");
+        assert_eq!(fa.null_count(), 0);
     }
 }
 
