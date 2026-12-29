@@ -9,17 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
-## Breaking
-* `SharedBuffer` can no longer be iterated by value, as it included a memory copy due to the ownership lifecycle. Consider `&buffer` which iterates by reference instead.
+## Optimisations
+* `Bitmask::window_bytes` performance enhancements leveraging adjacency.
 
 ## Bugfixes
 * `SharedBuffer::into_vec` and `into_vec64` now return only the sliced bytes
 * `FieldArray::refresh_null_count`, and with it `FieldArray::with_array_mut` and the concatenation methods, marks a non-nullable field nullable once its array holds nulls. Arrays that gain nulls through `with_array_mut` now keep their null masks when written to Arrow IPC or Parquet.
 * `Table::new` and, with `lbuffer`, `Table::n_rows` ignore `Array::Null` columns when counting rows.
 * `ArrayV::new` and `ArrayV::new_nc` now accept any window over `Array::Null`.
+* Fixed the C data interface release for schemas, empty arrays and categorical dictionaries
 
-## Optimisations
-* `Bitmask::window_bytes` performance enhancements leveraging adjacency.
+## Breaking
+* `SharedBuffer` can no longer be iterated by value, as it included a memory copy due to the ownership lifecycle. Consider `&buffer` which iterates by reference instead.
 
 ## 0.20.0 - 2026-12-20
 

@@ -752,8 +752,9 @@ pub unsafe fn import_from_dlpack<T: Float>(
         len_bytes: 0,
         managed: ForeignManaged::Legacy(managed_ptr),
     };
-    let tensor = unsafe { &(*managed_ptr).dl_tensor };
-    unsafe { import_dl_tensor(tensor, foreign) }
+    // The import reads from a local copy, as it may release the managed tensor.
+    let tensor = unsafe { std::ptr::read(&(*managed_ptr).dl_tensor) };
+    unsafe { import_dl_tensor(&tensor, foreign) }
 }
 
 /// Import a foreign DLPack 1.x versioned managed tensor as a Minarrow
@@ -794,8 +795,9 @@ pub unsafe fn import_from_dlpack_versioned<T: Float>(
             ),
         });
     }
-    let tensor = unsafe { &(*managed_ptr).dl_tensor };
-    unsafe { import_dl_tensor(tensor, foreign) }
+    // The import reads from a local copy, as it may release the managed tensor.
+    let tensor = unsafe { std::ptr::read(&(*managed_ptr).dl_tensor) };
+    unsafe { import_dl_tensor(&tensor, foreign) }
 }
 
 // ****************************************************************
@@ -1274,6 +1276,43 @@ mod tests {
         // Importing as f32 against the f64 payload fails the dtype check.
         let result = unsafe { import_from_dlpack::<f32>(raw) };
         assert!(result.is_err());
+        assert_eq!(HITS.load(Ordering::SeqCst), 1);
+        unsafe { std::alloc::dealloc(data as *mut u8, layout) };
+    }
+
+    #[test]
+    fn versioned_deleter_runs_on_failed_import() {
+        let arr = NdArray::from_slice(&[1.0, 2.0], &[2]);
+        let source = arr.data.clone();
+        let raw = export_to_dlpack_versioned(arr).into_raw();
+        assert_eq!(Arc::strong_count(&source), 2);
+        let result = unsafe { import_from_dlpack_versioned::<f32>(raw) };
+        assert!(result.is_err());
+        assert_eq!(Arc::strong_count(&source), 1);
+    }
+
+    /// Data that is not 64-byte aligned is copied, with the deleter called
+    /// during the import.
+    #[test]
+    fn misaligned_import_copies_and_releases() {
+        static HITS: AtomicUsize = AtomicUsize::new(0);
+        let (data, layout) = aligned_f64_alloc(&[1.0, 2.0, 3.0, 4.0]);
+        let raw = foreign_tensor(data as *mut c_void, vec![3], vec![1], &HITS);
+        unsafe { (*raw).dl_tensor.byte_offset = 8 };
+        let imported = unsafe { import_from_dlpack::<f64>(raw) }.unwrap();
+        assert_eq!(HITS.load(Ordering::SeqCst), 1);
+        unsafe { std::alloc::dealloc(data as *mut u8, layout) };
+        assert_eq!(imported.as_slice(), &[2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn aligned_import_is_zero_copy() {
+        static HITS: AtomicUsize = AtomicUsize::new(0);
+        let (data, layout) = aligned_f64_alloc(&[1.0, 2.0, 3.0, 4.0]);
+        let raw = foreign_tensor(data as *mut c_void, vec![4], vec![1], &HITS);
+        let imported = unsafe { import_from_dlpack::<f64>(raw) }.unwrap();
+        assert_eq!(imported.as_slice().as_ptr(), data as *const f64);
+        drop(imported);
         assert_eq!(HITS.load(Ordering::SeqCst), 1);
         unsafe { std::alloc::dealloc(data as *mut u8, layout) };
     }
