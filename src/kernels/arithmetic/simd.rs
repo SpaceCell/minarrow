@@ -134,6 +134,7 @@ pub fn int_dense_body_simd<T, const LANES: usize>(
 /// SIMD integer arithmetic kernel with null mask support.
 /// Division/remainder by zero, and a `Power` exponent outside `u32` range,
 /// produce null results (mask=false) rather than panicking.
+/// Panics if either mask is shorter than the data.
 #[inline(always)]
 pub fn int_masked_body_simd<T, const LANES: usize>(
     op: ArithmeticOperator,
@@ -161,6 +162,10 @@ pub fn int_masked_body_simd<T, const LANES: usize>(
         + Rem<Output = Simd<T, LANES>>,
 {
     let n = lhs.len();
+    assert!(
+        mask.len() >= n && out_mask.len() >= n,
+        "null masks must cover all {n} rows"
+    );
     let dense = all_true_mask_simd::<LANES>(mask);
 
     /* If dense, we unfortunately need to near-replicate the dense implementation
@@ -173,16 +178,12 @@ pub fn int_masked_body_simd<T, const LANES: usize>(
         let vectorisable = n / LANES * LANES;
         macro_rules! run {
             ($vec_op:tt) => {{
+                out_mask.set_range(0, vectorisable, true);
                 let mut i = 0;
                 while i < vectorisable {
                     let a = Simd::<T, LANES>::from_slice(&lhs[i..i + LANES]);
                     let b = Simd::<T, LANES>::from_slice(&rhs[i..i + LANES]);
                     (a $vec_op b).copy_to_slice(&mut out[i..i + LANES]);
-                    write_simd_mask_bits(
-                        out_mask,
-                        i,
-                        Mask::<<T as SimdElement>::Mask, LANES>::splat(true),
-                    );
                     i += LANES;
                 }
             }};
@@ -471,6 +472,7 @@ pub fn int_masked_body_simd<T, const LANES: usize>(
 /// SIMD f32 arithmetic kernel with null mask support.
 /// Preserves IEEE 754 semantics: division by zero produces Inf/NaN, no exceptions.
 /// Power operations use scalar fallback with logarithmic computation.
+/// Panics if either mask is shorter than the data.
 #[inline(always)]
 pub fn float_masked_body_f32_simd<const LANES: usize>(
     op: ArithmeticOperator,
@@ -483,6 +485,10 @@ pub fn float_masked_body_f32_simd<const LANES: usize>(
     type M = <f32 as SimdElement>::Mask;
 
     let n = lhs.len();
+    assert!(
+        mask.len() >= n && out_mask.len() >= n,
+        "null masks must cover all {n} rows"
+    );
     let dense = all_true_mask_simd::<LANES>(mask);
 
     if dense {
@@ -536,6 +542,7 @@ pub fn float_masked_body_f32_simd<const LANES: usize>(
 /// SIMD f64 arithmetic kernel with null mask support.
 /// Preserves IEEE 754 semantics: division by zero produces Inf/NaN, no exceptions.
 /// Power operations use scalar fallback with logarithmic computation.
+/// Panics if either mask is shorter than the data.
 #[inline(always)]
 pub fn float_masked_body_f64_simd<const LANES: usize>(
     op: ArithmeticOperator,
@@ -548,6 +555,10 @@ pub fn float_masked_body_f64_simd<const LANES: usize>(
     type M = <f64 as SimdElement>::Mask;
 
     let n = lhs.len();
+    assert!(
+        mask.len() >= n && out_mask.len() >= n,
+        "null masks must cover all {n} rows"
+    );
     let dense = all_true_mask_simd::<LANES>(mask);
 
     if dense {
@@ -681,6 +692,7 @@ pub fn float_dense_body_f64_simd<const LANES: usize>(
 
 /// SIMD f32 fused multiply-add kernel with null mask support.
 /// Hardware-accelerated `a.mul_add(b, c)` with proper null propagation.
+/// Panics if either mask is shorter than the data.
 #[inline(always)]
 pub fn fma_masked_body_f32_simd<const LANES: usize>(
     lhs: &[f32],
@@ -693,6 +705,10 @@ pub fn fma_masked_body_f32_simd<const LANES: usize>(
     use core::simd::{Mask, Simd};
 
     let n = lhs.len();
+    assert!(
+        mask.len() >= n && out_mask.len() >= n,
+        "null masks must cover all {n} rows"
+    );
     let mut i = 0;
     let dense = all_true_mask_simd::<LANES>(mask);
 
@@ -733,6 +749,7 @@ pub fn fma_masked_body_f32_simd<const LANES: usize>(
 
 /// SIMD f64 fused multiply-add kernel with null mask support.
 /// Hardware-accelerated `a.mul_add(b, c)` with proper null propagation.
+/// Panics if either mask is shorter than the data.
 #[inline(always)]
 pub fn fma_masked_body_f64_simd<const LANES: usize>(
     lhs: &[f64],
@@ -745,6 +762,10 @@ pub fn fma_masked_body_f64_simd<const LANES: usize>(
     use core::simd::{Mask, Simd};
 
     let n = lhs.len();
+    assert!(
+        mask.len() >= n && out_mask.len() >= n,
+        "null masks must cover all {n} rows"
+    );
     let mut i = 0;
     let dense = all_true_mask_simd::<LANES>(mask);
 

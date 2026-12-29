@@ -50,10 +50,14 @@ mod tests {
     use crate::structs::variants::integer::IntegerArray;
     use crate::{Bitmask, MaskedArray, Vec64, vec64};
 
+    use crate::enums::error::KernelError;
     use crate::enums::operators::ArithmeticOperator;
     use crate::kernels::arithmetic::dispatch::{
         apply_float_f32, apply_float_f64, apply_fma_f32, apply_fma_f64, apply_int_i32,
         apply_int_i64, apply_int_u32, apply_int_u64,
+    };
+    use crate::kernels::arithmetic::dispatch::{
+        apply_float_f32_into, apply_float_f64_into, apply_int_i32_into, apply_int_i64_into,
     };
     #[cfg(feature = "extended_numeric_types")]
     use crate::kernels::arithmetic::dispatch::{
@@ -546,6 +550,236 @@ mod tests {
         }
     }
 
+    /// Masked kernels match a scalar reference at every mask length from 1 to
+    /// 130 bits, for 64-byte aligned input and for input offset by one row.
+    #[test]
+    fn masked_kernels_match_scalar_reference_at_every_mask_length() {
+        let add = ArithmeticOperator::Add;
+        for len in 1..=130usize {
+            let valid: Vec<bool> = (0..len).map(|i| i % 5 != 2 && i + 1 != len).collect();
+            let mask = bitmask(&valid);
+            let x: Vec64<i64> = (0..=len).map(|i| i as i64 * 3 - 50).collect();
+            let x32: Vec64<i32> = x.iter().map(|&v| v as i32).collect();
+            let f: Vec64<f64> = x.iter().map(|&v| v as f64).collect();
+            let f32s: Vec64<f32> = x.iter().map(|&v| v as f32).collect();
+
+            for start in 0..2 {
+                let rows = start..start + len;
+                let (x, x32) = (&x[rows.clone()], &x32[rows.clone()]);
+                let (f, f32s) = (&f[rows.clone()], &f32s[rows]);
+
+                let i64s = apply_int_i64(x, x, add, Some(&mask)).unwrap();
+                let i32s = apply_int_i32(x32, x32, add, Some(&mask)).unwrap();
+                let f64s = apply_float_f64(f, f, add, Some(&mask)).unwrap();
+                let f32_sums = apply_float_f32(f32s, f32s, add, Some(&mask)).unwrap();
+                let fma64 = apply_fma_f64(f, f, f, Some(&mask)).unwrap();
+                let fma32 = apply_fma_f32(f32s, f32s, f32s, Some(&mask)).unwrap();
+
+                // The `_into` variants overwrite an output mask of the same length.
+                let mut into = vec![0i64; len];
+                let mut into_mask = Bitmask::new_set_all(len, false);
+                apply_int_i64_into(x, x, add, Some(&mask), &mut into, Some(&mut into_mask))
+                    .unwrap();
+
+                for i in 0..len {
+                    let sum = if valid[i] { x[i] * 2 } else { 0 };
+                    let fma = if valid[i] { f[i] * f[i] + f[i] } else { 0.0 };
+                    assert_eq!(i64s.data[i], sum, "len {len}, start {start}, row {i}");
+                    assert_eq!(i32s.data[i], sum as i32, "len {len}, start {start}, row {i}");
+                    assert_eq!(f64s.data[i], sum as f64, "len {len}, start {start}, row {i}");
+                    assert_eq!(f32_sums.data[i], sum as f32, "len {len}, start {start}, row {i}");
+                    assert_eq!(fma64.data[i], fma, "len {len}, start {start}, row {i}");
+                    assert_eq!(fma32.data[i], fma as f32, "len {len}, start {start}, row {i}");
+                    assert_eq!(into[i], sum, "len {len}, start {start}, row {i}");
+                    for out_mask in [
+                        i64s.null_mask.as_ref().unwrap(),
+                        i32s.null_mask.as_ref().unwrap(),
+                        f64s.null_mask.as_ref().unwrap(),
+                        f32_sums.null_mask.as_ref().unwrap(),
+                        fma64.null_mask.as_ref().unwrap(),
+                        fma32.null_mask.as_ref().unwrap(),
+                        &into_mask,
+                    ] {
+                        assert_eq!(out_mask.get(i), valid[i], "len {len}, start {start}, row {i}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Input masks shorter than the data return `LengthMismatch` from every
+    /// masked entry point, on the SIMD and scalar paths.
+    #[test]
+    fn short_input_masks_return_length_mismatch() {
+        let add = ArithmeticOperator::Add;
+        let x: Vec64<i64> = (0..131).collect();
+        let x32: Vec64<i32> = (0..131).collect();
+        let f = vec64![1.0f64; 131];
+        let f32s = vec64![1.0f32; 131];
+        for mask_len in [0usize, 1, 8, 64, 129] {
+            for all_valid in [true, false] {
+                let short = Bitmask::new_set_all(mask_len, all_valid);
+                let short = Some(&short);
+                for start in 0..2 {
+                    let rows = start..start + 130;
+                    let (x, x32) = (&x[rows.clone()], &x32[rows.clone()]);
+                    let (f, f32s) = (&f[rows.clone()], &f32s[rows]);
+                    let mut out_mask = Bitmask::new_set_all(130, true);
+                    let results = [
+                        apply_int_i64(x, x, add, short).err(),
+                        apply_int_i32(x32, x32, add, short).err(),
+                        apply_float_f64(f, f, add, short).err(),
+                        apply_float_f32(f32s, f32s, add, short).err(),
+                        apply_fma_f64(f, f, f, short).err(),
+                        apply_fma_f32(f32s, f32s, f32s, short).err(),
+                        apply_int_i64_into(x, x, add, short, &mut [0; 130], Some(&mut out_mask))
+                            .err(),
+                        apply_float_f64_into(f, f, add, short, &mut [0.0; 130], Some(&mut out_mask))
+                            .err(),
+                    ];
+                    for (i, result) in results.iter().enumerate() {
+                        assert!(
+                            matches!(result, Some(KernelError::LengthMismatch(_))),
+                            "call {i}, mask length {mask_len}, start {start}: {result:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Output masks shorter than the data return `LengthMismatch` from the
+    /// `_into` variants.
+    #[test]
+    fn short_output_masks_return_length_mismatch() {
+        let add = ArithmeticOperator::Add;
+        let x: Vec64<i64> = (0..131).collect();
+        let x32: Vec64<i32> = (0..131).collect();
+        let f = vec64![1.0f64; 131];
+        let f32s = vec64![1.0f32; 131];
+        for all_valid in [true, false] {
+            let mask = Bitmask::new_set_all(130, all_valid);
+            for start in 0..2 {
+                let rows = start..start + 130;
+                let (x, x32) = (&x[rows.clone()], &x32[rows.clone()]);
+                let (f, f32s) = (&f[rows.clone()], &f32s[rows]);
+                for mask in [Some(&mask), None] {
+                    let mut short = Bitmask::new_set_all(129, true);
+                    let results = [
+                        apply_int_i64_into(x, x, add, mask, &mut [0; 130], Some(&mut short)),
+                        apply_int_i32_into(x32, x32, add, mask, &mut [0; 130], Some(&mut short)),
+                        apply_float_f64_into(f, f, add, mask, &mut [0.0; 130], Some(&mut short)),
+                        apply_float_f32_into(
+                            f32s,
+                            f32s,
+                            add,
+                            mask,
+                            &mut [0.0; 130],
+                            Some(&mut short),
+                        ),
+                    ];
+                    for (i, result) in results.iter().enumerate() {
+                        assert!(
+                            matches!(result, Err(KernelError::LengthMismatch(_))),
+                            "call {i}, start {start}: {result:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Masks longer than the data are valid, and output bits past the data keep
+    /// their values.
+    #[test]
+    fn masks_longer_than_the_data_are_valid() {
+        let x: Vec64<i64> = (0..10).collect();
+        let mut mask = Bitmask::new_set_all(200, true);
+        mask.set(3, false);
+        let mut out = [0i64; 10];
+        let mut out_mask = Bitmask::new_set_all(200, false);
+        let add = ArithmeticOperator::Add;
+        apply_int_i64_into(&x, &x, add, Some(&mask), &mut out, Some(&mut out_mask)).unwrap();
+        for i in 0..200 {
+            assert_eq!(out_mask.get(i), i < 10 && i != 3, "row {i}");
+        }
+        assert_eq!(out, [0, 2, 4, 0, 8, 10, 12, 14, 16, 18]);
+    }
+
+    /// Threads writing adjacent `from_unsafe_mut` windows of one allocation do
+    /// not touch each other's bytes. Window sizes are not multiples of 8 bytes,
+    /// and the later windows therefore start and end within a 64-bit word.
+    #[test]
+    fn masked_kernels_write_only_their_own_mask_window() {
+        let add = ArithmeticOperator::Add;
+        for rows in [1usize, 8, 40, 64, 70, 130] {
+            let valid: Vec<bool> = (0..rows).map(|i| i % 3 != 1).collect();
+            let mask = bitmask(&valid);
+            let x: Vec64<i64> = (0..rows as i64).collect();
+            let f: Vec64<f64> = x.iter().map(|&v| v as f64).collect();
+            let window_bytes = (rows + 7) / 8;
+            let mut bytes = vec![0xFFu8; window_bytes * 4];
+
+            std::thread::scope(|scope| {
+                for (w, window) in bytes.chunks_mut(window_bytes).enumerate() {
+                    let (mask, x, f) = (&mask, &x, &f);
+                    scope.spawn(move || {
+                        // SAFETY: each thread owns its chunk of the allocation.
+                        let mut out_mask =
+                            unsafe { Bitmask::from_unsafe_mut(window.as_mut_ptr(), rows) };
+                        if w % 2 == 0 {
+                            let mut out = vec![0i64; rows];
+                            apply_int_i64_into(x, x, add, Some(mask), &mut out, Some(&mut out_mask))
+                                .unwrap();
+                        } else {
+                            let mut out = vec![0f64; rows];
+                            apply_float_f64_into(
+                                f,
+                                f,
+                                add,
+                                Some(mask),
+                                &mut out,
+                                Some(&mut out_mask),
+                            )
+                            .unwrap();
+                        }
+                    });
+                }
+            });
+
+            for (w, window) in bytes.chunks(window_bytes).enumerate() {
+                for i in 0..rows {
+                    let bit = window[i / 8] >> (i % 8) & 1 != 0;
+                    assert_eq!(bit, valid[i], "rows {rows}, window {w}, row {i}");
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "lbuffer")]
+    #[test]
+    fn read_lb_masks() {
+        use crate::LBuffer;
+
+        for len in 65..=130usize {
+            let mut values = LBuffer::<i64>::with_capacity_masked(256);
+            for i in 0..len {
+                if i % 5 == 1 {
+                    values.push_null().unwrap();
+                } else {
+                    values.push(i as i64).unwrap();
+                }
+            }
+            let x: Vec64<i64> = (0..len as i64).collect();
+            let mask = values.as_bitmask();
+            let out = apply_int_i64(&x, &x, ArithmeticOperator::Add, Some(&mask)).unwrap();
+            let out_mask = out.null_mask.as_ref().unwrap();
+            for i in 0..len {
+                assert_eq!(out_mask.get(i), i % 5 != 1, "len {len}, row {i}");
+            }
+        }
+    }
+
     #[test]
     fn merge_masks_correctness() {
         let a = bitmask(&[true, false, true, true]);
@@ -682,6 +916,20 @@ mod tests {
         let lhs_slice = (&lhs, 0, lhs.len());
         let rhs_slice = (&rhs, 0, rhs.len());
         let _ = apply_datetime_i64(lhs_slice, rhs_slice, ArithmeticOperator::Add).unwrap();
+    }
+
+    /// Null masks shorter than the window return `LengthMismatch`.
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn datetime_short_null_masks_return_length_mismatch() {
+        let dtype = Dt::Timestamp(TimeUnit::Milliseconds, None);
+        let full = DatetimeArray::<i64>::from_slice(&[1, 2, 3, 4], dtype);
+        let mut short = full.clone();
+        short.null_mask = Some(Bitmask::new_set_all(3, true));
+        for (lhs, rhs) in [(&short, &full), (&full, &short)] {
+            let out = apply_datetime_i64((lhs, 2, 2), (rhs, 2, 2), ArithmeticOperator::Add);
+            assert!(matches!(out, Err(KernelError::LengthMismatch(_))));
+        }
     }
 
     #[cfg(feature = "simd")]

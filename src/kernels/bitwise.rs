@@ -24,6 +24,8 @@
 //! - **Scalar path**: portable fallback for unaligned data or non-SIMD builds
 //! - **Null-aware**: no-null and masked variants, mirroring the
 //!   arithmetic kernels
+//! - **Mask lengths**: masks shorter than the data return
+//!   `KernelError::LengthMismatch`, and longer masks are valid
 //!
 //! ## Scope
 //! These do not leverage parallel-thread processing, as this is expected to be
@@ -36,7 +38,7 @@ use num_traits::PrimInt;
 use crate::enums::error::KernelError;
 use crate::enums::operators::BitwiseOperator;
 use crate::structs::variants::integer::IntegerArray;
-use crate::utils::confirm_equal_len;
+use crate::utils::{confirm_equal_len, confirm_mask_covers};
 use crate::{Bitmask, Vec64};
 
 #[cfg(feature = "simd")]
@@ -84,6 +86,7 @@ pub fn int_bitwise_body_std<T: PrimInt>(
 /// Scalar integer bitwise kernel with null mask support.
 /// Bitwise operations never nullify, so the output null mask equals the input
 /// null mask. Invalid lanes carry a zero value.
+/// Panics if either mask is shorter than the data.
 #[inline(always)]
 pub fn int_bitwise_masked_body_std<T: PrimInt>(
     op: BitwiseOperator,
@@ -94,6 +97,10 @@ pub fn int_bitwise_masked_body_std<T: PrimInt>(
     out_mask: &mut Bitmask,
 ) {
     let n = lhs.len();
+    assert!(
+        mask.len() >= n && out_mask.len() >= n,
+        "null masks must cover all {n} rows"
+    );
     macro_rules! run {
         (|$x:ident, $y:ident| $scalar:expr) => {{
             for i in 0..n {
@@ -126,6 +133,7 @@ pub fn int_not_body_std<T: PrimInt>(input: &[T], out: &mut [T]) {
 }
 
 /// Scalar bitwise complement (`!x`) with null mask support.
+/// Panics if either mask is shorter than the data.
 #[inline(always)]
 pub fn int_not_masked_body_std<T: PrimInt>(
     input: &[T],
@@ -133,7 +141,12 @@ pub fn int_not_masked_body_std<T: PrimInt>(
     out: &mut [T],
     out_mask: &mut Bitmask,
 ) {
-    for i in 0..input.len() {
+    let n = input.len();
+    assert!(
+        mask.len() >= n && out_mask.len() >= n,
+        "null masks must cover all {n} rows"
+    );
+    for i in 0..n {
         let valid = unsafe { mask.get_unchecked(i) };
         if valid {
             out[i] = !input[i];
@@ -189,6 +202,7 @@ pub fn int_bitwise_body_simd<T, const LANES: usize>(
 
 /// SIMD integer bitwise kernel with null mask support, with a scalar tail.
 /// The null mask is preserved exactly: the output mask equals the input mask.
+/// Panics if either mask is shorter than the data.
 #[cfg(feature = "simd")]
 #[inline(always)]
 pub fn int_bitwise_masked_body_simd<T, const LANES: usize>(
@@ -205,22 +219,22 @@ pub fn int_bitwise_masked_body_simd<T, const LANES: usize>(
         + BitXor<Output = Simd<T, LANES>>,
 {
     let n = lhs.len();
+    assert!(
+        mask.len() >= n && out_mask.len() >= n,
+        "null masks must cover all {n} rows"
+    );
     let no_nulls = all_true_mask_simd::<LANES>(mask);
 
     if no_nulls {
         let vectorisable = n / LANES * LANES;
         macro_rules! run {
             ($vec_op:tt) => {{
+                out_mask.set_range(0, vectorisable, true);
                 let mut i = 0;
                 while i < vectorisable {
                     let a = Simd::<T, LANES>::from_slice(&lhs[i..i + LANES]);
                     let b = Simd::<T, LANES>::from_slice(&rhs[i..i + LANES]);
                     (a $vec_op b).copy_to_slice(&mut out[i..i + LANES]);
-                    write_simd_mask_bits(
-                        out_mask,
-                        i,
-                        Mask::<<T as SimdElement>::Mask, LANES>::splat(true),
-                    );
                     i += LANES;
                 }
                 for idx in vectorisable..n {
@@ -295,6 +309,7 @@ where
 }
 
 /// SIMD bitwise complement (`!x`) with null mask support, with a scalar tail.
+/// Panics if either mask is shorter than the data.
 #[cfg(feature = "simd")]
 #[inline(always)]
 pub fn int_not_masked_body_simd<T, const LANES: usize>(
@@ -307,6 +322,10 @@ pub fn int_not_masked_body_simd<T, const LANES: usize>(
     Simd<T, LANES>: Not<Output = Simd<T, LANES>>,
 {
     let n = input.len();
+    assert!(
+        mask.len() >= n && out_mask.len() >= n,
+        "null masks must cover all {n} rows"
+    );
     let mut i = 0;
     while i + LANES <= n {
         let a = Simd::<T, LANES>::from_slice(&input[i..i + LANES]);
@@ -351,6 +370,7 @@ macro_rules! impl_apply_int_bitwise {
         ) -> Result<IntegerArray<$ty>, KernelError> {
             let len = lhs.len();
             confirm_equal_len("apply bitwise: length mismatch", len, rhs.len())?;
+            confirm_mask_covers("apply bitwise: input mask", len, mask)?;
 
             #[cfg(feature = "simd")]
             {
@@ -405,6 +425,7 @@ macro_rules! impl_apply_int_not {
             mask: Option<&Bitmask>,
         ) -> Result<IntegerArray<$ty>, KernelError> {
             let len = input.len();
+            confirm_mask_covers("apply bitwise not: input mask", len, mask)?;
 
             #[cfg(feature = "simd")]
             {
@@ -547,6 +568,66 @@ mod tests {
                     };
                     assert_eq!(out.data[i], expected, "{op:?}, len {len}, row {i}");
                     assert!(out_mask.get(i), "{op:?}, len {len}, row {i}");
+                }
+            }
+        }
+    }
+
+    /// Masked bitwise kernels match a scalar reference at every mask length
+    /// from 1 to 130 bits, for 64-byte aligned input and for input offset by
+    /// one row.
+    #[test]
+    fn masked_kernels_match_scalar_reference_at_every_mask_length() {
+        for len in 1..=130usize {
+            let valid: Vec<bool> = (0..len).map(|i| i % 5 != 2 && i + 1 != len).collect();
+            let mask = Bitmask::from_bools(&valid);
+            let x: Vec64<i64> = (0..=len).map(|i| i as i64 * 0x1F3 - 77).collect();
+            let x32: Vec64<i32> = x.iter().map(|&v| v as i32).collect();
+            for start in 0..2 {
+                let (x, x32) = (&x[start..start + len], &x32[start..start + len]);
+                let xor = apply_int_bitwise_i64(x, x, BitwiseOperator::Xor, Some(&mask)).unwrap();
+                let and = apply_int_bitwise_i32(x32, x32, BitwiseOperator::And, Some(&mask))
+                    .unwrap();
+                let not = apply_int_not_i64(x, Some(&mask)).unwrap();
+                let not32 = apply_int_not_i32(x32, Some(&mask)).unwrap();
+                for i in 0..len {
+                    let (and_row, not_row) = if valid[i] { (x32[i], !x[i]) } else { (0, 0) };
+                    assert_eq!(xor.data[i], 0, "len {len}, start {start}, row {i}");
+                    assert_eq!(and.data[i], and_row, "len {len}, start {start}, row {i}");
+                    assert_eq!(not.data[i], not_row, "len {len}, start {start}, row {i}");
+                    assert_eq!(not32.data[i], not_row as i32, "len {len}, start {start}, row {i}");
+                    for out_mask in [
+                        &xor.null_mask,
+                        &and.null_mask,
+                        &not.null_mask,
+                        &not32.null_mask,
+                    ] {
+                        let bit = out_mask.as_ref().unwrap().get(i);
+                        assert_eq!(bit, valid[i], "len {len}, start {start}, row {i}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Input masks shorter than the data return `LengthMismatch`, on the SIMD
+    /// and scalar paths.
+    #[test]
+    fn short_input_masks_return_length_mismatch() {
+        let x: Vec64<i64> = (0..131).collect();
+        for mask_len in [0usize, 1, 8, 64, 129] {
+            for all_valid in [true, false] {
+                let short = Bitmask::new_set_all(mask_len, all_valid);
+                for start in 0..2 {
+                    let x = &x[start..start + 130];
+                    let and = apply_int_bitwise_i64(x, x, BitwiseOperator::And, Some(&short));
+                    let not = apply_int_not_i64(x, Some(&short));
+                    for result in [and, not] {
+                        assert!(
+                            matches!(result, Err(KernelError::LengthMismatch(_))),
+                            "mask length {mask_len}, start {start}"
+                        );
+                    }
                 }
             }
         }

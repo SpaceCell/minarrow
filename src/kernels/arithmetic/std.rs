@@ -118,6 +118,7 @@ pub fn int_dense_body_std<T: PrimInt + ToPrimitive + WrappingAdd + WrappingSub +
 /// Handles division by zero gracefully by marking results as null instead of panicking.
 /// A cleared input bit, a zero divisor, and a `Power` exponent outside `u32`
 /// range all produce a null output rather than panicking.
+/// Panics if either mask is shorter than the data.
 #[inline(always)]
 pub fn int_masked_body_std<T: PrimInt + ToPrimitive + WrappingAdd + WrappingSub + WrappingMul>(
     op: ArithmeticOperator,
@@ -128,6 +129,10 @@ pub fn int_masked_body_std<T: PrimInt + ToPrimitive + WrappingAdd + WrappingSub 
     out_mask: &mut Bitmask,
 ) {
     let n = lhs.len();
+    assert!(
+        mask.len() >= n && out_mask.len() >= n,
+        "null masks must cover all {n} rows"
+    );
     macro_rules! run {
         (|$x:ident, $y:ident| $scalar:expr) => {{
             for i in 0..n {
@@ -212,6 +217,7 @@ pub fn float_dense_body_std<T: Float>(op: ArithmeticOperator, lhs: &[T], rhs: &[
 /// Scalar floating-point arithmetic kernel with null mask support.
 /// Preserves IEEE 754 semantics: division by zero produces Inf/NaN, no panicking.
 /// Invalid inputs (mask=false) produce null outputs with zero values.
+/// Panics if either mask is shorter than the data.
 #[inline(always)]
 pub fn float_masked_body_std<T: Float>(
     op: ArithmeticOperator,
@@ -222,6 +228,10 @@ pub fn float_masked_body_std<T: Float>(
     out_mask: &mut Bitmask,
 ) {
     let n = lhs.len();
+    assert!(
+        mask.len() >= n && out_mask.len() >= n,
+        "null masks must cover all {n} rows"
+    );
     macro_rules! run {
         (|$x:ident, $y:ident| $scalar:expr) => {{
             for i in 0..n {
@@ -254,6 +264,7 @@ pub fn float_masked_body_std<T: Float>(
 }
 
 /// Fused multiply add (a * b + acc) with null mask
+/// Panics if either mask is shorter than the data.
 #[inline(always)]
 pub fn fma_masked_body_std<T: Float>(
     lhs: &[T],
@@ -264,6 +275,10 @@ pub fn fma_masked_body_std<T: Float>(
     out_mask: &mut Bitmask,
 ) {
     let n = lhs.len();
+    assert!(
+        mask.len() >= n && out_mask.len() >= n,
+        "null masks must cover all {n} rows"
+    );
     for i in 0..n {
         let valid = unsafe { mask.get_unchecked(i) };
         if valid {

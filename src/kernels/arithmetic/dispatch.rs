@@ -21,6 +21,7 @@
 //! - **Dual-path execution**: SIMD-accelerated path with scalar fallback for unaligned data
 //! - **Type-specific dispatch**: Optimised kernels for integers (i32/i64/u32/u64), floats (f32/f64), and datetime types
 //! - **Null-aware operations**: Arrow-compatible null mask propagation and handling
+//! - **Mask lengths**: Masks shorter than the data return `KernelError::LengthMismatch`, and longer masks are valid
 //! - **Build-time SIMD lanes**: Lane counts determined at build time based on target architecture
 //!
 //! ## Supported Operations
@@ -53,7 +54,7 @@ use crate::kernels::arithmetic::std::{
 use crate::kernels::bitmask::merge_bitmasks_to_new;
 use crate::structs::variants::float::FloatArray;
 use crate::structs::variants::integer::IntegerArray;
-use crate::utils::confirm_equal_len;
+use crate::utils::{confirm_equal_len, confirm_mask_covers};
 #[cfg(feature = "simd")]
 use crate::utils::is_simd_aligned;
 use crate::{Bitmask, Vec64};
@@ -79,6 +80,7 @@ macro_rules! impl_apply_int {
         ) -> Result<IntegerArray<$ty>, KernelError> {
             let len = lhs.len();
             confirm_equal_len("apply numeric: length mismatch", len, rhs.len())?;
+            confirm_mask_covers("apply numeric: input mask", len, mask)?;
 
             #[cfg(feature = "simd")]
             {
@@ -154,6 +156,8 @@ macro_rules! impl_apply_int_into {
             let len = lhs.len();
             confirm_equal_len("apply numeric: length mismatch", len, rhs.len())?;
             confirm_equal_len("apply numeric: out length mismatch", len, out.len())?;
+            confirm_mask_covers("apply numeric: input mask", len, mask)?;
+            confirm_mask_covers("apply numeric: output mask", len, out_mask.as_deref())?;
 
             #[cfg(feature = "simd")]
             {
@@ -213,6 +217,7 @@ macro_rules! impl_apply_float {
         ) -> Result<FloatArray<$ty>, KernelError> {
             let len = lhs.len();
             confirm_equal_len("apply numeric: length mismatch", len, rhs.len())?;
+            confirm_mask_covers("apply numeric: input mask", len, mask)?;
 
             #[cfg(feature = "simd")]
             {
@@ -288,6 +293,8 @@ macro_rules! impl_apply_float_into {
             let len = lhs.len();
             confirm_equal_len("apply numeric: length mismatch", len, rhs.len())?;
             confirm_equal_len("apply numeric: out length mismatch", len, out.len())?;
+            confirm_mask_covers("apply numeric: input mask", len, mask)?;
+            confirm_mask_covers("apply numeric: output mask", len, out_mask.as_deref())?;
 
             #[cfg(feature = "simd")]
             {
@@ -349,6 +356,7 @@ macro_rules! impl_apply_fma_float {
             let len = lhs.len();
             confirm_equal_len("apply numeric: length mismatch", len, rhs.len())?;
             confirm_equal_len("acc length mismatch", len, acc.len())?;
+            confirm_mask_covers("apply numeric: input mask", len, mask)?;
 
             let mut out = Vec64::with_capacity(len);
             unsafe { out.set_len(len) };
@@ -440,6 +448,8 @@ macro_rules! impl_apply_datetime {
             let (larr, loff, llen) = lhs;
             let (rarr, roff, rlen) = rhs;
             confirm_equal_len("apply_datetime: length mismatch", llen, rlen)?;
+            confirm_mask_covers("apply_datetime: lhs mask", loff + llen, larr.null_mask.as_ref())?;
+            confirm_mask_covers("apply_datetime: rhs mask", roff + rlen, rarr.null_mask.as_ref())?;
 
             let out_mask =
                 merge_bitmasks_to_new(larr.null_mask.as_ref(), rarr.null_mask.as_ref(), llen);

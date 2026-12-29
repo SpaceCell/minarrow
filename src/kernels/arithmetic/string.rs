@@ -53,6 +53,7 @@ use crate::{Bitmask, Vec64};
 use num_traits::ToPrimitive;
 
 use crate::enums::operators::ArithmeticOperator::{self};
+use crate::utils::confirm_mask_covers;
 #[cfg(feature = "str_arithmetic")]
 use crate::utils::{
     confirm_mask_capacity, estimate_categorical_cardinality, estimate_string_cardinality,
@@ -109,6 +110,7 @@ where
 
     // Preallocate offsets and estimate capacity
     let lhs_mask = array.null_mask.as_ref();
+    confirm_mask_covers("apply_str_num", offset + logical_len, lhs_mask)?;
     let mut out_mask = lhs_mask.map(|_| crate::Bitmask::new_set_all(logical_len, true));
 
     let mut offsets = Vec64::<O>::with_capacity(logical_len + 1);
@@ -665,6 +667,9 @@ where
         )));
     }
 
+    confirm_mask_covers("apply_str_str: lhs", loff + llen, larr.null_mask.as_ref())?;
+    confirm_mask_covers("apply_str_str: rhs", roff + rlen, rarr.null_mask.as_ref())?;
+
     // slice the incoming masks down to [offset .. offset+llen)
     let lmask_slice = larr.null_mask.as_ref().map(|m| {
         let mut m2 = Bitmask::new_set_all(llen, true);
@@ -1178,6 +1183,8 @@ where
         )));
     }
 
+    confirm_mask_covers("apply_dict32_num", loff + llen, larr.null_mask.as_ref())?;
+
     let has_mask = larr.null_mask.is_some();
     let mut out_mask = if has_mask {
         Some(Bitmask::new_set_all(llen, true))
@@ -1516,6 +1523,32 @@ mod tests {
             super::apply_dict32_num(lhs_slice, nums_window, ArithmeticOperator::Multiply).unwrap();
         assert_eq!(out.get(0).unwrap(), "xxx");
         assert_eq!(out.get(1).unwrap(), "y");
+    }
+
+    /// Null masks shorter than the window return `LengthMismatch`.
+    #[cfg(feature = "str_arithmetic")]
+    #[test]
+    fn short_null_masks_return_length_mismatch() {
+        let words = ["a", "b", "c", "d"];
+        let full = StringArray::<u32>::from_slice(&words);
+        let mut strings = full.clone();
+        strings.null_mask = Some(Bitmask::new_set_all(3, true));
+        let mut codes = cat(&words);
+        codes.null_mask = Some(Bitmask::new_set_all(3, true));
+
+        let op = ArithmeticOperator::Multiply;
+        let nums = [2u32, 2];
+        let results = [
+            super::apply_str_num::<u32, _, u32>((&strings, 2, 2, 4), &nums, op).err(),
+            super::apply_str_str((&strings, 2, 2), (&full, 2, 2), op).err(),
+            super::apply_str_str((&full, 2, 2), (&strings, 2, 2), op).err(),
+            super::apply_dict32_num((&codes, 2, 2), &nums, op).err(),
+        ];
+        for (i, result) in results.iter().enumerate() {
+            assert!(matches!(result, Some(KernelError::LengthMismatch(_))), "call {i}: {result:?}");
+        }
+        // A window inside the mask is valid.
+        assert!(super::apply_str_num::<u32, _, u32>((&strings, 1, 2, 4), &nums, op).is_ok());
     }
 
     #[cfg(feature = "str_arithmetic")]

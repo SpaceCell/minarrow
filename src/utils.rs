@@ -224,7 +224,7 @@ pub fn is_simd_aligned<T>(slice: &[T]) -> bool {
 ///
 /// # Returns
 /// A `Mask<T, N>` where each lane corresponds to the null mask bit of the corresponding input element.
-/// Lanes beyond `len` are set to false for safety.
+/// Lanes beyond `len` or beyond the end of the bitmask are set to false for safety.
 ///
 /// # Usage Example
 /// ```rust,ignore
@@ -246,13 +246,26 @@ where
     // The bitmask is LSB-ordered which matches Mask::from_bitmask convention.
     let word_idx = offset / 64;
     let bit_shift = offset % 64;
-    let raw = unsafe { mask.word_unchecked(word_idx) } >> bit_shift;
-
-    // If the chunk straddles a word boundary, pull in bits from the next word
-    let raw = if bit_shift > 0 && word_idx + 1 < (mask.len() + 63) / 64 {
-        raw | (unsafe { mask.word_unchecked(word_idx + 1) } << (64 - bit_shift))
+    let straddles = bit_shift + N > 64;
+    // Use whole words when every word that the chunk covers is within the mask
+    let raw = if (offset + N - 1) | 63 < mask.len() {
+        // SAFETY: the words read are within the mask. The loads are unaligned
+        // because borrowed masks can start at any byte address.
+        unsafe {
+            let ptr = mask.bits.as_ptr().cast::<u64>().add(word_idx);
+            let raw = u64::from_le(ptr.read_unaligned()) >> bit_shift;
+            // If the chunk straddles a word boundary, pull in bits from the next word
+            if straddles {
+                raw | (u64::from_le(ptr.add(1).read_unaligned()) << (64 - bit_shift))
+            } else {
+                raw
+            }
+        }
+    } else if N <= 8 && offset % 8 + N <= 8 && offset < mask.len() {
+        // SAFETY: the chunk lies within one byte, which belongs to the mask.
+        (unsafe { mask.get_unchecked_byte(offset / 8) } >> (offset % 8)) as u64
     } else {
-        raw
+        load_final_mask_bits(mask, offset, N)
     };
 
     // Zero out lanes that are beyond the array length
@@ -268,6 +281,7 @@ where
 
 /// Writes a SIMD mask's packed bits directly into the output bitmask at the given offset.
 /// This is the write-side complement to `simd_mask`, avoiding per-lane `set_unchecked` calls.
+/// Lanes beyond the end of the bitmask are not written.
 #[inline(always)]
 pub fn write_simd_mask_bits<T: MaskElement, const N: usize>(
     out_mask: &mut Bitmask,
@@ -277,24 +291,100 @@ pub fn write_simd_mask_bits<T: MaskElement, const N: usize>(
     let mbits = m.to_bitmask();
     let word_idx = offset / 64;
     let bit_shift = offset % 64;
+    let straddles = bit_shift + N > 64;
+    let lane_mask = if N >= 64 { !0u64 } else { (1u64 << N) - 1 };
 
-    unsafe {
-        // Read-modify-write the target word
-        let existing = out_mask.word_unchecked(word_idx);
-        // Clear the N bits at bit_shift, then OR in the new bits
-        let lane_mask = if N >= 64 { !0u64 } else { (1u64 << N) - 1 };
-        let cleared = existing & !(lane_mask << bit_shift);
-        out_mask.set_word_unchecked(word_idx, cleared | (mbits << bit_shift));
+    // Use whole words when every word that the chunk covers is within the mask
+    if (offset + N - 1) | 63 < out_mask.len() {
+        // SAFETY: the words written are within the mask. The access is unaligned
+        // because borrowed masks can start at any byte address.
+        unsafe {
+            // Read-modify-write the target word
+            let ptr = out_mask.bits.as_mut_ptr().cast::<u64>().add(word_idx);
+            let existing = u64::from_le(ptr.read_unaligned());
+            // Clear the N bits at bit_shift, then OR in the new bits
+            let cleared = existing & !(lane_mask << bit_shift);
+            ptr.write_unaligned((cleared | (mbits << bit_shift)).to_le());
 
-        // If the chunk straddles a word boundary, write the overflow to the next word
-        if bit_shift > 0 && bit_shift + N > 64 {
-            let overflow_bits = N - (64 - bit_shift);
-            let next_existing = out_mask.word_unchecked(word_idx + 1);
-            let overflow_mask = (1u64 << overflow_bits) - 1;
-            let cleared_next = next_existing & !overflow_mask;
-            out_mask.set_word_unchecked(word_idx + 1, cleared_next | (mbits >> (64 - bit_shift)));
+            // If the chunk straddles a word boundary, write the overflow to the next word
+            if straddles {
+                let written = 64 - bit_shift;
+                let next = ptr.add(1);
+                let cleared_next = u64::from_le(next.read_unaligned()) & !(lane_mask >> written);
+                next.write_unaligned((cleared_next | (mbits >> written)).to_le());
+            }
         }
+    } else if N <= 8 && offset % 8 + N <= 8 && offset < out_mask.len() {
+        // SAFETY: the chunk lies within one byte, which belongs to the mask.
+        let byte = unsafe { out_mask.bits.get_unchecked_mut(offset / 8) };
+        *byte = (*byte & !((lane_mask as u8) << (offset % 8))) | ((mbits as u8) << (offset % 8));
+    } else {
+        write_final_mask_bits(out_mask, offset, N, mbits);
     }
+}
+
+/// Loads up to `n_bits` (at most 64) starting at bit `offset`, for chunks that
+/// reach the final partial word of a bitmask.
+///
+/// Only bytes that belong to the mask are read, and bits past them are zero.
+#[cold]
+#[inline(never)]
+fn load_final_mask_bits(mask: &Bitmask, offset: usize, n_bits: usize) -> u64 {
+    let first = offset / 8;
+    let end = ((offset + n_bits + 7) / 8).min((mask.len() + 7) / 8);
+    let mut bits = 0u128;
+    for byte_idx in first..end {
+        // SAFETY: byte_idx is below the number of bytes the mask occupies.
+        let byte = unsafe { mask.get_unchecked_byte(byte_idx) };
+        bits |= (byte as u128) << ((byte_idx - first) * 8);
+    }
+    (bits >> (offset % 8)) as u64
+}
+
+/// Writes the low `n_bits` (at most 64) of `bits` starting at bit `offset`, for
+/// chunks that reach the final partial word of a bitmask.
+///
+/// Only bytes that belong to the mask are written.
+#[cold]
+#[inline(never)]
+fn write_final_mask_bits(out_mask: &mut Bitmask, offset: usize, n_bits: usize, bits: u64) {
+    let first = offset / 8;
+    let end = ((offset + n_bits + 7) / 8).min((out_mask.len() + 7) / 8);
+    let clear = ((1u128 << n_bits) - 1) << (offset % 8);
+    let bits = (bits as u128) << (offset % 8);
+    for byte_idx in first..end {
+        let shift = (byte_idx - first) * 8;
+        // SAFETY: byte_idx is below the number of bytes the mask occupies.
+        let byte = unsafe { out_mask.bits.get_unchecked_mut(byte_idx) };
+        *byte = (*byte & !((clear >> shift) as u8)) | (bits >> shift) as u8;
+    }
+}
+
+/// Confirms that a null mask covers every row of the data.
+///
+/// Kernels call this before reading or writing masks without bounds checks.
+/// Masks longer than the data are valid.
+///
+/// # Returns
+/// `Ok(())` if the mask is absent or has at least `data_len` bits, otherwise
+/// `KernelError::LengthMismatch`.
+#[inline(always)]
+pub fn confirm_mask_covers(
+    label: &str,
+    data_len: usize,
+    mask: Option<&Bitmask>,
+) -> Result<(), KernelError> {
+    if let Some(m) = mask
+        && m.len() < data_len
+    {
+        return Err(KernelError::LengthMismatch(format!(
+            "{}: null mask is shorter than the data (mask: {}, data: {})",
+            label,
+            m.len(),
+            data_len
+        )));
+    }
+    Ok(())
 }
 
 /// Checks the mask capacity is large enough
@@ -533,5 +623,36 @@ mod datetime_text_tests {
         assert_eq!(parse_datetime_str("1767259800000"), Some(INSTANT_MS));
         assert_eq!(parse_datetime_str(""), None);
         assert_eq!(parse_datetime_str("not a date"), None);
+    }
+}
+
+#[cfg(test)]
+mod simd_mask_tests {
+    use std::simd::Mask;
+
+    use super::{simd_mask, write_simd_mask_bits};
+    use crate::Bitmask;
+
+    /// Chunks at every bit offset are read and written correctly, including
+    /// those that straddle two words or extend past the end of the bitmask.
+    #[test]
+    fn test_chunks_at_every_offset_match_bit_access() {
+        for len in [1usize, 7, 8, 9, 63, 64, 65, 72, 127, 128, 130] {
+            let valid: Vec<bool> = (0..len).map(|i| i % 3 == 0).collect();
+            let mask = Bitmask::from_bools(&valid);
+            for offset in 0..len + 70 {
+                let lanes: Mask<i8, 16> = simd_mask(&mask, offset, len);
+                let mut out = Bitmask::new_set_all(len, true);
+                write_simd_mask_bits(&mut out, offset, lanes);
+                for lane in 0..16 {
+                    let expected = offset + lane < len && valid[offset + lane];
+                    assert_eq!(lanes.test(lane), expected, "len {len}, offset {offset}");
+                }
+                for i in 0..len {
+                    let expected = if (offset..offset + 16).contains(&i) { valid[i] } else { true };
+                    assert_eq!(out.get(i), expected, "len {len}, offset {offset}, bit {i}");
+                }
+            }
+        }
     }
 }
