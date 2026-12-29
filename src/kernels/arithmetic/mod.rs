@@ -546,6 +546,108 @@ mod tests {
         }
     }
 
+    /// Masked integer kernels match a scalar reference at every mask length
+    /// from 1 to 130, with and without nulls.
+    #[test]
+    fn mask_lengths_int_matches_scalar_reference() {
+        use ArithmeticOperator::{Add, FloorDiv, Power, Remainder};
+        for len in 1..=130usize {
+            let x: Vec64<i64> = (0..len).map(|i| i as i64 * 37 - 500).collect();
+            let y: Vec64<i64> = (0..len).map(|i| (i % 5) as i64 - 1).collect();
+            for nulls in [false, true] {
+                let valid: Vec<bool> = (0..len).map(|i| !nulls || i % 3 != 0).collect();
+                let mask = bitmask(&valid);
+                for op in [Add, Remainder, Power, FloorDiv] {
+                    let out = apply_int_i64(&x, &y, op, Some(&mask)).unwrap();
+                    let out_mask = out.null_mask.as_ref().unwrap();
+                    for i in 0..len {
+                        let expected = match op {
+                            _ if !valid[i] => None,
+                            Add => Some(x[i] + y[i]),
+                            Power => u32::try_from(y[i]).ok().map(|e| x[i].pow(e)),
+                            _ if y[i] == 0 => None,
+                            Remainder => Some(x[i] % y[i]),
+                            _ => Some((x[i] as f64 / y[i] as f64).floor() as i64),
+                        };
+                        assert_eq!(
+                            (out.data[i], out_mask.get(i)),
+                            (expected.unwrap_or(0), expected.is_some()),
+                            "{op:?}, len {len}, nulls {nulls}, row {i}"
+                        );
+                    }
+                }
+
+                // The widest lane count, up to a whole mask word per chunk.
+                #[cfg(feature = "extended_numeric_types")]
+                {
+                    let x: Vec64<i8> = (0..len).map(|i| i as i8).collect();
+                    let y: Vec64<i8> = (0..len).map(|i| (i % 7) as i8).collect();
+                    let out = apply_int_i8(&x, &y, Add, Some(&mask)).unwrap();
+                    let out_mask = out.null_mask.as_ref().unwrap();
+                    for i in 0..len {
+                        let expected = if valid[i] { x[i].wrapping_add(y[i]) } else { 0 };
+                        assert_eq!(out_mask.get(i), valid[i], "i8, len {len}, row {i}");
+                        assert_eq!(out.data[i], expected, "i8, len {len}, row {i}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Masked float kernels match a scalar reference at every mask length from
+    /// 1 to 130, with and without nulls.
+    #[test]
+    fn mask_lengths_float_matches_scalar_reference() {
+        for len in 1..=130usize {
+            let a: Vec64<f64> = (0..len).map(|i| i as f64 * 1.5 - 40.0).collect();
+            let b: Vec64<f64> = (0..len).map(|i| (i % 7) as f64 - 3.0).collect();
+            let a32: Vec64<f32> = a.iter().map(|&v| v as f32).collect();
+            let b32: Vec64<f32> = b.iter().map(|&v| v as f32).collect();
+            for nulls in [false, true] {
+                let valid: Vec<bool> = (0..len).map(|i| !nulls || i % 3 != 0).collect();
+                let mask = bitmask(&valid);
+                let out64 =
+                    apply_float_f64(&a, &b, ArithmeticOperator::Multiply, Some(&mask)).unwrap();
+                let out32 =
+                    apply_float_f32(&a32, &b32, ArithmeticOperator::Multiply, Some(&mask)).unwrap();
+                let e64: Vec<f64> =
+                    (0..len).map(|i| if valid[i] { a[i] * b[i] } else { 0.0 }).collect();
+                let e32: Vec<f32> =
+                    (0..len).map(|i| if valid[i] { a32[i] * b32[i] } else { 0.0 }).collect();
+                assert_float(&out64, &e64, Some(&valid));
+                assert_float(&out32, &e32, Some(&valid));
+            }
+        }
+    }
+
+    /// Masked fused multiply-add kernels match a scalar reference at every mask
+    /// length from 1 to 130, with and without nulls.
+    #[test]
+    fn mask_lengths_fma_matches_scalar_reference() {
+        for len in 1..=130usize {
+            let a: Vec64<f64> = (0..len).map(|i| i as f64 * 1.5 - 40.0).collect();
+            let b: Vec64<f64> = (0..len).map(|i| (i % 7) as f64 - 3.0).collect();
+            let c: Vec64<f64> = (0..len).map(|i| (i % 13) as f64 * 0.5).collect();
+            let a32: Vec64<f32> = a.iter().map(|&v| v as f32).collect();
+            let b32: Vec64<f32> = b.iter().map(|&v| v as f32).collect();
+            let c32: Vec64<f32> = c.iter().map(|&v| v as f32).collect();
+            for nulls in [false, true] {
+                let valid: Vec<bool> = (0..len).map(|i| !nulls || i % 3 != 0).collect();
+                let mask = bitmask(&valid);
+                let out64 = apply_fma_f64(&a, &b, &c, Some(&mask)).unwrap();
+                let out32 = apply_fma_f32(&a32, &b32, &c32, Some(&mask)).unwrap();
+                let e64: Vec<f64> = (0..len)
+                    .map(|i| if valid[i] { a[i].mul_add(b[i], c[i]) } else { 0.0 })
+                    .collect();
+                let e32: Vec<f32> = (0..len)
+                    .map(|i| if valid[i] { a32[i].mul_add(b32[i], c32[i]) } else { 0.0 })
+                    .collect();
+                assert_float(&out64, &e64, Some(&valid));
+                assert_float(&out32, &e32, Some(&valid));
+            }
+        }
+    }
+
     #[test]
     fn merge_masks_correctness() {
         let a = bitmask(&[true, false, true, true]);
