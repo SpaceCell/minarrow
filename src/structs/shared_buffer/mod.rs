@@ -440,15 +440,6 @@ impl From<&'static [u8]> for SharedBuffer {
     }
 }
 
-/// IntoIterator over bytes (by value).
-impl IntoIterator for SharedBuffer {
-    type Item = u8;
-    type IntoIter = std::vec::IntoIter<u8>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.into_vec().into_iter()
-    }
-}
-
 /// By-ref iterator over bytes.
 impl<'a> IntoIterator for &'a SharedBuffer {
     type Item = &'a u8;
@@ -573,10 +564,9 @@ mod tests {
     }
 
     /// Each conversion of a `SharedBuffer` to owned bytes.
-    const CONVERSIONS: [fn(SharedBuffer) -> Vec<u8>; 3] = [
+    const CONVERSIONS: [fn(SharedBuffer) -> Vec<u8>; 2] = [
         |b| b.into_vec(),
         |b| b.into_vec64().as_slice().to_vec(),
-        |b| b.into_iter().collect(),
     ];
 
     #[test]

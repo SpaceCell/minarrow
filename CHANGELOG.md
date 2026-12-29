@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## Breaking
+* `SharedBuffer` can no longer be iterated by value. Use `&buffer` instead.
+
 ## Bugfixes
 * `SharedBuffer::into_vec` and `into_vec64` now return only the sliced bytes
 * `FieldArray::refresh_null_count`, and with it `FieldArray::with_array_mut` and the concatenation methods, marks a non-nullable field nullable once its array holds nulls. Arrays that gain nulls through `with_array_mut` now keep their null masks when written to Arrow IPC or Parquet.

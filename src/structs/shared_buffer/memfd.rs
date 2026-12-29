@@ -553,10 +553,9 @@ mod tests {
                 .is_ok_and(|target| target.to_string_lossy().contains(name))
         }
 
-        let conversions: [(&str, fn(SharedBuffer) -> Vec<u8>); 3] = [
+        let conversions: [(&str, fn(SharedBuffer) -> Vec<u8>); 2] = [
             ("convert_vec", |b| b.into_vec()),
             ("convert_vec64", |b| b.into_vec64().as_slice().to_vec()),
-            ("convert_iter", |b| b.into_iter().collect()),
         ];
         for (name, convert) in conversions {
             let mut memfd = MemfdBuffer::new(name, 5).expect("Failed to create memfd");
