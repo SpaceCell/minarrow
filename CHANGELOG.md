@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ## Breaking
-* `SharedBuffer` can no longer be iterated by value. Use `&buffer` instead.
+* `SharedBuffer` can no longer be iterated by value, as it included a memory copy due to the ownership lifecycle. Consider `&buffer` which iterates by reference instead.
 
 ## Bugfixes
 * `SharedBuffer::into_vec` and `into_vec64` now return only the sliced bytes
