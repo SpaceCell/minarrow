@@ -20,7 +20,6 @@
 //! - `STATIC_VT`: Read-only static data (no reference counting)
 //! - `PROMO_*_VT`: Lazy heap promotion variants for Vec<u8> and Vec64<u8>
 
-use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::{ptr, slice};
 
@@ -35,16 +34,22 @@ use crate::structs::shared_buffer::internal::pvec::{
 /// Static vtable enabling `SharedBuffer` to handle heterogeneous buffer sources
 /// (Vec, Vec64, MMAP, static) through dynamic dispatch whilst remaining a small value type.
 ///
-/// Enables zero-copy reference counting, safe deallocation, and optimised extraction
-/// to owned types with backend-specific paths (zero-copy when unique, copy otherwise).
+/// Enables zero-copy reference counting and safe deallocation. Clones and slices always
+/// share the allocation. Extracting an owned `Vec` or `Vec64` reuses the original vector
+/// when there are no other references and the buffer has not been sliced. The bytes are
+/// copied in all other cases, as vectors have to own their whole allocation.
 ///
 /// ### Fields
 /// - `clone`: Increments reference count, returns new `SharedBuffer` sharing data
 /// - `drop`: Decrements reference count, destroys storage if unique
 /// - `is_unique`: Returns `true` if exclusively owned (refcount=1)
-/// - `to_vec`: Extracts `Vec<u8>` (zero-copy if unique, otherwise copies)
+/// - `to_vec`: Extracts `Vec<u8>`, reusing the allocation where possible
 /// - `to_vec64`: Like `to_vec` but produces SIMD-aligned `Vec64<u8>`
 /// - `memfd_fd`: Returns the memfd file descriptor if this is a memfd-backed buffer
+///
+/// `to_vec` and `to_vec64` set the header pointer to null when they reuse the allocation.
+/// In all other cases the reference stays with the `SharedBuffer`, and is released when
+/// it drops.
 ///
 /// Each backend defines static `Vtable` instances (e.g., `OWNED_VT`, `STATIC_VT`)
 /// assigned at buffer creation.
@@ -88,10 +93,13 @@ pub(crate) static PROMO_EVEN_VT: Vtable = Vtable {
     drop: promo_drop,
     is_unique: |h| promo_is_unique::<Vec<u8>>(h),
     to_vec: |h, p, l| {
-        if promo_is_unique::<Vec<u8>>(h) {
-            let raw = h.swap(ptr::null_mut(), Ordering::AcqRel);
-            if !raw.is_null() {
-                return unsafe { Box::from_raw(raw as *mut PromotableVec<Vec<u8>>).inner };
+        let raw = h.load(Ordering::Acquire) as *mut PromotableVec<Vec<u8>>;
+        if !raw.is_null() && promo_is_unique::<Vec<u8>>(h) {
+            let inner = unsafe { &(*raw).inner };
+            // Slices are copied, as the original vector covers more than their bytes.
+            if ptr::eq(inner.as_ptr(), p) && inner.len() == l {
+                h.store(ptr::null_mut(), Ordering::Release);
+                return unsafe { Box::from_raw(raw) }.inner;
             }
         }
         unsafe { slice::from_raw_parts(p, l) }.to_vec()
@@ -119,23 +127,15 @@ pub(crate) static PROMO64_EVEN_VT: Vtable = Vtable {
     clone: promo64_clone,
     drop: promo64_drop,
     is_unique: |h| promo_is_unique::<Vec64<u8>>(h),
-    to_vec: |h, p, l| {
-        if promo_is_unique::<Vec64<u8>>(h) {
-            let raw = h.swap(ptr::null_mut(), Ordering::AcqRel);
-            if !raw.is_null() {
-                return ManuallyDrop::new(unsafe {
-                    Box::from_raw(raw as *mut PromotableVec<Vec64<u8>>).inner
-                })
-                .to_vec();
-            }
-        }
-        unsafe { slice::from_raw_parts(p, l) }.to_vec()
-    },
+    to_vec: |_, p, l| unsafe { slice::from_raw_parts(p, l) }.to_vec(),
     to_vec64: |h, p, l| {
-        if promo_is_unique::<Vec64<u8>>(h) {
-            let raw = h.swap(ptr::null_mut(), Ordering::AcqRel);
-            if !raw.is_null() {
-                return unsafe { Box::from_raw(raw as *mut PromotableVec<Vec64<u8>>).inner };
+        let raw = h.load(Ordering::Acquire) as *mut PromotableVec<Vec64<u8>>;
+        if !raw.is_null() && promo_is_unique::<Vec64<u8>>(h) {
+            let inner = unsafe { &(*raw).inner };
+            // Slices are copied, as the original vector covers more than their bytes.
+            if ptr::eq(inner.as_ptr(), p) && inner.len() == l {
+                h.store(ptr::null_mut(), Ordering::Release);
+                return unsafe { Box::from_raw(raw) }.inner;
             }
         }
         let mut v = Vec64::with_capacity(l);

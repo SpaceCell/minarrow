@@ -433,6 +433,8 @@ impl SharedBuffer {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use std::fs::read_link;
+
     use super::*;
 
     #[test]
@@ -541,5 +543,36 @@ mod tests {
         // Regular SharedBuffer (not memfd-backed) should return None
         let shared = SharedBuffer::from_vec(vec![1, 2, 3, 4]);
         assert_eq!(shared.memfd_fd(), None);
+    }
+
+    #[test]
+    fn test_conversions_copy_the_slice_and_drop_the_memfd() {
+        // Checks the name behind the descriptor, as closed numbers are reused.
+        fn is_open(fd: RawFd, name: &str) -> bool {
+            read_link(format!("/proc/self/fd/{fd}"))
+                .is_ok_and(|target| target.to_string_lossy().contains(name))
+        }
+
+        let conversions: [(&str, fn(SharedBuffer) -> Vec<u8>); 3] = [
+            ("convert_vec", |b| b.into_vec()),
+            ("convert_vec64", |b| b.into_vec64().as_slice().to_vec()),
+            ("convert_iter", |b| b.into_iter().collect()),
+        ];
+        for (name, convert) in conversions {
+            let mut memfd = MemfdBuffer::new(name, 5).expect("Failed to create memfd");
+            memfd.as_mut_slice().copy_from_slice(&[1, 2, 3, 4, 5]);
+            let fd = memfd.fd();
+
+            let shared = SharedBuffer::from_memfd_owner(memfd);
+            assert_eq!(convert(shared.clone()), [1, 2, 3, 4, 5]);
+            assert!(shared.is_unique());
+
+            let slice = shared.slice(1..3);
+            assert_eq!(convert(shared), [1, 2, 3, 4, 5]);
+            assert!(slice.is_unique());
+            assert!(is_open(fd, name));
+            assert_eq!(convert(slice), [2, 3]);
+            assert!(!is_open(fd, name));
+        }
     }
 }
