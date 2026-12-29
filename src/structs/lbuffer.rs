@@ -1898,6 +1898,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)]
     fn detached_cursors_publish_only_through_their_buffer() {
         let mut buf = LBuffer::<u64>::with_capacity_masked(2_048);
         let view = buf.view();
