@@ -88,6 +88,7 @@ use crate::Vec64;
 use crate::structs::lbuffer::LBufferV;
 use crate::structs::shared_buffer::SharedBuffer;
 use crate::traits::print::{MAX_PREVIEW, preview_len};
+use crate::traits::type_unions::Numeric;
 
 /// # Buffer
 ///
@@ -223,8 +224,37 @@ impl<T> Buffer<T> {
     /// - non-aligned copies into a fresh vec64
     /// - This is true even for memory mapped files, and is a notable trade-off, which can be avoided by
     /// using *Minarrow*s IPC writer from the sibling *Lightstream-IO* crate.
+    /// - Element types are limited to numbers through [`Numeric`], as types such as `bool` and `&str`
+    /// have invalid bit patterns.
+    ///
+    /// ```rust
+    /// use minarrow::{Buffer, SharedBuffer, vec64};
+    ///
+    /// let bytes = SharedBuffer::from_vec64(vec64![1u8, 0, 2, 0]);
+    /// let buffer: Buffer<u16> = Buffer::from_shared(bytes);
+    /// assert_eq!(buffer.as_slice(), &[1u16.to_le(), 2u16.to_le()]);
+    /// ```
+    ///
+    /// `bool` is rejected:
+    /// ```rust,compile_fail,E0277
+    /// use minarrow::{Buffer, SharedBuffer, vec64};
+    ///
+    /// let bytes = SharedBuffer::from_vec64(vec64![7u8; 64]);
+    /// let buffer: Buffer<bool> = Buffer::from_shared(bytes);
+    /// ```
+    ///
+    /// References such as `&str` are rejected:
+    /// ```rust,compile_fail,E0277
+    /// use minarrow::{Buffer, SharedBuffer, vec64};
+    ///
+    /// let bytes = SharedBuffer::from_vec64(vec64![7u8; 64]);
+    /// let buffer: Buffer<&'static str> = Buffer::from_shared(bytes);
+    /// ```
     #[inline]
-    pub fn from_shared(owner: SharedBuffer) -> Self {
+    pub fn from_shared(owner: SharedBuffer) -> Self
+    where
+        T: Numeric,
+    {
         let bytes = owner.as_slice();
         // Empty byte slices have no meaningful alignment - their
         // pointer is allocator-determined (often the type's
@@ -294,8 +324,31 @@ impl<T> Buffer<T> {
     ///
     /// This is used by Matrix::to_table to create per-column FloatArray
     /// buffers that all share the same contiguous allocation.
+    ///
+    /// Element types are limited to [`Numeric`], as with [`Buffer::from_shared`].
+    ///
+    /// ```rust,compile_fail,E0277
+    /// use minarrow::{Buffer, SharedBuffer, vec64};
+    ///
+    /// let bytes = SharedBuffer::from_vec64(vec64![7u8; 64]);
+    /// let buffer: Buffer<bool> = Buffer::from_shared_column(bytes, 0, 64);
+    /// ```
+    ///
+    /// ```rust,compile_fail,E0277
+    /// use minarrow::{Buffer, SharedBuffer, vec64};
+    ///
+    /// let bytes = SharedBuffer::from_vec64(vec64![7u8; 64]);
+    /// let buffer: Buffer<&'static str> = Buffer::from_shared_column(bytes, 0, 4);
+    /// ```
+    ///
+    /// # Panics
+    /// Panics if the window exceeds the allocation, or if a non-empty window
+    /// does not start on an address aligned for `T`.
     #[inline]
-    pub fn from_shared_column(owner: SharedBuffer, offset: usize, len: usize) -> Self {
+    pub fn from_shared_column(owner: SharedBuffer, offset: usize, len: usize) -> Self
+    where
+        T: Numeric,
+    {
         let byte_len = owner.len();
         let elem_size = std::mem::size_of::<T>();
         assert!(
@@ -307,6 +360,39 @@ impl<T> Buffer<T> {
             "from_shared_column: offset {} + len {} (x{}B) exceeds allocation of {} bytes",
             offset, len, elem_size, byte_len
         );
+        let align = std::mem::align_of::<T>();
+        if owner.as_slice().as_ptr() as usize % align != 0 {
+            // Empty shared buffers have no meaningful alignment.
+            if len == 0 {
+                return Self {
+                    storage: Storage::Owned(Vec64::new()),
+                };
+            }
+            panic!(
+                "from_shared_column: SharedBuffer {:p} is not aligned to {} bytes",
+                owner.as_slice().as_ptr(),
+                align
+            );
+        }
+        // SAFETY: Bounds and alignment are checked above. `Numeric` limits `T`
+        // to numbers, and any bit pattern is valid for the number types that
+        // this crate implements it for.
+        unsafe { Self::from_shared_column_unchecked(owner, offset, len) }
+    }
+
+    /// Construct a zero-copy window into a SharedBuffer that already stores
+    /// elements of type T, for any element type.
+    ///
+    /// # Safety
+    /// - `[offset .. offset + len]` must be within the shared allocation.
+    /// - The allocation must be aligned for T.
+    /// - Each element in the window must be an initialised, valid T.
+    #[inline]
+    pub(crate) unsafe fn from_shared_column_unchecked(
+        owner: SharedBuffer,
+        offset: usize,
+        len: usize,
+    ) -> Self {
         Self {
             storage: Storage::Shared { owner, offset, len },
         }
@@ -911,9 +997,12 @@ impl<T: Copy> Buffer<T> {
         if !self.is_owned() {
             return self;
         }
-        // SAFETY: `Copy` types have no drop logic.
-        let (owner, offset, len) = unsafe { self.into_shared_parts() };
-        Self::from_shared_column(owner, offset, len)
+        // SAFETY: `Copy` types have no drop logic, and the parts describe the
+        // elements this buffer already stored.
+        unsafe {
+            let (owner, offset, len) = self.into_shared_parts();
+            Self::from_shared_column_unchecked(owner, offset, len)
+        }
     }
 
     /// Shorten this buffer to at most `new_len` elements.
@@ -1506,5 +1595,27 @@ mod tests {
         let mut buf = unsafe { Buffer::from_shared_raw(arc.clone(), arc_ptr, arc.len()) };
         buf.par_iter_mut().for_each(|x| *x *= 2);
         assert_eq!(&buf[..], &[2, 4, 6, 8, 10]);
+    }
+
+    #[test]
+    #[should_panic(expected = "not aligned")]
+    fn test_from_shared_column_rejects_misaligned_start() {
+        let shared = SharedBuffer::from_vec64(Vec64::from_slice(&[0u8; 65])).slice(1..65);
+        let _: Buffer<i64> = Buffer::from_shared_column(shared, 0, 8);
+    }
+
+    #[test]
+    fn test_from_shared_column_accepts_aligned_slice() {
+        let values = Vec64::from_slice(&[1i64, 2, 3, 4]);
+        let shared = unsafe { SharedBuffer::from_vec64_typed(values) }.slice(8..32);
+        let buf: Buffer<i64> = Buffer::from_shared_column(shared, 1, 2);
+        assert!(buf.is_shared());
+        assert_eq!(buf.as_slice(), &[3, 4]);
+    }
+
+    #[test]
+    fn test_from_shared_column_accepts_empty_windows() {
+        let buf: Buffer<i64> = Buffer::from_shared_column(SharedBuffer::new(), 0, 0);
+        assert!(buf.is_empty());
     }
 }

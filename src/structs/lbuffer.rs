@@ -508,7 +508,10 @@ impl<T, const MASK: bool> LBuffer<T, MASK> {
             end <= published,
             "LBuffer window [{offset}, {end}) exceeds the published length {published}"
         );
-        Buffer::from_shared_column(SharedBuffer::from_arc(Arc::clone(&self.inner)), offset, len)
+        let owner = SharedBuffer::from_arc(Arc::clone(&self.inner));
+        // SAFETY: The window is within the published elements, which are
+        // initialised values of `T` in an allocation aligned for `T`.
+        unsafe { Buffer::from_shared_column_unchecked(owner, offset, len) }
     }
 
     /// Seal the buffer (if not already sealed) and turn it into a regular

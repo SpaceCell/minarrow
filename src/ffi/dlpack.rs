@@ -54,7 +54,7 @@ use crate::structs::ndarray::NdArray;
 use crate::structs::shared_buffer::SharedBuffer;
 #[cfg(feature = "views")]
 use crate::structs::views::ndarray_view::NdArrayV;
-use crate::traits::type_unions::Float;
+use crate::traits::type_unions::{Float, Numeric};
 
 // ****************************************************************
 // DLPack C structs (matching the DLPack header)
@@ -586,7 +586,7 @@ unsafe impl Sync for ForeignDLPack {}
 /// # Safety
 /// The DLTensor must belong to the managed tensor held by `foreign` and
 /// point to accessible CPU memory.
-unsafe fn import_dl_tensor<T: Float>(
+unsafe fn import_dl_tensor<T: Float + Numeric>(
     tensor: &DLTensor,
     mut foreign: ForeignDLPack,
 ) -> Result<NdArray<T>, MinarrowError> {
@@ -738,7 +738,7 @@ unsafe fn import_dl_tensor<T: Float>(
 /// - The tensor must contain data of element type `T`
 /// - The imported NdArray is Send + Sync, so the tensor's deleter must
 ///   tolerate running on any thread
-pub unsafe fn import_from_dlpack<T: Float>(
+pub unsafe fn import_from_dlpack<T: Float + Numeric>(
     managed_ptr: *mut DLManagedTensor,
 ) -> Result<NdArray<T>, MinarrowError> {
     if managed_ptr.is_null() {
@@ -770,7 +770,7 @@ pub unsafe fn import_from_dlpack<T: Float>(
 /// - The tensor must contain data of element type `T`
 /// - The imported NdArray is Send + Sync, so the tensor's deleter must
 ///   tolerate running on any thread
-pub unsafe fn import_from_dlpack_versioned<T: Float>(
+pub unsafe fn import_from_dlpack_versioned<T: Float + Numeric>(
     managed_ptr: *mut DLManagedTensorVersioned,
 ) -> Result<NdArray<T>, MinarrowError> {
     if managed_ptr.is_null() {

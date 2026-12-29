@@ -62,7 +62,7 @@ use crate::structs::buffer::Buffer;
 use crate::structs::shared_buffer::SharedBuffer;
 use crate::{
     Array, Bitmask, BooleanArray, CategoricalArray, Field, Float, FloatArray, Integer,
-    IntegerArray, MaskedArray, StringArray, TextArray, Vec64, vec64,
+    IntegerArray, MaskedArray, Numeric, StringArray, TextArray, Vec64, vec64,
 };
 #[cfg(feature = "datetime")]
 use crate::{Dt, DatetimeArray, IntervalUnit, TemporalArray, TimeUnit};
@@ -1185,7 +1185,7 @@ unsafe fn import_null_mask_offset(ptr: *const u8, offset: usize, len: usize) -> 
 ///
 /// # Safety
 /// `arr` must contain valid buffers of expected length and type.
-unsafe fn import_integer<T: Integer>(
+unsafe fn import_integer<T: Integer + Numeric>(
     arr: &ArrowArray,
     ownership: Option<Box<ArrowArray>>,
     tag: fn(IntegerArray<T>) -> Array,
@@ -1243,7 +1243,7 @@ unsafe fn import_float<T>(
     tag: fn(FloatArray<T>) -> Array,
 ) -> Arc<Array>
 where
-    T: Float,
+    T: Float + Numeric,
     FloatArray<T>: 'static,
 {
     let len = arr.length as usize;
@@ -1640,7 +1640,7 @@ unsafe fn import_categorical(
 
     /// Builds a zero-copy or copied `Buffer<T>` for the codes, applying `offset`
     /// to advance the pointer / source slice into the windowed range.
-    unsafe fn build_codes<T: Integer>(
+    unsafe fn build_codes<T: Integer + Numeric>(
         codes_ptr: *const u8,
         offset: usize,
         len: usize,
@@ -1703,7 +1703,7 @@ unsafe fn import_categorical(
 /// # Safety
 /// `arr` must contain valid time values and optional null mask.
 #[cfg(feature = "datetime")]
-unsafe fn import_datetime<T: Integer>(
+unsafe fn import_datetime<T: Integer + Numeric>(
     arr: &ArrowArray,
     ownership: Option<Box<ArrowArray>>,
     dtype: Dt,
@@ -1773,7 +1773,7 @@ unsafe fn import_datetime<T: Integer>(
 /// # Safety
 /// `arr` must contain valid buffers of expected length and type.
 #[cfg(feature = "decimal")]
-unsafe fn import_decimal<T: Integer>(
+unsafe fn import_decimal<T: Integer + Numeric>(
     arr: &ArrowArray,
     ownership: Option<Box<ArrowArray>>,
     precision: u8,

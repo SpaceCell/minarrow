@@ -263,22 +263,21 @@ impl SharedBuffer {
     /// Attempts to convert into an owned `Vec<u8>`.
     ///
     /// If this is the unique owner, and it was originally allocated with a Vec<u8>,
-    /// this is zero-copy. Otherwise, the data is cloned.
+    /// this is zero-copy. Otherwise, the data is cloned. Slices are always cloned
+    /// unless they span the whole allocation.
     #[inline]
     pub fn into_vec(self) -> Vec<u8> {
-        // move‑out without running Drop first:
-        let me = core::mem::ManuallyDrop::new(self);
-        unsafe { (me.vtable.to_vec)(&me.data, me.ptr, me.len) }
+        unsafe { (self.vtable.to_vec)(&self.data, self.ptr, self.len) }
     }
 
     /// Attempts to convert into an owned, SIMD-aligned `Vec64<u8>`.
     ///
     /// If this is the unique owner, and it was originally allocated with a Vec64<u8>
-    /// this is zero-copy. Otherwise, the data is cloned.
+    /// this is zero-copy. Otherwise, the data is cloned. Slices are always cloned
+    /// unless they span the whole allocation.
     #[inline]
     pub fn into_vec64(self) -> Vec64<u8> {
-        let me = core::mem::ManuallyDrop::new(self);
-        unsafe { (me.vtable.to_vec64)(&me.data, me.ptr, me.len) }
+        unsafe { (self.vtable.to_vec64)(&self.data, self.ptr, self.len) }
     }
 
     /// Returns `true` when `a` and `b` view the same underlying allocation.
@@ -310,6 +309,7 @@ impl SharedBuffer {
     ///
     /// This method is primarily for determining whether zero-copy
     /// conversion to an owned type is possible without cloning the underlying data.
+    /// Conversion also requires the buffer to span its whole allocation.
     /// For static buffers, this will always report `true` because the data is
     /// permanently resident and immutable.
     #[inline]
@@ -490,6 +490,7 @@ unsafe impl Sync for SharedBuffer {}
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
     use super::*;
 
@@ -521,5 +522,145 @@ mod tests {
         assert!(!sb.is_unique());
         drop(sb2);
         assert!(sb.is_unique());
+    }
+
+    /// Owner that sets a flag when it is dropped.
+    struct TrackedOwner {
+        bytes: Vec<u8>,
+        dropped: Arc<AtomicBool>,
+    }
+
+    impl AsRef<[u8]> for TrackedOwner {
+        fn as_ref(&self) -> &[u8] {
+            &self.bytes
+        }
+    }
+
+    impl Drop for TrackedOwner {
+        fn drop(&mut self) {
+            self.dropped.store(true, AtomicOrdering::SeqCst);
+        }
+    }
+
+    fn tracked_buffer() -> (SharedBuffer, Arc<AtomicBool>) {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let owner = TrackedOwner {
+            bytes: vec![1, 2, 3, 4, 5],
+            dropped: Arc::clone(&dropped),
+        };
+        (SharedBuffer::from_owner(owner), dropped)
+    }
+
+    /// Returns bytes 1 to 5 behind each `Vec` and `Vec64` vtable, with even
+    /// and odd capacities.
+    fn promotable_buffers() -> Vec<SharedBuffer> {
+        let mut buffers = Vec::new();
+        for (capacity, vtable) in [(8, &PROMO_EVEN_VT), (9, &PROMO_ODD_VT)] {
+            let mut v = Vec::with_capacity(capacity);
+            v.extend_from_slice(&[1, 2, 3, 4, 5]);
+            let buffer = SharedBuffer::from_vec(v);
+            assert!(ptr::eq(buffer.vtable, vtable));
+            buffers.push(buffer);
+        }
+        for (capacity, vtable) in [(8, &PROMO64_EVEN_VT), (9, &PROMO64_ODD_VT)] {
+            let mut v = Vec64::with_capacity(capacity);
+            v.extend_from_slice(&[1, 2, 3, 4, 5]);
+            let buffer = SharedBuffer::from_vec64(v);
+            assert!(ptr::eq(buffer.vtable, vtable));
+            buffers.push(buffer);
+        }
+        buffers
+    }
+
+    /// Each conversion of a `SharedBuffer` to owned bytes.
+    const CONVERSIONS: [fn(SharedBuffer) -> Vec<u8>; 3] = [
+        |b| b.into_vec(),
+        |b| b.into_vec64().as_slice().to_vec(),
+        |b| b.into_iter().collect(),
+    ];
+
+    #[test]
+    fn conversions_return_whole_unique_buffers() {
+        for convert in CONVERSIONS {
+            for buffer in promotable_buffers() {
+                assert_eq!(convert(buffer), [1, 2, 3, 4, 5]);
+            }
+        }
+    }
+
+    #[test]
+    fn conversions_return_only_the_slice() {
+        for convert in CONVERSIONS {
+            for (range, expected) in [
+                (1..3, &[2u8, 3][..]),
+                (0..2, &[1, 2]),
+                (3..5, &[4, 5]),
+                (0..5, &[1, 2, 3, 4, 5]),
+                (2..2, &[]),
+            ] {
+                for buffer in promotable_buffers() {
+                    // The slice is the unique reference once its parent is dropped.
+                    let slice = buffer.slice(range.clone());
+                    drop(buffer);
+                    assert!(slice.is_unique());
+                    assert_eq!(convert(slice), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn conversions_of_shared_buffers_release_their_reference() {
+        for convert in CONVERSIONS {
+            for buffer in promotable_buffers() {
+                assert_eq!(convert(buffer.clone()), [1, 2, 3, 4, 5]);
+                assert!(buffer.is_unique());
+
+                assert_eq!(convert(buffer.slice(1..3)), [2, 3]);
+                assert!(buffer.is_unique());
+                assert_eq!(buffer.as_slice(), &[1, 2, 3, 4, 5]);
+            }
+        }
+    }
+
+    #[test]
+    fn conversions_reuse_whole_unique_allocations() {
+        let v = vec![1u8, 2, 3];
+        let ptr = v.as_ptr();
+        let converted = SharedBuffer::from_vec(v).into_vec();
+        assert_eq!(converted.as_ptr(), ptr);
+
+        let v = Vec64::from_slice(&[1u8, 2, 3]);
+        let ptr = v.as_ptr();
+        let converted = SharedBuffer::from_vec64(v).into_vec64();
+        assert_eq!(converted.as_ptr(), ptr);
+    }
+
+    #[test]
+    fn conversions_drop_custom_owners() {
+        for convert in CONVERSIONS {
+            let (buffer, dropped) = tracked_buffer();
+            assert_eq!(convert(buffer), [1, 2, 3, 4, 5]);
+            assert!(dropped.load(AtomicOrdering::SeqCst));
+
+            let (buffer, dropped) = tracked_buffer();
+            let slice = buffer.slice(1..3);
+            assert_eq!(convert(buffer.clone()), [1, 2, 3, 4, 5]);
+            drop(buffer);
+            assert!(!dropped.load(AtomicOrdering::SeqCst));
+            assert_eq!(convert(slice), [2, 3]);
+            assert!(dropped.load(AtomicOrdering::SeqCst));
+        }
+    }
+
+    #[test]
+    fn conversions_copy_static_buffers() {
+        for convert in CONVERSIONS {
+            let buffer = SharedBuffer::from_static(&[1, 2, 3, 4, 5]);
+            assert_eq!(convert(buffer.clone()), [1, 2, 3, 4, 5]);
+            assert_eq!(convert(buffer.slice(1..3)), [2, 3]);
+            assert_eq!(convert(buffer), [1, 2, 3, 4, 5]);
+            assert!(convert(SharedBuffer::new()).is_empty());
+        }
     }
 }

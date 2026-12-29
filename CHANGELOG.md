@@ -9,7 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## Breaking
+* `Buffer::from_shared` and `Buffer::from_shared_column` now only accept numeric types, through the `Numeric` trait. They previously accepted any type, which allowed invalid values of types such as `bool` and `&str` to be created from raw bytes. `ArenaRegion::to_buffer`, `import_from_dlpack` and `import_from_dlpack_versioned` have the same bound.
+* `Buffer::from_shared_column` now panics when a non-empty window is not aligned for the element type.
+
 ## Bugfixes
+* `SharedBuffer::into_vec`, `SharedBuffer::into_vec64` and by-value iteration now return only the sliced bytes, and no longer leak memory when they copy. Slices previously returned the whole allocation when they were its last reference.
 * `FieldArray::refresh_null_count`, and with it `FieldArray::with_array_mut` and the concatenation methods, marks a non-nullable field nullable once its array holds nulls. Arrays that gain nulls through `with_array_mut` now keep their null masks when written to Arrow IPC or Parquet.
 * `Table::new` and, with `lbuffer`, `Table::n_rows` ignore `Array::Null` columns when counting rows.
 * `ArrayV::new` and `ArrayV::new_nc` now accept any window over `Array::Null`.

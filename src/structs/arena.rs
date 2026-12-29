@@ -100,6 +100,7 @@ use crate::enums::collections::text_array::TextArray;
 use crate::ffi::arrow_dtype::Dt;
 use crate::ffi::arrow_dtype::{ArrowType, CategoricalIndexType};
 use crate::structs::shared_buffer::SharedBuffer;
+use crate::traits::type_unions::Numeric;
 use crate::utils::align64;
 use crate::{Bitmask, Buffer};
 use vec64::Vec64;
@@ -500,7 +501,7 @@ impl ArenaRegion {
     /// Panics if the region's byte length is not a multiple of `size_of::<T>()`,
     /// or if the region exceeds the `SharedBuffer` bounds.
     #[inline]
-    pub fn to_buffer<T>(&self, shared: &SharedBuffer) -> Buffer<T> {
+    pub fn to_buffer<T: Numeric>(&self, shared: &SharedBuffer) -> Buffer<T> {
         if self.byte_len == 0 {
             return Buffer::default();
         }

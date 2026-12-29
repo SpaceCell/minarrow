@@ -1990,7 +1990,10 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::{Array, Bitmask, Buffer, IntegerArray, NumericArray, SharedBuffer, Vec64, vec64};
+    use crate::{
+        Array, Bitmask, Buffer, IntegerArray, Numeric, NumericArray, SharedBuffer, Vec64,
+        vec64,
+    };
 
     #[test]
     fn windows_over_null_arrays_are_valid() {
@@ -2451,7 +2454,7 @@ mod tests {
     }
 
     // Builds a buffer with shared storage over its own allocation.
-    fn shared_buffer<T: Copy>(values: &[T]) -> Buffer<T> {
+    fn shared_buffer<T: Numeric>(values: &[T]) -> Buffer<T> {
         let owner = unsafe { SharedBuffer::from_vec64_typed(Vec64::from_slice(values)) };
         Buffer::from_shared_column(owner, 0, values.len())
     }
