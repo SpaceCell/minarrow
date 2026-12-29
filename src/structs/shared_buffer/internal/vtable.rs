@@ -34,9 +34,10 @@ use crate::structs::shared_buffer::internal::pvec::{
 /// Static vtable enabling `SharedBuffer` to handle heterogeneous buffer sources
 /// (Vec, Vec64, MMAP, static) through dynamic dispatch whilst remaining a small value type.
 ///
-/// Enables zero-copy reference counting, safe deallocation, and optimised extraction
-/// to owned types with backend-specific paths. These are zero-copy when the buffer is
-/// unique and spans its whole allocation, and copy the viewed bytes otherwise.
+/// Enables zero-copy reference counting and safe deallocation. Clones and slices always
+/// share the allocation. Extracting an owned `Vec` or `Vec64` reuses the original vector
+/// when there are no other references and the buffer has not been sliced. The bytes are
+/// copied in all other cases, as vectors have to own their whole allocation.
 ///
 /// ### Fields
 /// - `clone`: Increments reference count, returns new `SharedBuffer` sharing data
