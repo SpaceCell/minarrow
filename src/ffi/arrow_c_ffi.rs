@@ -251,6 +251,14 @@ unsafe extern "C" fn release_arrow_array(arr: *mut ArrowArray) {
     if arr.is_null() || (unsafe { &*arr }).release.is_none() {
         return;
     }
+    let dictionary = unsafe { (*arr).dictionary };
+    if !dictionary.is_null() {
+        // The release callback is null when the consumer has moved the dictionary out.
+        if let Some(release) = unsafe { (*dictionary).release } {
+            unsafe { release(dictionary) };
+        }
+        let _ = unsafe { Box::from_raw(dictionary) };
+    }
     let _: Box<Holder> = unsafe { Box::from_raw((*arr).private_data as *mut Holder) };
     unsafe { ptr::write_bytes(arr, 0, 1) };
 }
@@ -261,6 +269,14 @@ unsafe extern "C" fn release_arrow_array(arr: *mut ArrowArray) {
 unsafe extern "C" fn release_arrow_schema(s: *mut ArrowSchema) {
     if s.is_null() || (unsafe { &*s }).release.is_none() {
         return;
+    }
+    let dictionary = unsafe { (*s).dictionary };
+    if !dictionary.is_null() {
+        // The release callback is null when the consumer has moved the dictionary out.
+        if let Some(release) = unsafe { (*dictionary).release } {
+            unsafe { release(dictionary) };
+        }
+        let _ = unsafe { Box::from_raw(dictionary) };
     }
     unsafe { ptr::write_bytes(s, 0, 1) };
 }
@@ -902,17 +918,12 @@ pub unsafe fn import_from_c(arr_ptr: *const ArrowArray, sch_ptr: *const ArrowSch
 /// After this call, ownership is transferred - do not access the boxes again.
 pub unsafe fn import_from_c_owned(
     arr_box: Box<ArrowArray>,
-    sch_box: Box<ArrowSchema>,
+    mut sch_box: Box<ArrowSchema>,
 ) -> (Arc<Array>, crate::Field) {
-    // Get raw pointers for reading metadata.
-    // This is safe because:
-    // 1. For non-dict types: arr_box is passed to import functions which store it in ForeignBuffer
-    // 2. The ForeignBuffer keeps the ArrowArray alive, so the pointer remains valid
-    // 3. For dict types: we explicitly release after import_categorical completes
-    let arr_ptr = &*arr_box as *const ArrowArray;
-    let sch_ptr = &*sch_box as *const ArrowSchema;
-    let arr = unsafe { &*arr_ptr };
-    let sch = unsafe { &*sch_ptr };
+    // Read the array's fields from a local copy, as the import functions may
+    // release and free `arr_box` before they return.
+    let arr = &unsafe { ptr::read(&*arr_box) };
+    let sch = &*sch_box;
 
     if arr.release.is_none() {
         panic!("FFI import_from_c_owned: ArrowArray has no release callback");
@@ -927,7 +938,6 @@ pub unsafe fn import_from_c_owned(
     // via ForeignBuffer. Dictionary strings are currently copied into Vec64<String>,
     // however this will be addressed in a future enhancement.
     if is_dict {
-        drop(sch_box);
         let result = unsafe {
             import_categorical(
                 arr,
@@ -967,9 +977,16 @@ pub unsafe fn import_from_c_owned(
                 Some(arr_box),
             )
         };
+        if let Some(release) = sch_box.release {
+            unsafe { release(&mut *sch_box as *mut ArrowSchema) };
+        }
+        drop(sch_box);
         return (result, field);
     }
 
+    if let Some(release) = sch_box.release {
+        unsafe { release(&mut *sch_box as *mut ArrowSchema) };
+    }
     drop(sch_box);
 
     // Pass ownership for zero-copy import
@@ -1052,7 +1069,9 @@ unsafe fn import_array_zero_copy(
     dtype: ArrowType,
     sch_ptr: *const ArrowSchema,
 ) -> Arc<Array> {
-    let arr = unsafe { &*(&*arr_box as *const ArrowArray) };
+    // Read the array's fields from a local copy, as the import functions may
+    // release and free `arr_box` before they return.
+    let arr = &unsafe { ptr::read(&*arr_box) };
 
     // Dictionary types use the copying path since dictionary children
     // have nested ownership that can't be split from the parent.
@@ -1205,6 +1224,11 @@ unsafe fn import_integer<T: Integer>(
 
     // For empty arrays, create an empty buffer directly rather than using sentinel pointers
     let buffer: Buffer<T> = if len == 0 {
+        if let Some(mut arr_box) = ownership {
+            if let Some(release) = arr_box.release {
+                unsafe { release(&mut *arr_box as *mut ArrowArray) };
+            }
+        }
         Buffer::default()
     } else if let Some(arr_box) = ownership {
         // Zero-copy: wrap foreign buffer
@@ -1261,6 +1285,11 @@ where
 
     // For empty arrays, create an empty buffer directly rather than using sentinel pointers
     let buffer: Buffer<T> = if len == 0 {
+        if let Some(mut arr_box) = ownership {
+            if let Some(release) = arr_box.release {
+                unsafe { release(&mut *arr_box as *mut ArrowArray) };
+            }
+        }
         Buffer::default()
     } else if let Some(arr_box) = ownership {
         // Zero-copy: wrap foreign buffer
@@ -1311,6 +1340,11 @@ unsafe fn import_boolean(arr: &ArrowArray, ownership: Option<Box<ArrowArray>>) -
     // zero-copy path via ForeignBuffer applies. With a non-zero bit offset the
     // bits must be realigned into a fresh Bitmask, dropping zero-copy on bool data.
     let bool_mask = if len == 0 {
+        if let Some(mut arr_box) = ownership {
+            if let Some(release) = arr_box.release {
+                unsafe { release(&mut *arr_box as *mut ArrowArray) };
+            }
+        }
         Bitmask::new(Buffer::default(), 0)
     } else if offset == 0 {
         let buffer: Buffer<u8> = if let Some(arr_box) = ownership {
@@ -1365,6 +1399,11 @@ unsafe fn import_utf8<T: Integer>(
 
     // For empty arrays, return an empty StringArray directly without touching sentinel pointers
     if len == 0 {
+        if let Some(mut arr_box) = ownership {
+            if let Some(release) = arr_box.release {
+                unsafe { release(&mut *arr_box as *mut ArrowArray) };
+            }
+        }
         return Arc::new(if std::mem::size_of::<T>() == 4 {
             Array::from_string32(StringArray::<u32>::default())
         } else {
@@ -1433,6 +1472,11 @@ unsafe fn import_utf8<T: Integer>(
     // advanced by `base` so it aligns with the rebased offsets.
     let values_buffer: Buffer<u8> = if data_len == 0 {
         // Empty values buffer - don't use sentinel pointer
+        if let Some(mut arr_box) = ownership {
+            if let Some(release) = arr_box.release {
+                unsafe { release(&mut *arr_box as *mut ArrowArray) };
+            }
+        }
         Buffer::default()
     } else if let Some(arr_box) = ownership {
         let foreign = ForeignBuffer {
@@ -1795,6 +1839,11 @@ unsafe fn import_decimal<T: Integer>(
 
     // For empty arrays, create an empty buffer rather than reading from the foreign pointer.
     let buffer: Buffer<T> = if len == 0 {
+        if let Some(mut arr_box) = ownership {
+            if let Some(release) = arr_box.release {
+                unsafe { release(&mut *arr_box as *mut ArrowArray) };
+            }
+        }
         Buffer::default()
     } else if let Some(arr_box) = ownership {
         // Zero-copy: wrap foreign buffer
@@ -3546,16 +3595,26 @@ fn parse_arrow_format(fmt: &[u8]) -> ArrowType {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::c_void;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
+    #[cfg(feature = "decimal")]
+    use crate::DecimalArray;
     #[cfg(feature = "datetime")]
     use crate::{Dt, DatetimeArray};
-    use crate::ffi::arrow_c_ffi::export_to_c;
     #[cfg(feature = "datetime")]
     use crate::ffi::arrow_c_ffi::import_from_c;
-    use crate::ffi::arrow_dtype::ArrowType;
+    use crate::ffi::arrow_c_ffi::{
+        ArrowArray, ArrowSchema, export_to_c, export_view_to_c, import_array_zero_copy,
+        import_from_c_owned,
+    };
+    use crate::ffi::arrow_dtype::{ArrowType, CategoricalIndexType};
     use crate::ffi::schema::Schema;
-    use crate::{Array, BooleanArray, Field, FloatArray, IntegerArray, MaskedArray, StringArray};
+    use crate::{
+        Array, BooleanArray, CategoricalArray, Field, FloatArray, IntegerArray, MaskedArray,
+        StringArray, Vec64,
+    };
 
     // Helper for constructing a one-field schema for the given type
     fn schema_for(name: &str, ty: ArrowType, nullable: bool) -> Schema {
@@ -3585,6 +3644,8 @@ mod tests {
             // Idempotent release
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -3607,6 +3668,8 @@ mod tests {
             assert_eq!(vals, &[-42, 99, 1001]);
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -3629,6 +3692,8 @@ mod tests {
             assert_eq!(vals, &[100, 200, 300]);
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -3651,6 +3716,8 @@ mod tests {
             assert_eq!(vals, &[1.5, -2.0, 3.25]);
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -3673,6 +3740,8 @@ mod tests {
             assert_eq!(vals, &[0.1, 0.2, 0.3]);
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -3694,6 +3763,8 @@ mod tests {
             assert!(!bufs[1].is_null());
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -3716,6 +3787,8 @@ mod tests {
             assert!(!bufs[2].is_null(), "values buffer must be non-null");
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -3743,6 +3816,8 @@ mod tests {
             );
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -3768,6 +3843,8 @@ mod tests {
             assert_eq!(bitmap[0] & 0b111, 0b101);
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -3790,6 +3867,8 @@ mod tests {
             assert!(!bufs[1].is_null());
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -3835,6 +3914,8 @@ mod tests {
 
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -3881,6 +3962,8 @@ mod tests {
 
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -3926,6 +4009,8 @@ mod tests {
 
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -3955,6 +4040,8 @@ mod tests {
 
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -4029,6 +4116,7 @@ mod tests {
         unsafe {
             let (columns_batches, schema_meta) =
                 import_record_batch_stream_with_metadata(stream_ptr);
+            drop(Box::from_raw(stream_ptr));
 
             assert_eq!(
                 schema_meta,
@@ -4082,6 +4170,7 @@ mod tests {
 
         unsafe {
             let (batches, schema_meta) = import_record_batch_stream_with_metadata(stream_ptr);
+            drop(Box::from_raw(stream_ptr));
 
             assert_eq!(schema_meta, Some(table_meta));
             assert_eq!(batches.len(), 2);
@@ -4160,6 +4249,7 @@ mod tests {
 
         unsafe {
             let (batches, schema_meta) = import_record_batch_stream_with_metadata(stream_ptr);
+            drop(Box::from_raw(stream_ptr));
             assert!(batches.is_empty());
             assert_eq!(schema_meta, None);
         }
@@ -4296,6 +4386,8 @@ mod tests {
 
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -4333,6 +4425,8 @@ mod tests {
 
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -4360,6 +4454,10 @@ mod tests {
             ((*owned_sch).release.unwrap())(owned_sch);
             ((*view_ptr).release.unwrap())(view_ptr);
             ((*view_sch).release.unwrap())(view_sch);
+            drop(Box::from_raw(owned_ptr));
+            drop(Box::from_raw(owned_sch));
+            drop(Box::from_raw(view_ptr));
+            drop(Box::from_raw(view_sch));
         }
     }
 
@@ -4399,6 +4497,7 @@ mod tests {
         let stream = export_record_batch_view_stream(vec![view.clone()], fields, None);
         let stream_ptr = Box::into_raw(stream);
         let (batches, _meta) = unsafe { import_record_batch_stream_with_metadata(stream_ptr) };
+        unsafe { drop(Box::from_raw(stream_ptr)) };
 
         assert_eq!(batches.len(), 1);
         assert_eq!(batches[0].len(), 2);
@@ -4422,6 +4521,8 @@ mod tests {
             assert_eq!(child0.length, 3);
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -4457,6 +4558,7 @@ mod tests {
         let stream_ptr = Box::into_raw(stream);
 
         let (arrays, _field) = unsafe { import_array_stream(stream_ptr) };
+        unsafe { drop(Box::from_raw(stream_ptr)) };
         assert_eq!(arrays.len(), 2);
 
         let inner0 = arrays[0].num().i32();
@@ -4579,6 +4681,7 @@ mod tests {
         let stream_ptr = Box::into_raw(stream);
 
         let (batches, _meta) = unsafe { import_record_batch_stream_with_metadata(stream_ptr) };
+        unsafe { drop(Box::from_raw(stream_ptr)) };
         assert_eq!(batches.len(), 2);
 
         // Batch 0: a=[1,2,3], b=[1.0,2.0,3.0]
@@ -4643,6 +4746,8 @@ mod tests {
 
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -4681,6 +4786,8 @@ mod tests {
 
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -4715,6 +4822,8 @@ mod tests {
 
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -4785,6 +4894,8 @@ mod tests {
                 assert_eq!(*imported, *array);
                 ((*arr_ptr).release.unwrap())(arr_ptr);
                 ((*sch_ptr).release.unwrap())(sch_ptr);
+                drop(Box::from_raw(arr_ptr));
+                drop(Box::from_raw(sch_ptr));
             }
 
             // Owned zero-copy import.
@@ -4866,6 +4977,8 @@ mod tests {
 
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -4902,6 +5015,8 @@ mod tests {
             }
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
 
     }
@@ -4939,6 +5054,8 @@ mod tests {
             assert_eq!(c.get_str(3), Some("z"));
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -5015,6 +5132,8 @@ mod tests {
 
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -5040,6 +5159,8 @@ mod tests {
 
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -5065,6 +5186,8 @@ mod tests {
 
             ((*arr_ptr).release.unwrap())(arr_ptr);
             ((*sch_ptr).release.unwrap())(sch_ptr);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
         }
     }
 
@@ -5137,12 +5260,266 @@ mod tests {
 
         unsafe {
             let result = import_record_batch_stream(stream_ptr);
+            drop(Box::from_raw(stream_ptr));
             assert_eq!(result.len(), 1);
             let batch = &result[0];
             assert_eq!(batch.len(), 1);
             let (imported, imported_field) = &batch[0];
             assert_eq!(**imported, *array);
             assert_eq!(imported_field.dtype, ArrowType::Decimal128(10, 2));
+        }
+    }
+
+    // ── Release callback tests ───────────────────────────────────────────
+
+    /// An exported C struct and the number of times it has been released.
+    struct Counted<T> {
+        releases: Arc<AtomicUsize>,
+        source: T,
+    }
+
+    unsafe extern "C" fn counted_array_release(arr: *mut ArrowArray) {
+        unsafe {
+            let mut counted = Box::from_raw((*arr).private_data as *mut Counted<ArrowArray>);
+            counted.releases.fetch_add(1, Ordering::SeqCst);
+            (counted.source.release.unwrap())(&mut counted.source);
+            (*arr).release = None;
+        }
+    }
+
+    unsafe extern "C" fn counted_schema_release(sch: *mut ArrowSchema) {
+        unsafe {
+            let mut counted = Box::from_raw((*sch).private_data as *mut Counted<ArrowSchema>);
+            counted.releases.fetch_add(1, Ordering::SeqCst);
+            (counted.source.release.unwrap())(&mut counted.source);
+            (*sch).release = None;
+        }
+    }
+
+    /// Counts the release calls on an exported array.
+    unsafe fn count_array_releases(arr: *mut ArrowArray) -> Arc<AtomicUsize> {
+        let releases = Arc::new(AtomicUsize::new(0));
+        unsafe {
+            let counted = Counted { releases: releases.clone(), source: std::ptr::read(arr) };
+            (*arr).private_data = Box::into_raw(Box::new(counted)) as *mut c_void;
+            (*arr).release = Some(counted_array_release);
+        }
+        releases
+    }
+
+    /// Counts the release calls on an exported schema.
+    unsafe fn count_schema_releases(sch: *mut ArrowSchema) -> Arc<AtomicUsize> {
+        let releases = Arc::new(AtomicUsize::new(0));
+        unsafe {
+            let counted = Counted { releases: releases.clone(), source: std::ptr::read(sch) };
+            (*sch).private_data = Box::into_raw(Box::new(counted)) as *mut c_void;
+            (*sch).release = Some(counted_schema_release);
+        }
+        releases
+    }
+
+    /// Releases and frees an exported schema. Null pointers are ignored.
+    unsafe fn free_schema(sch: *mut ArrowSchema) {
+        if !sch.is_null() {
+            unsafe {
+                ((*sch).release.unwrap())(sch);
+                drop(Box::from_raw(sch));
+            }
+        }
+    }
+
+    const CATEGORICAL: ArrowType = ArrowType::Dictionary(CategoricalIndexType::UInt32);
+
+    fn categorical(codes: &[u32]) -> Array {
+        let dictionary: Vec64<String> =
+            ["apple", "banana", "cherry"].into_iter().map(String::from).collect();
+        Array::from_categorical32(CategoricalArray::new(Vec64::from(codes), dictionary, None))
+    }
+
+    #[test]
+    fn owned_import_of_categorical_round_trips_and_releases() {
+        let array = Arc::new(categorical(&[0, 1, 0, 2]));
+        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema_for("c", CATEGORICAL, false));
+        unsafe {
+            let dict_releases = count_array_releases((*arr_ptr).dictionary);
+            let releases = count_array_releases(arr_ptr);
+            let dict_sch_releases = count_schema_releases((*sch_ptr).dictionary);
+            let sch_releases = count_schema_releases(sch_ptr);
+
+            let (imported, field) =
+                import_from_c_owned(Box::from_raw(arr_ptr), Box::from_raw(sch_ptr));
+            assert_eq!(field.dtype, CATEGORICAL);
+            assert_eq!(*imported, *array);
+            assert_eq!(sch_releases.load(Ordering::SeqCst), 1);
+            assert_eq!(dict_sch_releases.load(Ordering::SeqCst), 1);
+            assert_eq!(releases.load(Ordering::SeqCst), 0);
+
+            drop(imported);
+            assert_eq!(releases.load(Ordering::SeqCst), 1);
+            assert_eq!(dict_releases.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[test]
+    fn releasing_exported_categorical_releases_dictionary() {
+        let array = Arc::new(categorical(&[0, 1, 0, 2]));
+        let (arr_ptr, sch_ptr) = export_to_c(array, schema_for("c", CATEGORICAL, false));
+        unsafe {
+            let arr_releases = count_array_releases((*arr_ptr).dictionary);
+            let sch_releases = count_schema_releases((*sch_ptr).dictionary);
+            ((*arr_ptr).release.unwrap())(arr_ptr);
+            ((*sch_ptr).release.unwrap())(sch_ptr);
+            assert_eq!(arr_releases.load(Ordering::SeqCst), 1);
+            assert_eq!(sch_releases.load(Ordering::SeqCst), 1);
+            drop(Box::from_raw(arr_ptr));
+            drop(Box::from_raw(sch_ptr));
+        }
+    }
+
+    /// Dictionaries moved out by the consumer are released by the consumer.
+    #[test]
+    fn releasing_exported_categorical_skips_moved_dictionary() {
+        let array = Arc::new(categorical(&[0, 1, 0, 2]));
+        let (arr_ptr, sch_ptr) = export_to_c(array, schema_for("c", CATEGORICAL, false));
+        unsafe {
+            let dict_ptr = (*arr_ptr).dictionary;
+            let releases = count_array_releases(dict_ptr);
+            let mut dict = std::ptr::read(dict_ptr);
+            (*dict_ptr).release = None;
+
+            ((*arr_ptr).release.unwrap())(arr_ptr);
+            assert_eq!(releases.load(Ordering::SeqCst), 0);
+            (dict.release.unwrap())(&mut dict);
+            assert_eq!(releases.load(Ordering::SeqCst), 1);
+
+            drop(Box::from_raw(arr_ptr));
+            free_schema(sch_ptr);
+        }
+    }
+
+    #[test]
+    fn owned_import_releases_empty_arrays() {
+        let cases = vec![
+            (Array::from_int32(IntegerArray::default()), ArrowType::Int32),
+            (Array::from_float64(FloatArray::default()), ArrowType::Float64),
+            (Array::from_bool(BooleanArray::default()), ArrowType::Boolean),
+            (Array::from_string32(StringArray::default()), ArrowType::String),
+            // Two rows without any string bytes.
+            (Array::from_string32(StringArray::from_slice(&["", ""])), ArrowType::String),
+            #[cfg(feature = "datetime")]
+            (
+                Array::from_datetime_i64(DatetimeArray::from_slice(&[], Dt::Date64)),
+                ArrowType::DateTime(Dt::Date64),
+            ),
+            #[cfg(feature = "decimal")]
+            (
+                Array::from_decimal128(DecimalArray::from_slice(&[], 10, 2)),
+                ArrowType::Decimal128(10, 2),
+            ),
+        ];
+        for (array, dtype) in cases {
+            let len = array.len();
+            let (arr_ptr, sch_ptr) =
+                export_to_c(Arc::new(array), schema_for("e", dtype.clone(), false));
+            unsafe {
+                let releases = count_array_releases(arr_ptr);
+                let (imported, _) =
+                    import_from_c_owned(Box::from_raw(arr_ptr), Box::from_raw(sch_ptr));
+                assert_eq!(imported.len(), len);
+                assert_eq!(releases.load(Ordering::SeqCst), 1, "{dtype} of {len} rows");
+            }
+        }
+    }
+
+    /// Windows starting at row 1 are not 64-byte aligned. The import copies
+    /// them and releases the source before returning.
+    #[test]
+    fn import_of_misaligned_arrays_copies_and_releases() {
+        let cases = vec![
+            (
+                Array::from_int32(IntegerArray::from_slice(&[1, 2, 3])),
+                Array::from_int32(IntegerArray::from_slice(&[2, 3])),
+                ArrowType::Int32,
+            ),
+            (
+                Array::from_float64(FloatArray::from_slice(&[1.0, 2.0, 3.0])),
+                Array::from_float64(FloatArray::from_slice(&[2.0, 3.0])),
+                ArrowType::Float64,
+            ),
+            (
+                Array::from_bool(BooleanArray::from_slice(&[true, false, true])),
+                Array::from_bool(BooleanArray::from_slice(&[false, true])),
+                ArrowType::Boolean,
+            ),
+            (
+                Array::from_string32(StringArray::from_slice(&["a", "bc", "d"])),
+                Array::from_string32(StringArray::from_slice(&["bc", "d"])),
+                ArrowType::String,
+            ),
+            (categorical(&[0, 1, 2]), categorical(&[1, 2]), CATEGORICAL),
+            #[cfg(feature = "datetime")]
+            (
+                Array::from_datetime_i64(DatetimeArray::from_slice(&[1, 2, 3], Dt::Date64)),
+                Array::from_datetime_i64(DatetimeArray::from_slice(&[2, 3], Dt::Date64)),
+                ArrowType::DateTime(Dt::Date64),
+            ),
+            #[cfg(feature = "decimal")]
+            (
+                Array::from_decimal64(DecimalArray::from_slice(&[1, 2, 3], 18, 4)),
+                Array::from_decimal64(DecimalArray::from_slice(&[2, 3], 18, 4)),
+                ArrowType::Decimal64(18, 4),
+            ),
+        ];
+        for (array, expected, dtype) in cases {
+            let array = Arc::new(array);
+            let schema = schema_for("m", dtype.clone(), false);
+
+            let (arr_ptr, sch_ptr) = export_view_to_c(array.clone(), schema.clone(), 1, 2);
+            unsafe {
+                let releases = count_array_releases(arr_ptr);
+                let sch_releases = count_schema_releases(sch_ptr);
+                let (imported, _) =
+                    import_from_c_owned(Box::from_raw(arr_ptr), Box::from_raw(sch_ptr));
+                assert_eq!(releases.load(Ordering::SeqCst), 1, "{dtype}");
+                assert_eq!(sch_releases.load(Ordering::SeqCst), 1, "{dtype}");
+                assert_eq!(*imported, expected);
+            }
+
+            // The stream imports share this function.
+            let (arr_ptr, sch_ptr) = export_view_to_c(array, schema, 1, 2);
+            unsafe {
+                let releases = count_array_releases(arr_ptr);
+                let imported =
+                    import_array_zero_copy(Box::from_raw(arr_ptr), dtype.clone(), sch_ptr);
+                assert_eq!(releases.load(Ordering::SeqCst), 1, "{dtype}");
+                assert_eq!(*imported, expected);
+                free_schema(sch_ptr);
+            }
+        }
+    }
+
+    #[test]
+    fn owned_import_of_aligned_arrays_is_zero_copy() {
+        let cases = vec![
+            (Array::from_int32(IntegerArray::from_slice(&[1, 2, 3])), ArrowType::Int32),
+            (Array::from_float64(FloatArray::from_slice(&[1.0, 2.0])), ArrowType::Float64),
+            (Array::from_bool(BooleanArray::from_slice(&[true, false])), ArrowType::Boolean),
+            (Array::from_string32(StringArray::from_slice(&["a", "bc"])), ArrowType::String),
+            (categorical(&[0, 1, 2]), CATEGORICAL),
+        ];
+        for (array, dtype) in cases {
+            let data_ptr = array.data_ptr_and_byte_len().0;
+            let (arr_ptr, sch_ptr) =
+                export_to_c(Arc::new(array), schema_for("z", dtype.clone(), false));
+            unsafe {
+                let releases = count_array_releases(arr_ptr);
+                let (imported, _) =
+                    import_from_c_owned(Box::from_raw(arr_ptr), Box::from_raw(sch_ptr));
+                assert_eq!(imported.data_ptr_and_byte_len().0, data_ptr, "{dtype}");
+                assert_eq!(releases.load(Ordering::SeqCst), 0);
+                drop(imported);
+                assert_eq!(releases.load(Ordering::SeqCst), 1);
+            }
         }
     }
 }
