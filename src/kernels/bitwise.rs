@@ -208,7 +208,8 @@ pub fn int_bitwise_masked_body_simd<T, const LANES: usize>(
     let no_nulls = all_true_mask_simd::<LANES>(mask);
 
     if no_nulls {
-        let vectorisable = n / LANES * LANES;
+        // Limit chunks to the whole words of the output mask.
+        let vectorisable = n.min(out_mask.len() / 64 * 64) / LANES * LANES;
         macro_rules! run {
             ($vec_op:tt) => {{
                 let mut i = 0;
@@ -237,10 +238,12 @@ pub fn int_bitwise_masked_body_simd<T, const LANES: usize>(
         return;
     }
 
+    // Limit chunks to the whole words of the masks.
+    let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
     let mut i = 0;
     macro_rules! run {
         ($vec_op:tt) => {{
-            while i + LANES <= n {
+            while i + LANES <= chunk_end {
                 let a = Simd::<T, LANES>::from_slice(&lhs[i..i + LANES]);
                 let b = Simd::<T, LANES>::from_slice(&rhs[i..i + LANES]);
                 let m_src: Mask<<T as SimdElement>::Mask, LANES> = simd_mask(mask, i, n);
@@ -307,8 +310,10 @@ pub fn int_not_masked_body_simd<T, const LANES: usize>(
     Simd<T, LANES>: Not<Output = Simd<T, LANES>>,
 {
     let n = input.len();
+    // Limit chunks to the whole words of the masks.
+    let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
     let mut i = 0;
-    while i + LANES <= n {
+    while i + LANES <= chunk_end {
         let a = Simd::<T, LANES>::from_slice(&input[i..i + LANES]);
         let m_src: Mask<<T as SimdElement>::Mask, LANES> = simd_mask(mask, i, n);
         let selected = m_src.select(!a, Simd::splat(T::zero()));
@@ -547,6 +552,33 @@ mod tests {
                     };
                     assert_eq!(out.data[i], expected, "{op:?}, len {len}, row {i}");
                     assert!(out_mask.get(i), "{op:?}, len {len}, row {i}");
+                }
+            }
+        }
+    }
+
+    /// Masked bitwise kernels match a scalar reference at every mask length
+    /// from 1 to 130, with and without nulls.
+    #[test]
+    fn mask_lengths_bitwise_matches_scalar_reference() {
+        for len in 1..=130usize {
+            let lhs: Vec64<i64> = (0..len).map(|i| i as i64 * 0x1F3 - 77).collect();
+            let rhs: Vec64<i64> = (0..len).map(|i| (i as i64) << 3 ^ 0x5A).collect();
+            for nulls in [false, true] {
+                let mut mask = Bitmask::new_set_all(len, true);
+                if nulls {
+                    (0..len).step_by(3).for_each(|i| mask.set(i, false));
+                }
+                let xor =
+                    apply_int_bitwise_i64(&lhs, &rhs, BitwiseOperator::Xor, Some(&mask)).unwrap();
+                let not = apply_int_not_i64(&lhs, Some(&mask)).unwrap();
+                let xor_mask = xor.null_mask.as_ref().unwrap();
+                let not_mask = not.null_mask.as_ref().unwrap();
+                for i in 0..len {
+                    let valid = !nulls || i % 3 != 0;
+                    let (e_xor, e_not) = if valid { (lhs[i] ^ rhs[i], !lhs[i]) } else { (0, 0) };
+                    assert_eq!((xor.data[i], xor_mask.get(i)), (e_xor, valid), "xor, len {len}, row {i}");
+                    assert_eq!((not.data[i], not_mask.get(i)), (e_not, valid), "not, len {len}, row {i}");
                 }
             }
         }

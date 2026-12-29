@@ -170,7 +170,8 @@ pub fn int_masked_body_simd<T, const LANES: usize>(
 
     if dense {
         // This block replaces the int_dense_body_simd call and handles masking for div/rem.
-        let vectorisable = n / LANES * LANES;
+        // Limit chunks to the whole words of the output mask.
+        let vectorisable = n.min(out_mask.len() / 64 * 64) / LANES * LANES;
         macro_rules! run {
             ($vec_op:tt) => {{
                 let mut i = 0;
@@ -334,10 +335,12 @@ pub fn int_masked_body_simd<T, const LANES: usize>(
         return;
     }
 
+    // Limit chunks to the whole words of the masks.
+    let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
     let mut i = 0;
     macro_rules! run {
         ($vec_op:tt) => {{
-            while i + LANES <= n {
+            while i + LANES <= chunk_end {
                 let a = Simd::<T, LANES>::from_slice(&lhs[i..i + LANES]);
                 let b = Simd::<T, LANES>::from_slice(&rhs[i..i + LANES]);
                 let m_src: Mask<<T as SimdElement>::Mask, LANES> = simd_mask(mask, i, n);
@@ -350,7 +353,7 @@ pub fn int_masked_body_simd<T, const LANES: usize>(
     }
     macro_rules! run_div {
         ($vec_op:tt) => {{
-            while i + LANES <= n {
+            while i + LANES <= chunk_end {
                 let a = Simd::<T, LANES>::from_slice(&lhs[i..i + LANES]);
                 let b = Simd::<T, LANES>::from_slice(&rhs[i..i + LANES]);
                 let m_src: Mask<<T as SimdElement>::Mask, LANES> = simd_mask(mask, i, n);
@@ -371,7 +374,7 @@ pub fn int_masked_body_simd<T, const LANES: usize>(
         ArithmeticOperator::Remainder => run_div!(%),
         // An exponent outside u32 range nulls its lane.
         ArithmeticOperator::Power => {
-            while i + LANES <= n {
+            while i + LANES <= chunk_end {
                 let a = Simd::<T, LANES>::from_slice(&lhs[i..i + LANES]);
                 let b = Simd::<T, LANES>::from_slice(&rhs[i..i + LANES]);
                 let m_src: Mask<<T as SimdElement>::Mask, LANES> = simd_mask(mask, i, n);
@@ -396,7 +399,7 @@ pub fn int_masked_body_simd<T, const LANES: usize>(
         // result to floor towards negative infinity, giving Divide and
         // FloorDiv the same result. A zero divisor nulls its lane.
         ArithmeticOperator::Divide | ArithmeticOperator::FloorDiv => {
-            while i + LANES <= n {
+            while i + LANES <= chunk_end {
                 let a = Simd::<T, LANES>::from_slice(&lhs[i..i + LANES]);
                 let b = Simd::<T, LANES>::from_slice(&rhs[i..i + LANES]);
                 let m_src: Mask<<T as SimdElement>::Mask, LANES> = simd_mask(mask, i, n);
@@ -491,10 +494,12 @@ pub fn float_masked_body_f32_simd<const LANES: usize>(
         return;
     }
 
+    // Limit chunks to the whole words of the masks.
+    let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
     macro_rules! run {
         (|$a:ident, $b:ident| $vec:expr, |$x:ident, $y:ident| $scalar:expr) => {{
             let mut i = 0;
-            while i + LANES <= n {
+            while i + LANES <= chunk_end {
                 let $a = Simd::<f32, LANES>::from_slice(&lhs[i..i + LANES]);
                 let $b = Simd::<f32, LANES>::from_slice(&rhs[i..i + LANES]);
                 let m: Mask<M, LANES> = simd_mask::<M, LANES>(mask, i, n);
@@ -507,7 +512,7 @@ pub fn float_masked_body_f32_simd<const LANES: usize>(
                 i += LANES;
             }
 
-            // The tail covers the final `n % LANES` rows with the scalar form
+            // The tail covers the remaining rows with the scalar form
             for j in i..n {
                 let valid = unsafe { mask.get_unchecked(j) };
                 if valid {
@@ -557,10 +562,12 @@ pub fn float_masked_body_f64_simd<const LANES: usize>(
         return;
     }
 
+    // Limit chunks to the whole words of the masks.
+    let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
     macro_rules! run {
         (|$a:ident, $b:ident| $vec:expr, |$x:ident, $y:ident| $scalar:expr) => {{
             let mut i = 0;
-            while i + LANES <= n {
+            while i + LANES <= chunk_end {
                 let $a = Simd::<f64, LANES>::from_slice(&lhs[i..i + LANES]);
                 let $b = Simd::<f64, LANES>::from_slice(&rhs[i..i + LANES]);
                 let m: Mask<M, LANES> = simd_mask::<M, LANES>(mask, i, n);
@@ -573,7 +580,7 @@ pub fn float_masked_body_f64_simd<const LANES: usize>(
                 i += LANES;
             }
 
-            // The tail covers the final `n % LANES` rows with the scalar form
+            // The tail covers the remaining rows with the scalar form
             for j in i..n {
                 let valid = unsafe { mask.get_unchecked(j) };
                 if valid {
@@ -702,7 +709,9 @@ pub fn fma_masked_body_f32_simd<const LANES: usize>(
         return;
     }
 
-    while i + LANES <= n {
+    // Limit chunks to the whole words of the masks.
+    let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
+    while i + LANES <= chunk_end {
         let a = Simd::<f32, LANES>::from_slice(&lhs[i..i + LANES]);
         let b = Simd::<f32, LANES>::from_slice(&rhs[i..i + LANES]);
         let c = Simd::<f32, LANES>::from_slice(&acc[i..i + LANES]);
@@ -755,7 +764,9 @@ pub fn fma_masked_body_f64_simd<const LANES: usize>(
         return;
     }
 
-    while i + LANES <= n {
+    // Limit chunks to the whole words of the masks.
+    let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
+    while i + LANES <= chunk_end {
         let a = Simd::<f64, LANES>::from_slice(&lhs[i..i + LANES]);
         let b = Simd::<f64, LANES>::from_slice(&rhs[i..i + LANES]);
         let c = Simd::<f64, LANES>::from_slice(&acc[i..i + LANES]);
