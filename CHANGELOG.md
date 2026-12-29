@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `Table::new` and, with `lbuffer`, `Table::n_rows` ignore `Array::Null` columns when counting rows.
 * `ArrayV::new` and `ArrayV::new_nc` now accept any window over `Array::Null`.
 * Fixed the C data interface release for schemas, empty arrays and categorical dictionaries
-* Masked arithmetic and bitwise kernels fix for final word tail
+* Masked arithmetic and bitwise kernels tail
 
 ## Breaking
 * `SharedBuffer` can no longer be iterated by value, as it included a memory copy due to the ownership lifecycle. Consider `&buffer` which iterates by reference instead.
