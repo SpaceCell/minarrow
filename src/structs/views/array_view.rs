@@ -818,7 +818,10 @@ impl ArrayV {
     /// Returns a new window view into a sub-range of this view.
     #[inline]
     pub fn slice(&self, offset: usize, len: usize) -> Self {
-        assert!(offset + len <= self.len, "ArrayView::slice: out of bounds");
+        assert!(
+            offset.checked_add(len).is_some_and(|end| end <= self.len),
+            "ArrayView::slice: out of bounds"
+        );
         Self {
             array: self.array.clone(), // arc clone
             offset: self.offset + offset,

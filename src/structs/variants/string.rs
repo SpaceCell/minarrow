@@ -919,14 +919,15 @@ impl<T: Integer> MaskedArray for StringArray<T> {
     unsafe fn push_null_unchecked(&mut self) {
         // first, append a default element
         let idx = self.len();
-        unsafe { self.set_unchecked(idx, Self::LogicalType::default()) };
+        // SAFETY: the caller ensures that the data and null mask have capacity for `idx`.
+        unsafe { self.push_unchecked(Self::LogicalType::default()) };
 
         if let Some(mask) = self.null_mask_mut() {
             // mark null
             unsafe { mask.set_unchecked(idx, false) };
         } else {
             // initialise a new mask and mark this slot null
-            let mut m = Bitmask::new_set_all(idx, true);
+            let mut m = Bitmask::new_set_all(idx + 1, true);
             unsafe { m.set_unchecked(idx, false) };
             self.set_null_mask(Some(m));
         }

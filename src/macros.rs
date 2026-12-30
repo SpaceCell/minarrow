@@ -164,7 +164,7 @@ macro_rules! impl_masked_array {
                 let idx = self.len();
                 // SAFETY: caller must ensure sufficient preallocated space in data and mask
                 unsafe {
-                    self.set_unchecked(idx, value);
+                    self.data_mut().push(value);
                     if let Some(mask) = self.null_mask_mut() {
                         mask.set_unchecked(idx, true);
                     }

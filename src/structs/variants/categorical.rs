@@ -452,8 +452,7 @@ impl<T: Integer> CategoricalArray<T> {
     /// - This method assumes exclusive mutable access and no concurrent modification.
     #[inline(always)]
     pub unsafe fn push_str_unchecked(&mut self, value: &str) {
-        let idx = self.data.len();
-        unsafe { self.set_str_unchecked(idx, value) };
+        self.push_str(value);
     }
 
     /// Retrieves the value at the given index, or None if null.

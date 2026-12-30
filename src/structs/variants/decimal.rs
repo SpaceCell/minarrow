@@ -317,11 +317,10 @@ impl<T: Integer> MaskedArray for DecimalArray<T> {
     #[inline(always)]
     unsafe fn push_unchecked(&mut self, value: T) {
         let idx = self.len();
-        unsafe {
-            self.set_unchecked(idx, value);
-            if let Some(mask) = self.null_mask_mut() {
-                mask.set_unchecked(idx, true);
-            }
+        self.data_mut().push(value);
+        if let Some(mask) = self.null_mask_mut() {
+            // SAFETY: the caller ensures that the null mask has capacity for `idx`.
+            unsafe { mask.set_unchecked(idx, true) };
         }
     }
 

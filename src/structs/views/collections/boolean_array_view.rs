@@ -86,9 +86,9 @@ impl BooleanArrayV {
     /// Creates a new `BooleanArrayView` with the given offset and length.
     pub fn new(array: Arc<BooleanArray<()>>, offset: usize, len: usize) -> Self {
         assert!(
-            offset + len <= array.len(),
+            offset.checked_add(len).is_some_and(|end| end <= array.len()),
             "BooleanArrayView: window out of bounds (offset + len = {}, array.len = {})",
-            offset + len,
+            offset.saturating_add(len),
             array.len()
         );
         Self {
@@ -127,9 +127,9 @@ impl BooleanArrayV {
         null_count: usize,
     ) -> Self {
         assert!(
-            offset + len <= array.len(),
+            offset.checked_add(len).is_some_and(|end| end <= array.len()),
             "BooleanArrayView: window out of bounds (offset + len = {}, array.len = {})",
-            offset + len,
+            offset.saturating_add(len),
             array.len()
         );
         let lock = OnceLock::new();
@@ -161,7 +161,7 @@ impl BooleanArrayV {
     #[inline]
     pub fn slice(&self, offset: usize, len: usize) -> Self {
         assert!(
-            offset + len <= self.len,
+            offset.checked_add(len).is_some_and(|end| end <= self.len),
             "BooleanArrayView::slice: out of bounds"
         );
         Self {
