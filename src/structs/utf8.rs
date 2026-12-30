@@ -184,6 +184,20 @@ impl PartialEq<&str> for Utf8 {
     }
 }
 
+impl PartialEq<Utf8> for str {
+    #[inline]
+    fn eq(&self, other: &Utf8) -> bool {
+        *self == **other
+    }
+}
+
+impl PartialEq<Utf8> for &str {
+    #[inline]
+    fn eq(&self, other: &Utf8) -> bool {
+        **self == **other
+    }
+}
+
 impl PartialOrd for Utf8 {
     #[inline]
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
@@ -369,6 +383,8 @@ mod tests {
                 assert_eq!(x == y, a == b);
                 assert_eq!(x == *b, a == b);
                 assert_eq!(x == b, a == b);
+                assert_eq!(*a == y, a == b);
+                assert_eq!(a == y, a == b);
                 assert_eq!(x.cmp(&y), a.cmp(b));
                 assert_eq!(x.partial_cmp(&y), a.partial_cmp(b));
             }
