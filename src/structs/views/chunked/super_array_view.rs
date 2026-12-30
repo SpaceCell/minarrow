@@ -323,8 +323,8 @@ impl Consolidate for SuperArrayV {
         let mut is_consecutive = true;
 
         for slice in self.slices.iter().skip(1) {
-            // Check same underlying array by comparing total length
-            if slice.array.len() != first_array_len {
+            // Check that each slice is a window of the same array as the first slice
+            if !slice.array.ptr_eq(&first.array) {
                 all_same_buffer = false;
                 break;
             }
@@ -1080,6 +1080,74 @@ mod tests {
         } else {
             panic!("Expected Float64 Array");
         }
+    }
+
+    /// Windows over two chunks of equal length return the rows of each window.
+    #[test]
+    fn test_consolidate_equal_length_chunks() {
+        use crate::arr_i32;
+
+        let view = SuperArrayV {
+            slices: vec![
+                ArrayV::new(arr_i32![1, 2, 3, 4], 0, 2),
+                ArrayV::new(arr_i32![5, 6, 7, 8], 2, 2),
+            ],
+            len: 4,
+            field: None,
+        };
+        assert_eq!(view.consolidate(), arr_i32![1, 2, 7, 8]);
+    }
+
+    /// Nulls in each window are kept at their row positions.
+    #[test]
+    fn test_consolidate_equal_length_chunks_with_nulls() {
+        use crate::arr_i32_opt;
+
+        let view = SuperArrayV {
+            slices: vec![
+                ArrayV::new(arr_i32_opt![Some(1), None::<i32>, Some(3), Some(4)], 0, 2),
+                ArrayV::new(arr_i32_opt![Some(5), Some(6), Some(7), None::<i32>], 2, 2),
+            ],
+            len: 4,
+            field: None,
+        };
+        let expected = arr_i32_opt![Some(1), None::<i32>, Some(7), None::<i32>];
+        assert_eq!(view.consolidate(), expected);
+    }
+
+    /// String windows over two chunks of equal length return the rows of each
+    /// window.
+    #[test]
+    fn test_consolidate_equal_length_string_chunks() {
+        use crate::arr_str32;
+
+        let view = SuperArrayV {
+            slices: vec![
+                ArrayV::new(arr_str32!["a", "bb", "ccc", "dddd"], 0, 2),
+                ArrayV::new(arr_str32!["e", "ff", "ggg", "hhhh"], 2, 2),
+            ],
+            len: 4,
+            field: None,
+        };
+        assert_eq!(view.consolidate(), arr_str32!["a", "bb", "ggg", "hhhh"]);
+    }
+
+    /// Consecutive windows covering one whole array return that array without
+    /// copying.
+    #[test]
+    fn test_consolidate_consecutive_windows_share_the_allocation() {
+        use crate::arr_i32;
+
+        let array = arr_i32![1, 2, 3, 4];
+        let view = SuperArrayV {
+            slices: vec![
+                ArrayV::new(array.clone(), 0, 2),
+                ArrayV::new(array.clone(), 2, 2),
+            ],
+            len: 4,
+            field: None,
+        };
+        assert!(view.consolidate().ptr_eq(&array));
     }
 
     // Temporal Array Consolidation Tests
