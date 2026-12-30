@@ -522,6 +522,8 @@ fn apply_dict_dict_impl<T: Integer>(
             .map_or(true, |m| unsafe { m.get_unchecked(local_idx) });
 
         if !valid {
+            // SAFETY: `out_data` has length `total_out`, which the first pass counts with
+            // one slot for each null row. This keeps `write_ptr` within bounds.
             *unsafe { out_data.get_unchecked_mut(write_ptr) } = empty_code;
             unsafe { out_mask.set_unchecked(write_ptr, false) };
             write_ptr += 1;
@@ -917,6 +919,8 @@ where
             .as_ref()
             .map_or(true, |m| unsafe { m.get_unchecked(local_idx) });
         if !valid {
+            // SAFETY: `out_data` has length `total_out`, which the first pass counts with
+            // one slot for each null row. This keeps `write_ptr` within bounds.
             *unsafe { out_data.get_unchecked_mut(write_ptr) } = empty_code;
             out_null.set(write_ptr, false);
             write_ptr += 1;
