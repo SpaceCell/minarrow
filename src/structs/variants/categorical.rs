@@ -1131,7 +1131,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         // same string will have in `self`. Existing strings are looked
         // up; novel strings are added.
         #[cfg(not(feature = "shared_dict"))]
-        let index_map: Vec<T> = {
+        let mut index_map: Vec<T> = {
             let mut m = Vec::with_capacity(other.unique_values.len());
             for other_value in other.unique_values.iter() {
                 m.push(add_category(&mut self.unique_values, other_value));
@@ -1139,7 +1139,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
             m
         };
         #[cfg(feature = "shared_dict")]
-        let index_map: Vec<T> = {
+        let mut index_map: Vec<T> = {
             let mut m = Vec::with_capacity(other.dictionary.len());
             for other_value in other.dictionary.values().iter() {
                 let code = match self.dictionary.lookup(other_value) {
@@ -1163,13 +1163,13 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
             }
         }
 
-        // Copy and remap other's data
-        for i in 0..other_len {
-            unsafe {
-                let other_idx = *other.data.as_ref().get_unchecked(i);
-                let remapped_idx = *index_map.get_unchecked(other_idx.to_usize());
-                *self.data.as_mut().get_unchecked_mut(index + i) = remapped_idx;
-            }
+        // Copy and remap other's data. Null rows may contain codes outside the dictionary,
+        // which are clamped to a placeholder entry at the end of the map.
+        index_map.push(T::from_usize(0));
+        let last = index_map.len() - 1;
+        let inserted = &mut self.data.as_mut_slice()[index..index + other_len];
+        for (dst, &code) in inserted.iter_mut().zip(other.data.as_slice()) {
+            *dst = index_map[code.to_usize().min(last)];
         }
 
         // Handle null masks with unchecked operations
@@ -1760,7 +1760,7 @@ mod tests {
 
     use super::*;
     use crate::traits::masked_array::MaskedArray;
-    use crate::vec64;
+    use crate::{arr_cat32, vec64};
 
     fn bm(bits: &[bool]) -> Bitmask {
         let mut m = Bitmask::new_set_all(bits.len(), false);
@@ -2252,6 +2252,60 @@ mod tests {
         assert_eq!(result.get_str(6), Some("beta"));
         assert_eq!(result.get_str(7), Some("gamma"));
         assert_eq!(result.get_str(8), Some("alpha"));
+    }
+
+    #[test]
+    fn insert_rows_accepts_null_rows_with_codes_outside_the_dictionary() {
+        // The second row is null, with code 9999 against a dictionary of two entries.
+        let mut other = Arc::unwrap_or_clone(arr_cat32!("c", "d").str().cat32());
+        other.set_null(1);
+        other.data.as_mut_slice()[1] = 9999;
+        assert_eq!(other.unique_values().len(), 2);
+
+        let cases = [
+            (0, [Some("c"), None, Some("a"), Some("b")]),
+            (1, [Some("a"), Some("c"), None, Some("b")]),
+            (2, [Some("a"), Some("b"), Some("c"), None]),
+        ];
+        for (index, expected) in cases {
+            let mut arr = Arc::unwrap_or_clone(arr_cat32!("a", "b").str().cat32());
+            arr.insert_rows(index, &other).unwrap();
+
+            assert_eq!(arr.len(), 4);
+            assert_eq!(arr.null_count(), 1);
+            assert_eq!(arr.iter_opt().collect::<Vec<_>>(), expected);
+        }
+    }
+
+    #[test]
+    fn insert_rows_without_a_null_mask_remaps_every_code() {
+        let other = arr_cat32!("c", "a", "c").str().cat32();
+        assert!(other.null_mask.is_none());
+
+        let mut arr = Arc::unwrap_or_clone(arr_cat32!("a", "b").str().cat32());
+        arr.insert_rows(1, &other).unwrap();
+
+        assert_eq!(arr.len(), 5);
+        assert_eq!(arr.indices(), &[0, 2, 0, 2, 1]);
+        assert_eq!(arr.unique_values(), &["a", "b", "c"]);
+        assert!(arr.null_mask.is_none());
+    }
+
+    #[test]
+    fn insert_rows_maps_valid_codes_outside_the_dictionary_to_code_zero() {
+        // `from_parts` accepts code 9999 on a valid row.
+        let other = CategoricalArray::<u32>::from_parts(
+            vec64![1u32, 9999],
+            vec64!["c".to_string(), "d".to_string()],
+            None,
+        );
+
+        let mut arr = Arc::unwrap_or_clone(arr_cat32!("a", "b").str().cat32());
+        arr.insert_rows(1, &other).unwrap();
+
+        assert_eq!(arr.indices(), &[0, 3, 0, 1]);
+        assert_eq!(arr.unique_values(), &["a", "b", "c", "d"]);
+        assert!(arr.null_mask.is_none());
     }
 
     #[test]
