@@ -1649,7 +1649,7 @@ mod tests {
         // The exact null mask merge the arithmetic/comparison kernels run,
         // reading the unsealed masks via get(), bounded by the published
         // length.
-        let merged = merge_bitmasks_to_new(Some(&a_mask), Some(&b_mask), 20).unwrap();
+        let merged = merge_bitmasks_to_new(Some((&a_mask, 0, 20)), Some((&b_mask, 0, 20))).unwrap();
         for i in 0..20usize {
             let want = !(i % 5 == 0 || i % 7 == 0);
             assert_eq!(merged.get(i), want, "row {i}");

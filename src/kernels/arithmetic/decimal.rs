@@ -19,6 +19,7 @@
 //! result-precision computation are handled here so the caller passes
 //! `DecimalArray` pairs and receives a correctly-typed `DecimalArray` result.
 
+use crate::aliases::DecimalAVT;
 use crate::enums::error::KernelError;
 use crate::enums::operators::ArithmeticOperator;
 use crate::kernels::bitmask::merge_bitmasks_to_new;
@@ -50,30 +51,29 @@ fn checked_pow10<T: Integer>(exp: u32) -> Option<T> {
     Some(acc)
 }
 
-/// Element-wise checked binary arithmetic on two `DecimalArray<T>` operands.
+/// Element-wise checked binary arithmetic on two `DecimalArray<T>` windows.
 ///
 /// Reconciles scale for add/subtract, computes result scale for
 /// multiply/divide, and detects overflow across all operations.
 /// The merged null mask from both operands propagates through the result.
 /// See [`decimal_binary_into`] for the scale rules.
 pub fn decimal_binary<T: Integer + 'static>(
-    lhs: &DecimalArray<T>,
-    rhs: &DecimalArray<T>,
+    lhs: DecimalAVT<T>,
+    rhs: DecimalAVT<T>,
     op: ArithmeticOperator,
 ) -> Result<DecimalArray<T>, KernelError> {
-    let len = lhs.len();
-    if len != rhs.len() {
+    let (lhs, lhs_offset, len) = lhs;
+    let (rhs, rhs_offset, rhs_len) = rhs;
+    if len != rhs_len {
         return Err(KernelError::LengthMismatch(format!(
             "decimal_binary: lhs {} vs rhs {}",
-            len,
-            rhs.len()
+            len, rhs_len
         )));
     }
 
     let merged_mask = merge_bitmasks_to_new(
-        lhs.null_mask.as_ref(),
-        rhs.null_mask.as_ref(),
-        len,
+        lhs.null_mask.as_ref().map(|m| (m, lhs_offset, len)),
+        rhs.null_mask.as_ref().map(|m| (m, rhs_offset, rhs_len)),
     );
 
     // Division and remainder mark zero divisors null, which requires an output
@@ -92,9 +92,9 @@ pub fn decimal_binary<T: Integer + 'static>(
     unsafe { out.set_len(len) };
 
     let (precision, scale) = decimal_binary_into(
-        lhs.data.as_slice(),
+        &lhs.data.as_slice()[lhs_offset..lhs_offset + len],
         (lhs.precision, lhs.scale),
-        rhs.data.as_slice(),
+        &rhs.data.as_slice()[rhs_offset..rhs_offset + rhs_len],
         (rhs.precision, rhs.scale),
         op,
         merged_mask.as_ref(),
@@ -562,7 +562,7 @@ mod tests {
     fn add_same_scale_i32() {
         let a = dec32(&[12345, 67890], 9, 2);
         let b = dec32(&[11111, 22222], 9, 2);
-        let result = decimal_binary(&a, &b, Add).unwrap();
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Add).unwrap();
         assert_eq!(result.data.as_slice(), &[23456, 90112]);
         assert_eq!(result.scale, 2);
     }
@@ -571,7 +571,7 @@ mod tests {
     fn subtract_same_scale_i64() {
         let a = dec64(&[50000, 30000], 18, 4);
         let b = dec64(&[10000, 20000], 18, 4);
-        let result = decimal_binary(&a, &b, Subtract).unwrap();
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Subtract).unwrap();
         assert_eq!(result.data.as_slice(), &[40000, 10000]);
         assert_eq!(result.scale, 4);
     }
@@ -585,7 +585,7 @@ mod tests {
         // 100.0 at scale=1 + 10.00 at scale=2 = 110.00 at scale=2
         let a = dec64(&[1000], 18, 1); // raw 1000, scale 1 => 100.0
         let b = dec64(&[1000], 18, 2); // raw 1000, scale 2 => 10.00
-        let result = decimal_binary(&a, &b, Add).unwrap();
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Add).unwrap();
         // lhs rescaled: 1000 * 10 = 10000 at scale 2 => 100.00
         // 10000 + 1000 = 11000 at scale 2 => 110.00
         assert_eq!(result.data.as_slice(), &[11000]);
@@ -596,7 +596,7 @@ mod tests {
     fn subtract_different_scale() {
         let a = dec32(&[1000], 9, 1); // 100.0
         let b = dec32(&[500], 9, 2);  // 5.00
-        let result = decimal_binary(&a, &b, Subtract).unwrap();
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Subtract).unwrap();
         // lhs rescaled: 1000 * 10 = 10000 at scale 2 => 100.00
         // 10000 - 500 = 9500 => 95.00
         assert_eq!(result.data.as_slice(), &[9500]);
@@ -612,7 +612,7 @@ mod tests {
         // 12.34 * 5.67 = 69.9678
         let a = dec64(&[1234], 18, 2);
         let b = dec64(&[567], 18, 2);
-        let result = decimal_binary(&a, &b, Multiply).unwrap();
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Multiply).unwrap();
         assert_eq!(result.data.as_slice(), &[699678]);
         assert_eq!(result.scale, 4); // 2 + 2
     }
@@ -626,7 +626,7 @@ mod tests {
         // 100.00 / 4.00 = 25.00
         let a = dec64(&[10000], 18, 2);
         let b = dec64(&[400], 18, 2);
-        let result = decimal_binary(&a, &b, Divide).unwrap();
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Divide).unwrap();
         // result_scale = max(2, 2) = 2
         // extra_scale = 2 - 2 + 2 = 2
         // scaled_num = 10000 * 100 = 1000000
@@ -639,7 +639,7 @@ mod tests {
     fn divide_by_zero_produces_null() {
         let a = dec32(&[100, 200], 9, 2);
         let b = dec32(&[0, 50], 9, 2);
-        let result = decimal_binary(&a, &b, Divide).unwrap();
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Divide).unwrap();
         assert_eq!(result.data[0], 0);
         assert!(result.is_null(0));
         assert!(!result.is_null(1));
@@ -654,7 +654,7 @@ mod tests {
         // 10.00 % 3.00 = 1.00
         let a = dec64(&[1000], 18, 2);
         let b = dec64(&[300], 18, 2);
-        let result = decimal_binary(&a, &b, Remainder).unwrap();
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Remainder).unwrap();
         assert_eq!(result.data.as_slice(), &[100]); // 1000 % 300 = 100
         assert_eq!(result.scale, 2);
     }
@@ -663,7 +663,7 @@ mod tests {
     fn remainder_by_zero_produces_null() {
         let a = dec32(&[100], 9, 2);
         let b = dec32(&[0], 9, 2);
-        let result = decimal_binary(&a, &b, Remainder).unwrap();
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Remainder).unwrap();
         assert!(result.is_null(0));
     }
 
@@ -695,7 +695,7 @@ mod tests {
     fn add_overflow_returns_error() {
         let a = dec32(&[i32::MAX], 9, 0);
         let b = dec32(&[1], 9, 0);
-        let result = decimal_binary(&a, &b, Add);
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Add);
         assert!(result.is_err());
         let err = format!("{}", result.unwrap_err());
         assert!(err.contains("overflow"), "got: {err}");
@@ -705,7 +705,7 @@ mod tests {
     fn multiply_overflow_returns_error() {
         let a = dec32(&[i32::MAX], 9, 0);
         let b = dec32(&[2], 9, 0);
-        let result = decimal_binary(&a, &b, Multiply);
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Multiply);
         assert!(result.is_err());
     }
 
@@ -721,7 +721,7 @@ mod tests {
         a.push(300);
 
         let b = dec32(&[10, 20, 30], 9, 2);
-        let result = decimal_binary(&a, &b, Add).unwrap();
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Add).unwrap();
         assert_eq!(result.get(0), Some(110));
         assert_eq!(result.get(1), None);
         assert_eq!(result.get(2), Some(330));
@@ -813,7 +813,7 @@ mod tests {
     fn add_i128() {
         let a = dec128(&[100_000_000_000i128, 200_000_000_000], 38, 6);
         let b = dec128(&[50_000_000_000, 100_000_000_000], 38, 6);
-        let result = decimal_binary(&a, &b, Add).unwrap();
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Add).unwrap();
         assert_eq!(result.data.as_slice(), &[150_000_000_000i128, 300_000_000_000]);
     }
 
@@ -821,7 +821,7 @@ mod tests {
     fn multiply_i128() {
         let a = dec128(&[1000i128], 38, 2);
         let b = dec128(&[2000i128], 38, 3);
-        let result = decimal_binary(&a, &b, Multiply).unwrap();
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Multiply).unwrap();
         assert_eq!(result.data.as_slice(), &[2_000_000i128]);
         assert_eq!(result.scale, 5); // 2 + 3
     }
@@ -846,7 +846,7 @@ mod tests {
     fn power_returns_error() {
         let a = dec32(&[100], 9, 2);
         let b = dec32(&[2], 9, 0);
-        let result = decimal_binary(&a, &b, Power);
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Power);
         assert!(result.is_err());
     }
 
@@ -1021,7 +1021,7 @@ mod tests {
         // zero divisor produces null there
         let a = dec32(&[i32::MAX, 300], 9, 0);
         let b = dec32(&[0, 15], 9, 1);
-        let result = decimal_binary(&a, &b, Divide).unwrap();
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Divide).unwrap();
         assert!(result.is_null(0));
         // 300 / 1.5 = 200.0 at scale 1
         assert_eq!(result.get(1), Some(2000));
@@ -1033,7 +1033,7 @@ mod tests {
         // zero divisor produces null there
         let a = dec32(&[i32::MAX, 300], 9, 0);
         let b = dec32(&[0, 70], 9, 2);
-        let result = decimal_binary(&a, &b, Remainder).unwrap();
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Remainder).unwrap();
         assert!(result.is_null(0));
         // 300 % 0.70 = 0.40 at scale 2
         assert_eq!(result.get(1), Some(40));
@@ -1061,7 +1061,7 @@ mod tests {
     fn remainder_of_minimum_by_minus_one_is_zero() {
         let a = dec32(&[i32::MIN, 7], 9, 0);
         let b = dec32(&[-1, -1], 9, 0);
-        let result = decimal_binary(&a, &b, Remainder).unwrap();
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Remainder).unwrap();
         assert_eq!(result.data.as_slice(), &[0, 0]);
         assert!(result.null_mask.is_none());
     }
@@ -1074,7 +1074,7 @@ mod tests {
     fn empty_arrays() {
         let a = dec32(&[], 9, 2);
         let b = dec32(&[], 9, 2);
-        let result = decimal_binary(&a, &b, Add).unwrap();
+        let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Add).unwrap();
         assert_eq!(result.len(), 0);
     }
 }

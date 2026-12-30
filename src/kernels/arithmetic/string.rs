@@ -442,9 +442,8 @@ fn apply_dict_dict_impl<T: Integer>(
 
     // Input mask: merge only over local window
     let in_mask = merge_bitmasks_to_new(
-        lhs_array.null_mask.as_ref(),
-        rhs_array.null_mask.as_ref(),
-        lhs_logical_len,
+        lhs_array.null_mask.as_ref().map(|m| (m, lhs_offset, lhs_logical_len)),
+        rhs_array.null_mask.as_ref().map(|m| (m, rhs_offset, rhs_logical_len)),
     );
 
     // Build unique dictionary for the output, initially union of both inputs
@@ -523,7 +522,9 @@ fn apply_dict_dict_impl<T: Integer>(
             .map_or(true, |m| unsafe { m.get_unchecked(local_idx) });
 
         if !valid {
-            out_data.push(empty_code);
+            // SAFETY: `out_data` has length `total_out`, which the first pass counts with
+            // one slot for each null row. This keeps `write_ptr` within bounds.
+            *unsafe { out_data.get_unchecked_mut(write_ptr) } = empty_code;
             unsafe { out_mask.set_unchecked(write_ptr, false) };
             write_ptr += 1;
             continue;
@@ -851,7 +852,10 @@ where
     }
 
     // --- Low-cardinality: interned path ---
-    let out_mask = merge_bitmasks_to_new(larr.null_mask.as_ref(), rarr.null_mask.as_ref(), llen);
+    let out_mask = merge_bitmasks_to_new(
+        larr.null_mask.as_ref().map(|m| (m, loff, llen)),
+        rarr.null_mask.as_ref().map(|m| (m, roff, rlen)),
+    );
 
     // First pass: Pre-count total number of output rows
     let mut total_out = 0usize;
@@ -915,7 +919,9 @@ where
             .as_ref()
             .map_or(true, |m| unsafe { m.get_unchecked(local_idx) });
         if !valid {
-            out_data.push(empty_code);
+            // SAFETY: `out_data` has length `total_out`, which the first pass counts with
+            // one slot for each null row. This keeps `write_ptr` within bounds.
+            *unsafe { out_data.get_unchecked_mut(write_ptr) } = empty_code;
             out_null.set(write_ptr, false);
             write_ptr += 1;
             continue;
@@ -1027,7 +1033,10 @@ where
         )));
     }
 
-    let out_mask = merge_bitmasks_to_new(larr.null_mask.as_ref(), rarr.null_mask.as_ref(), llen);
+    let out_mask = merge_bitmasks_to_new(
+        larr.null_mask.as_ref().map(|m| (m, loff, llen)),
+        rarr.null_mask.as_ref().map(|m| (m, roff, rlen)),
+    );
 
     // --- Pre-count output rows and byte size ---
     let mut total_rows = 0usize;
@@ -1779,5 +1788,122 @@ mod tests {
         let rhs_slice = (&rhs, 0, 1);
         let result = apply_str_str(lhs_slice, rhs_slice, ArithmeticOperator::Add);
         assert!(matches!(result, Err(KernelError::LengthMismatch(_))));
+    }
+
+    /// Dictionary windows read the null masks of their own rows.
+    #[test]
+    fn dict32_dict32_window_null_masks() {
+        use crate::{arr_cat32, arr_cat32_opt};
+
+        let names = ["a", "b", "c", "d"];
+        let op = ArithmeticOperator::Add;
+
+        // The last two rows of four, with a null in the last row.
+        let a = arr_cat32_opt!(Some("a"), Some("b"), Some("c"), None::<&str>).str().cat32();
+        let out = apply_dict32_dict32((&a, 2, 2), (&a, 2, 2), op).unwrap();
+        assert_eq!((out.get(0), out.get(1)), (Some("cc"), None));
+
+        let l = (0..90).map(|i| (i % 3 != 0).then_some(names[i % 4])).collect::<Vec64<_>>();
+        let r = (0..90).map(|i| (i % 5 != 0).then_some(names[i % 4])).collect::<Vec64<_>>();
+        let dense = (0..90).map(|i| names[i % 4]).collect::<Vec64<_>>();
+        let l = arr_cat32_opt!(l).str().cat32();
+        let r = arr_cat32_opt!(r).str().cat32();
+        let dense = arr_cat32!(dense).str().cat32();
+        for (loff, roff, len) in [(0, 0, 90), (5, 5, 70), (3, 17, 66)] {
+            for rhs in [&r, &dense] {
+                let (lc, rc) = (l.slice_clone(loff, len), rhs.slice_clone(roff, len));
+                let window = apply_dict32_dict32((&l, loff, len), (rhs, roff, len), op).unwrap();
+                let copied = apply_dict32_dict32((&lc, 0, len), (&rc, 0, len), op).unwrap();
+                for i in 0..len {
+                    assert_eq!(window.get(i), copied.get(i), "offsets {loff} {roff}, row {i}");
+                }
+            }
+        }
+    }
+
+    /// Dictionary windows read the null masks of their own rows.
+    #[cfg(feature = "default_categorical_8")]
+    #[test]
+    fn dict8_dict8_window_null_masks() {
+        use crate::{arr_cat8, arr_cat8_opt};
+
+        let names = ["a", "b", "c", "d"];
+        let op = ArithmeticOperator::Add;
+
+        // The last two rows of four, with a null in the last row.
+        let a = arr_cat8_opt!(Some("a"), Some("b"), Some("c"), None::<&str>).str().cat8();
+        let out = apply_dict8_dict8((&a, 2, 2), (&a, 2, 2), op).unwrap();
+        assert_eq!((out.get(0), out.get(1)), (Some("cc"), None));
+
+        let l = (0..90).map(|i| (i % 3 != 0).then_some(names[i % 4])).collect::<Vec64<_>>();
+        let r = (0..90).map(|i| (i % 5 != 0).then_some(names[i % 4])).collect::<Vec64<_>>();
+        let dense = (0..90).map(|i| names[i % 4]).collect::<Vec64<_>>();
+        let l = arr_cat8_opt!(l).str().cat8();
+        let r = arr_cat8_opt!(r).str().cat8();
+        let dense = arr_cat8!(dense).str().cat8();
+        for (loff, roff, len) in [(0, 0, 90), (5, 5, 70), (3, 17, 66)] {
+            for rhs in [&r, &dense] {
+                let (lc, rc) = (l.slice_clone(loff, len), rhs.slice_clone(roff, len));
+                let window = apply_dict8_dict8((&l, loff, len), (rhs, roff, len), op).unwrap();
+                let copied = apply_dict8_dict8((&lc, 0, len), (&rc, 0, len), op).unwrap();
+                for i in 0..len {
+                    assert_eq!(window.get(i), copied.get(i), "offsets {loff} {roff}, row {i}");
+                }
+            }
+        }
+    }
+
+    /// Mixed dictionary and string windows read the null masks of their own rows.
+    #[cfg(feature = "str_arithmetic")]
+    #[test]
+    fn dict_str_window_null_masks() {
+        use crate::{arr_cat32_opt, arr_str32_opt};
+
+        let op = ArithmeticOperator::Add;
+
+        // The last two rows of four, with a null in the last row.
+        let d = arr_cat32_opt!(Some("a"), Some("b"), Some("a"), None::<&str>).str().cat32();
+        let s = arr_str32_opt!(Some("a"), Some("b"), Some("a"), None::<&str>).str().str32();
+        let out = apply_dict32_str((&d, 2, 2), (&s, 2, 2), op).unwrap();
+        assert_eq!((out.get(0), out.get(1)), (Some("aa"), None));
+        let out = apply_str_dict32((&s, 2, 2), (&d, 2, 2), op).unwrap();
+        assert_eq!((out.get_str(0), out.get_str(1)), (Some("aa"), None));
+
+        let d = (0..90).map(|i| (i % 3 != 0).then_some(["a", "b"][i % 2])).collect::<Vec64<_>>();
+        let s = (0..90).map(|i| (i % 5 != 0).then_some(["a", "b"][i % 2])).collect::<Vec64<_>>();
+        let d = arr_cat32_opt!(d).str().cat32();
+        let s = arr_str32_opt!(s).str().str32();
+        for (doff, soff, len) in [(0, 0, 90), (5, 5, 70), (3, 17, 66)] {
+            let (dc, sc) = (d.slice_clone(doff, len), s.slice_clone(soff, len));
+            let window = apply_dict32_str((&d, doff, len), (&s, soff, len), op).unwrap();
+            let copied = apply_dict32_str((&dc, 0, len), (&sc, 0, len), op).unwrap();
+            for i in 0..len {
+                assert_eq!(window.get(i), copied.get(i), "offsets {doff} {soff}, row {i}");
+            }
+            let window = apply_str_dict32((&s, soff, len), (&d, doff, len), op).unwrap();
+            let copied = apply_str_dict32((&sc, 0, len), (&dc, 0, len), op).unwrap();
+            for i in 0..len {
+                assert_eq!(window.get_str(i), copied.get_str(i), "offsets {soff} {doff}, row {i}");
+            }
+        }
+    }
+
+    /// Dictionary results have one row per input row where rows are null.
+    #[cfg(feature = "str_arithmetic")]
+    #[test]
+    fn dict_row_count_with_nulls() {
+        use crate::{arr_cat32_opt, arr_str32};
+
+        let d = arr_cat32_opt!(Some("a"), Some("b"), Some("a"), None::<&str>).str().cat32();
+        let s = arr_str32!("a", "b", "a", "b").str().str32();
+        let op = ArithmeticOperator::Add;
+        for (offset, len) in [(0, 4), (2, 2)] {
+            let dict_dict = apply_dict32_dict32((&d, offset, len), (&d, offset, len), op).unwrap();
+            let dict_str = apply_dict32_str((&d, offset, len), (&s, offset, len), op).unwrap();
+            for (name, out) in [("dict32_dict32", dict_dict), ("dict32_str", dict_str)] {
+                assert_eq!(out.len(), len, "{name} rows, offset {offset}");
+                assert_eq!(out.null_mask.unwrap().len(), len, "{name} mask, offset {offset}");
+            }
+        }
     }
 }
