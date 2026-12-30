@@ -1,7 +1,8 @@
 name: memory-safety
 
-# Runs the Rust library tests under Miri and AddressSanitizer, on demand and
-# before each release through release.yml.
+# Runs the Rust library tests under Miri and AddressSanitizer, and the Python
+# package tests under AddressSanitizer, on demand and before each release
+# through release.yml.
 
 on:
   workflow_dispatch: {}
@@ -93,3 +94,85 @@ jobs:
       # The target is set to keep the sanitizer flags off build scripts and
       # procedural macros.
       - run: cargo +nightly test --lib --locked --all-features --target x86_64-unknown-linux-gnu
+
+  address-sanitizer-python:
+    name: address-sanitizer • python packages (nightly)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      RUSTFLAGS: -Zsanitizer=address
+      ASAN_OPTIONS: detect_leaks=1
+      # The default Python allocator hides individual objects from
+      # AddressSanitizer.
+      PYTHONMALLOC: malloc
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (nightly)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          key: address-sanitizer-python
+          workspaces: |
+            pyo3
+            minarrow-py
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # LLVM provides `llvm-symbolizer`, which adds source locations to the
+      # reports.
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm
+          pip install maturin pytest pyarrow numpy
+
+      - name: Test minarrow-pyo3 from Rust
+        working-directory: pyo3
+        env:
+          # Location of the standard library, PyArrow and libpython for the
+          # embedded interpreter.
+          PYTHONHOME: ${{ env.pythonLocation }}
+          LD_LIBRARY_PATH: ${{ env.pythonLocation }}/lib
+        run: |
+          cargo +nightly test --locked --target x86_64-unknown-linux-gnu \
+            --no-default-features \
+            --features "datetime,extended_numeric_types,extended_categorical"
+
+      - name: Build and install the Python packages
+        run: |
+          maturin build --locked --target x86_64-unknown-linux-gnu --out target/dist -m pyo3/Cargo.toml --all-features
+          maturin build --locked --target x86_64-unknown-linux-gnu --out target/dist -m minarrow-py/Cargo.toml
+          pip install target/dist/*.whl
+
+      # Python must load the AddressSanitizer runtime before the packages. Rust
+      # provides the runtime as a static library, which is linked here into a
+      # shared library for `LD_PRELOAD`.
+      - name: Build the AddressSanitizer runtime
+        run: |
+          cc -shared -o target/asan-runtime.so -Wl,-u,__asan_init,-u,malloc \
+            "$(rustc +nightly --print target-libdir)/librustc-nightly_rt.asan.a"
+
+      # The leak check runs before Python shuts down, as CPython does not free
+      # all of its own memory on exit.
+      - name: Test both packages from Python
+        shell: python
+        env:
+          LD_PRELOAD: ${{ github.workspace }}/target/asan-runtime.so
+        run: |
+          import ctypes, runpy, sys
+          import pytest
+
+          runpy.run_path("pyo3/tests/test_roundtrip.py")
+          status = pytest.main(["minarrow-py/tests/", "-v"])
+          sys.stdout.flush()
+          ctypes.CDLL(None).__lsan_do_leak_check()
+          sys.exit(status)
