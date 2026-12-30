@@ -124,7 +124,7 @@ jobs:
           pip install pytest pyarrow numpy
           python -m pytest minarrow-py/tests/ -v
 
-  # Run the Rust library tests under Miri and AddressSanitizer.
+  # Run the Rust and Python package tests under Miri and AddressSanitizer.
   memory-safety:
     name: Memory safety
     uses: ./.github/workflows/memory-safety.yaml
