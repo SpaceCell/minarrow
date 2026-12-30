@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
+* Removes `Duration32`, as the Arrow spec durations are always 64-bit. Also completes time unit support for `Duration64`.
 
 ## 0.20.0 - 2026-12-20
 * Versions aligned with minarrow 0.20.0.

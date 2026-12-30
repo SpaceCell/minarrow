@@ -110,11 +110,6 @@ fn arrow_type_to_pyarrow<'py>(
             pa.call_method1("time64", (unit_str,))
         }
         #[cfg(feature = "datetime")]
-        ArrowType::DateTime(Dt::Duration32(unit)) => {
-            let unit_str = time_unit_to_str(unit);
-            pa.call_method1("duration", (unit_str,))
-        }
-        #[cfg(feature = "datetime")]
         ArrowType::DateTime(Dt::Duration64(unit)) => {
             let unit_str = time_unit_to_str(unit);
             pa.call_method1("duration", (unit_str,))

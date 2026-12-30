@@ -165,6 +165,22 @@ def test_to_arrow_from_constructed():
     assert mp.Array(["a", None, "c"]).to_arrow().to_pylist() == ["a", None, "c"]
 
 
+@pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
+def test_duration_roundtrip(unit):
+    import pyarrow as pa
+
+    source = pa.array([5_000_000_000, None, -7_000_000_000, 1, 0], type=pa.duration(unit))
+    a = mp.Array.from_arrow(source)
+    assert a.dtype == mp.DType.Datetime
+    assert a.bit_width == 64
+    assert str(a.arrow_type).startswith("Duration64")
+    assert a.null_count == 1
+
+    out = a.to_arrow()
+    assert out.type == source.type
+    assert out.equals(source)
+
+
 # --- Element access -------------------------------------------------------
 
 

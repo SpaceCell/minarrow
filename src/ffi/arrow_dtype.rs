@@ -171,7 +171,7 @@ impl ArrowType {
     /// | `Float32` x `Float64` | `Float64` |
     /// | `Date32` x `Date64` | `Date64` |
     /// | `Time32` / `Time64` | wider storage, finer `TimeUnit` |
-    /// | `Duration32` / `Duration64` | wider storage, finer `TimeUnit` |
+    /// | `Duration64` x `Duration64` | finer `TimeUnit` |
     /// | `Timestamp` x `Timestamp` (same timezone) | finer `TimeUnit` |
     /// | `Interval` x `Interval` | `MonthDaysNs` when units differ |
     ///
@@ -327,10 +327,7 @@ impl ArrowType {
                     (D::Time64(a), D::Time64(b))
                     | (D::Time32(a), D::Time64(b))
                     | (D::Time64(a), D::Time32(b)) => Some(D::Time64(finer(a, b))),
-                    (D::Duration32(a), D::Duration32(b)) => Some(D::Duration32(finer(a, b))),
-                    (D::Duration64(a), D::Duration64(b))
-                    | (D::Duration32(a), D::Duration64(b))
-                    | (D::Duration64(a), D::Duration32(b)) => Some(D::Duration64(finer(a, b))),
+                    (D::Duration64(a), D::Duration64(b)) => Some(D::Duration64(finer(a, b))),
                     (D::Timestamp(a, tz_a), D::Timestamp(b, tz_b)) => {
                         if tz_a == tz_b {
                             Some(D::Timestamp(finer(a, b), tz_a.clone()))
@@ -399,7 +396,7 @@ impl ArrowType {
 ///   share the same physical storage.
 ///
 /// ## Storage
-/// - `Date32`, `Time32` and `Duration32` use 32-bit storage, `DatetimeArray<i32>`.
+/// - `Date32` and `Time32` use 32-bit storage, `DatetimeArray<i32>`.
 /// - `Date64`, `Time64`, `Duration64` and `Timestamp` use 64-bit storage, `DatetimeArray<i64>`.
 /// - `Date32` values are days since the UNIX epoch, and `Date64` values are milliseconds
 ///   since the UNIX epoch.
@@ -417,7 +414,6 @@ pub enum Dt {
     Date64,
     Time32(TimeUnit),
     Time64(TimeUnit),
-    Duration32(TimeUnit),
     Duration64(TimeUnit),
     Timestamp(TimeUnit, Option<String>),
     Interval(IntervalUnit),
@@ -607,7 +603,6 @@ impl Display for Dt {
             Dt::Date64 => f.write_str("Date64"),
             Dt::Time32(unit) => write!(f, "Time32({unit})"),
             Dt::Time64(unit) => write!(f, "Time64({unit})"),
-            Dt::Duration32(unit) => write!(f, "Duration32({unit})"),
             Dt::Duration64(unit) => write!(f, "Duration64({unit})"),
             Dt::Timestamp(unit, tz) => {
                 if let Some(tz_str) = tz {
@@ -733,7 +728,7 @@ mod tests {
             Some(DateTime(Time32(TimeUnit::Milliseconds)))
         );
         assert_eq!(
-            DateTime(Duration32(TimeUnit::Seconds))
+            DateTime(Duration64(TimeUnit::Seconds))
                 .upcast(&DateTime(Duration64(TimeUnit::Microseconds))),
             Some(DateTime(Duration64(TimeUnit::Microseconds)))
         );
@@ -767,7 +762,7 @@ mod tests {
             (Date64, "Date64"),
             (Time32(TimeUnit::Seconds), "Time32(Seconds)"),
             (Time64(TimeUnit::Nanoseconds), "Time64(Nanoseconds)"),
-            (Duration32(TimeUnit::Milliseconds), "Duration32(Milliseconds)"),
+            (Duration64(TimeUnit::Milliseconds), "Duration64(Milliseconds)"),
             (Duration64(TimeUnit::Microseconds), "Duration64(Microseconds)"),
             (Timestamp(TimeUnit::Seconds, None), "Timestamp(Seconds)"),
             (

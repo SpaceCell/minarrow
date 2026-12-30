@@ -19,7 +19,8 @@
 use std::sync::Arc;
 
 use arrow::array::{
-    Array, ArrayRef, Date32Array, Date64Array, Int32Array, Int64Array, StringArray,
+    Array, ArrayRef, Date32Array, Date64Array, DurationMicrosecondArray, DurationMillisecondArray,
+    DurationNanosecondArray, DurationSecondArray, Int32Array, Int64Array, StringArray,
     Time32SecondArray, TimestampNanosecondArray, UInt32Array,
 };
 use arrow::datatypes::{DataType as ADataType, TimeUnit as ATimeUnit};
@@ -31,7 +32,7 @@ use minarrow::{
 };
 
 #[cfg(feature = "datetime")]
-use minarrow::{Dt, TemporalArray, TimeUnit};
+use minarrow::{Dt, TemporalArray, TimeUnit, Vec64, arr_dt64_opt, fa_dt64};
 
 // ----- helpers -----
 
@@ -503,8 +504,8 @@ fn temporal_types() -> Vec<Dt> {
         Dt::Time32(TimeUnit::Milliseconds),
         Dt::Time64(TimeUnit::Microseconds),
         Dt::Time64(TimeUnit::Nanoseconds),
-        Dt::Duration32(TimeUnit::Seconds),
-        Dt::Duration32(TimeUnit::Milliseconds),
+        Dt::Duration64(TimeUnit::Seconds),
+        Dt::Duration64(TimeUnit::Milliseconds),
         Dt::Duration64(TimeUnit::Microseconds),
         Dt::Duration64(TimeUnit::Nanoseconds),
         Dt::Timestamp(TimeUnit::Seconds, None),
@@ -520,7 +521,7 @@ fn temporal_types() -> Vec<Dt> {
 #[cfg(feature = "datetime")]
 fn test_array_dt(dtype: &Dt) -> MArray {
     match dtype {
-        Dt::Date32 | Dt::Time32(_) | Dt::Duration32(_) => {
+        Dt::Date32 | Dt::Time32(_) => {
             MArray::from_datetime_i32(minarrow::DatetimeArray::<i32>::from_slice(
                 &[1, 2, 3],
                 dtype.clone(),
@@ -769,23 +770,8 @@ fn rt_arrow_timestamp_ns_with_tz() {
 
 #[cfg(feature = "datetime")]
 #[test]
-fn rt_arrow_duration32_sec() {
-    let a = MArray::TemporalArray(TemporalArray::Datetime32(std::sync::Arc::new(
-        minarrow::DatetimeArray::<i32> {
-            data: minarrow::Buffer::from_slice(&[10_i32, 20, 30]),
-            null_mask: None,
-            dtype: Dt::Duration32(TimeUnit::Seconds),
-        },
-    )));
-    let fa = FieldArray::new(
-        Field::new(
-            "dur32s",
-            ArrowType::DateTime(Dt::Duration32(TimeUnit::Seconds)),
-            false,
-            None,
-        ),
-        a,
-    );
+fn rt_arrow_duration64_sec() {
+    let fa = fa_dt64!("dur64s", Dt::Duration64(TimeUnit::Seconds); 10, 20, 30);
     round_trip_field_array(fa);
 }
 
@@ -809,6 +795,88 @@ fn rt_arrow_duration64_ns() {
         a,
     );
     round_trip_field_array(fa);
+}
+
+/// Duration values with one null, and values beyond 32 bits.
+#[cfg(feature = "datetime")]
+const DURATION_VALUES: [Option<i64>; 5] =
+    [Some(5_000_000_000), None, Some(-7_000_000_000), Some(1), Some(i64::MAX)];
+
+/// Every duration unit, paired with the arrow-rs unit.
+#[cfg(feature = "datetime")]
+const DURATION_UNITS: [(TimeUnit, ATimeUnit); 4] = [
+    (TimeUnit::Seconds, ATimeUnit::Second),
+    (TimeUnit::Milliseconds, ATimeUnit::Millisecond),
+    (TimeUnit::Microseconds, ATimeUnit::Microsecond),
+    (TimeUnit::Nanoseconds, ATimeUnit::Nanosecond),
+];
+
+/// Reads the values of an arrow-rs duration array through its typed array.
+#[cfg(feature = "datetime")]
+fn arrow_duration_values(array: &ArrayRef) -> Vec<Option<i64>> {
+    let any = array.as_any();
+    match array.data_type() {
+        ADataType::Duration(ATimeUnit::Second) => {
+            any.downcast_ref::<DurationSecondArray>().unwrap().iter().collect()
+        }
+        ADataType::Duration(ATimeUnit::Millisecond) => {
+            any.downcast_ref::<DurationMillisecondArray>().unwrap().iter().collect()
+        }
+        ADataType::Duration(ATimeUnit::Microsecond) => {
+            any.downcast_ref::<DurationMicrosecondArray>().unwrap().iter().collect()
+        }
+        ADataType::Duration(ATimeUnit::Nanosecond) => {
+            any.downcast_ref::<DurationNanosecondArray>().unwrap().iter().collect()
+        }
+        other => panic!("expected a duration, got {other:?}"),
+    }
+}
+
+#[cfg(feature = "datetime")]
+#[test]
+fn duration64_values_are_correct_in_arrow_rs() {
+    for (unit, arrow_unit) in DURATION_UNITS {
+        let array = arr_dt64_opt!(Dt::Duration64(unit); Vec64::from_slice(&DURATION_VALUES));
+        let exported = array.to_apache_arrow("d");
+        assert_eq!(exported.data_type(), &ADataType::Duration(arrow_unit));
+        assert_eq!(exported.null_count(), 1);
+        assert_eq!(arrow_duration_values(&exported), DURATION_VALUES);
+        // arrow-rs validates buffer sizes against the dtype and length.
+        exported.to_data().validate_full().unwrap();
+    }
+}
+
+#[cfg(feature = "datetime")]
+#[test]
+fn rt_arrow_duration64_every_unit() {
+    for (unit, _) in DURATION_UNITS {
+        let array = arr_dt64_opt!(Dt::Duration64(unit); Vec64::from_slice(&DURATION_VALUES));
+        let fa = FieldArray::from_arr("d", array);
+        let back = FieldArray::from_apache_arrow("d", &fa.to_apache_arrow());
+        assert_eq!(back.field.dtype, ArrowType::DateTime(Dt::Duration64(unit)));
+        assert_eq!(back.array.null_count(), 1);
+        assert_eq!(back.array, fa.array);
+    }
+}
+
+#[cfg(feature = "datetime")]
+#[test]
+fn durations_built_in_arrow_rs_import_as_duration64() {
+    let values = DURATION_VALUES.to_vec();
+    let arrays: [(TimeUnit, ArrayRef); 4] = [
+        (TimeUnit::Seconds, Arc::new(DurationSecondArray::from(values.clone()))),
+        (TimeUnit::Milliseconds, Arc::new(DurationMillisecondArray::from(values.clone()))),
+        (TimeUnit::Microseconds, Arc::new(DurationMicrosecondArray::from(values.clone()))),
+        (TimeUnit::Nanoseconds, Arc::new(DurationNanosecondArray::from(values))),
+    ];
+    for (unit, array) in arrays {
+        let imported = MArray::from_apache_arrow(&array);
+        assert_eq!(
+            imported,
+            arr_dt64_opt!(Dt::Duration64(unit); Vec64::from_slice(&DURATION_VALUES))
+        );
+        assert_eq!(imported.arrow_type(), ArrowType::DateTime(Dt::Duration64(unit)));
+    }
 }
 
 // ----- Nullability -----

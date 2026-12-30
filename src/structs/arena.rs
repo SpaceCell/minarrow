@@ -861,7 +861,7 @@ impl AAMaker {
             #[cfg(feature = "datetime")]
             (
                 ArrowType::DateTime(
-                    Dt::Date32 | Dt::Time32(_) | Dt::Duration32(_),
+                    Dt::Date32 | Dt::Time32(_),
                 ),
                 AAMaker::Temporal { data, mask, dtype },
             ) => {

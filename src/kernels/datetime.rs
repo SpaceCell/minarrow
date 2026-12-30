@@ -1139,7 +1139,7 @@ mod floor_tests {
                 if let Ok(v32) = i32::try_from(v) {
                     let src = DatetimeArray::<i32>::from_slice(
                         &[v32],
-                        Dt::Duration32(unit),
+                        Dt::Time32(unit),
                     );
                     assert_same(&src, 0, 1, &format!("i32 unit={unit:?} v={v32}"));
                 }
@@ -1194,7 +1194,7 @@ mod floor_tests {
                         DatetimeArray::<i32>::new(
                             Vec64::from_slice(&values32),
                             mask32,
-                            Dt::Duration32(unit),
+                            Dt::Time32(unit),
                         );
                     assert_same(&src32, 0, n, &format!("i32 unit={unit:?} scenario={scenario}"));
                 }
@@ -1281,7 +1281,7 @@ mod floor_tests {
             let src = DatetimeArray::<i64>::from_slice(&values, Dt::Timestamp(unit, None));
             assert_week_matches_reference(&src, 0, &format!("i64 unit={unit:?}"));
             let values32: Vec<i32> = values.iter().filter_map(|v| i32::try_from(*v).ok()).collect();
-            let src32 = DatetimeArray::<i32>::from_slice(&values32, Dt::Duration32(unit));
+            let src32 = DatetimeArray::<i32>::from_slice(&values32, Dt::Time32(unit));
             assert_week_matches_reference(&src32, 0, &format!("i32 unit={unit:?}"));
         }
     }

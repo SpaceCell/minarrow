@@ -890,8 +890,8 @@ macro_rules! fa_i64 {
 
 /// Build a named `FieldArray` of i32-backed datetimes.
 ///
-/// The `Dt` is required, and must be a 32-bit type: `Date32`, `Time32`
-/// or `Duration32`. It follows the column name and is separated from the values
+/// The `Dt` is required, and must be a 32-bit type: `Date32` or
+/// `Time32`. It follows the column name and is separated from the values
 /// by `;`. The Field uses the same type.
 ///
 /// ```ignore
@@ -1512,8 +1512,8 @@ macro_rules! fa_i64_opt {
 /// Build a named `FieldArray` of i32-backed datetimes from `Option` values, with
 /// `None` as null.
 ///
-/// The `Dt` is required, and must be a 32-bit type: `Date32`, `Time32`
-/// or `Duration32`. It follows the column name and is separated from the values
+/// The `Dt` is required, and must be a 32-bit type: `Date32` or
+/// `Time32`. It follows the column name and is separated from the values
 /// by `;`. The Field uses the same type.
 ///
 /// ```ignore

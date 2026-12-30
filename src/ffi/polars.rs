@@ -46,7 +46,7 @@
 //! | `Time32(Seconds)` (i32)             | `Time64(Nanoseconds)` (i64)         | Payload rescaled: `n * 1_000_000_000`.             |
 //! | `Time32(Milliseconds)` (i32)        | `Time64(Nanoseconds)` (i64)         | Payload rescaled: `n * 1_000_000`.                 |
 //! | `Time64(Microseconds)` (i64)        | `Time64(Nanoseconds)` (i64)         | Payload rescaled: `n * 1_000`.                     |
-//! | `Duration32(Seconds)` (i32)         | `Duration32(Milliseconds)` (i32)    | Payload rescaled: `n * 1_000`.                     |
+//! | `Duration64(Seconds)` (i64)         | `Duration64(Milliseconds)` (i64)    | Payload rescaled: `n * 1_000`.                     |
 //! | `Timestamp(Seconds, tz)` (i64)      | `Timestamp(Milliseconds, tz)` (i64) | Payload rescaled: `n * 1_000`. Timezone preserved. |
 //! | `String` / `LargeString` (utf8)     | may return as the other offset width| Polars normalises to its preferred offset width;   |
 //! |                                     |                                     | bytes/text content preserved.                      |
@@ -54,8 +54,8 @@
 //! All other tested logical types - `Int8/16/32/64`, `UInt8/16/32/64`,
 //! `Float32/64`, `Boolean`, `Date32`, `Time64(Nanoseconds)`, `Timestamp` in
 //! milliseconds, microseconds and nanoseconds with and without a timezone,
-//! `Duration32(Milliseconds)`, `Duration64`, and `Dictionary` (categorical) -
-//! return with their dtype and payload bytes unchanged.
+//! `Duration64` in milliseconds, microseconds and nanoseconds, and `Dictionary`
+//! (categorical) - return with their dtype and payload bytes unchanged.
 //!
 //! ## Null masks
 //!
@@ -235,19 +235,13 @@ fn arrow_type_to_polars_dtype(dtype: &ArrowType) -> polars_arrow::datatypes::Arr
             })
         }
         #[cfg(feature = "datetime")]
-        ArrowType::DateTime(Dt::Duration32(u)) => {
+        ArrowType::DateTime(Dt::Duration64(u)) => {
             polars_arrow::datatypes::ArrowDataType::Duration(match u {
                 crate::TimeUnit::Seconds => polars_arrow::datatypes::TimeUnit::Second,
                 crate::TimeUnit::Milliseconds => polars_arrow::datatypes::TimeUnit::Millisecond,
-                _ => panic!("Duration32 supports Seconds or Milliseconds only"),
-            })
-        }
-        #[cfg(feature = "datetime")]
-        ArrowType::DateTime(Dt::Duration64(u)) => {
-            polars_arrow::datatypes::ArrowDataType::Duration(match u {
                 crate::TimeUnit::Microseconds => polars_arrow::datatypes::TimeUnit::Microsecond,
                 crate::TimeUnit::Nanoseconds => polars_arrow::datatypes::TimeUnit::Nanosecond,
-                _ => panic!("Duration64 supports Microseconds or Nanoseconds only"),
+                crate::TimeUnit::Days => panic!("Duration64(Days) is invalid"),
             })
         }
         #[cfg(feature = "datetime")]

@@ -2966,8 +2966,7 @@ impl Array {
             #[cfg(feature = "datetime")]
             ArrowType::DateTime(
                 dtype @ (Dt::Date32
-                | Dt::Time32(_)
-                | Dt::Duration32(_)),
+                | Dt::Time32(_)),
             ) => Array::TemporalArray(crate::TemporalArray::Datetime32(Arc::new(
                 crate::DatetimeArray::new(
                     Vec64::from_slice(&vec![0i32; n_rows]),
@@ -3078,8 +3077,7 @@ impl Array {
             #[cfg(feature = "datetime")]
             ArrowType::DateTime(
                 dtype @ (Dt::Date32
-                | Dt::Time32(_)
-                | Dt::Duration32(_)),
+                | Dt::Time32(_)),
             ) => Array::TemporalArray(crate::TemporalArray::Datetime32(Arc::new(
                 crate::DatetimeArray::<i32>::with_default_unit(dtype.clone()),
             ))),
@@ -3193,7 +3191,7 @@ impl Array {
                 if matches!(
                     target,
                     ArrowType::DateTime(
-                        Dt::Date32 | Dt::Time32(_) | Dt::Duration32(_)
+                        Dt::Date32 | Dt::Time32(_)
                     )
                 ) =>
             {
@@ -4929,7 +4927,7 @@ macro_rules! arr_i64 {
 
 /// Build an `Array` of i32-backed datetimes. The `Dt` is
 /// required and precedes the values, separated by `;`. It must be a
-/// 32-bit type: `Date32`, `Time32` or `Duration32`.
+/// 32-bit type: `Date32` or `Time32`.
 ///
 /// ```ignore
 /// use minarrow::{arr_dt32, vec64, Bitmask, Dt, TimeUnit};
@@ -5677,7 +5675,7 @@ macro_rules! arr_i64_opt {
 
 /// Build an `Array` of i32-backed datetimes from `Option` values, with `None` as null.
 /// The `Dt` is required and precedes the values, separated by `;`. It must be a
-/// 32-bit type: `Date32`, `Time32` or `Duration32`.
+/// 32-bit type: `Date32` or `Time32`.
 ///
 /// ```ignore
 /// use minarrow::{arr_dt32_opt, vec64, Dt, TimeUnit};
@@ -7970,7 +7968,7 @@ mod arr_macro_extensions_tests {
     #[cfg(feature = "datetime")]
     #[test]
     fn arr_dt32_forms_with_mask() {
-        let dt = Dt::Duration32(TimeUnit::Milliseconds);
+        let dt = Dt::Time32(TimeUnit::Milliseconds);
         let valid = [true, false, true];
         let m = Bitmask::from_bools(&valid);
         let v: Vec64<i32> = vec64![1, 2, 3];
