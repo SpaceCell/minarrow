@@ -1,0 +1,406 @@
+// Copyright 2025 Peter Garfield Bower
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! # **Utf8 Module** - *Text with a Fixed Layout*
+//!
+//! Provides the `Utf8` type for storing text in types that are shared across
+//! a C ABI boundary, where the layout of `String` is not guaranteed.
+//!
+//! Text enters as a `String` or `&str`, which ensures that it is always valid UTF-8.
+//! Conversion to and from `String` hands over the existing allocation. To edit the
+//! text, consider converting to a `String` and back.
+//!
+//! ## Memory
+//! The text is allocated by the global allocator, as it is for `String`. Programs
+//! that free each other's text must therefore share an allocator.
+//!
+//! # Example
+//! ```rust
+//! use minarrow::Utf8;
+//!
+//! let name = Utf8::from("price");
+//! assert_eq!(name, "price");
+//! assert!(name.starts_with("pr"));
+//!
+//! // Converts back to a `String` without copying
+//! let mut text = String::from(name);
+//! text.push_str("_usd");
+//! assert_eq!(text, "price_usd");
+//! ```
+
+use std::borrow::Borrow;
+use std::cmp::Ordering;
+use std::fmt::{Debug, Display, Formatter, Result as FmtResult};
+use std::hash::{Hash, Hasher};
+use std::mem::{ManuallyDrop, offset_of};
+use std::ops::Deref;
+use std::ptr::NonNull;
+use std::slice::from_raw_parts;
+use std::str::from_utf8_unchecked;
+
+/// UTF-8 text, equivalent to a `String`.
+///
+/// `Utf8` resolves to a standard `&str` through all normal operations using
+/// `Deref`, and converts to and from `String` without copying. All functions in
+/// Minarrow also receive and return `String` and `&str`, to avoid being irritating.
+///
+/// `Utf8` is used because Rust does not guarantee the layout order of `String`
+/// across compiler versions, and Minarrow targets a stable C ABI to ensure
+/// consistent compatibility.
+#[repr(C)]
+pub struct Utf8 {
+    ptr: NonNull<u8>,
+    len: usize,
+    cap: usize,
+}
+
+// Compile-time checks for the size and field positions that C programs rely on.
+const _: () = {
+    assert!(size_of::<Utf8>() == 3 * size_of::<usize>());
+    assert!(align_of::<Utf8>() == align_of::<usize>());
+    assert!(offset_of!(Utf8, ptr) == 0);
+    assert!(offset_of!(Utf8, len) == size_of::<usize>());
+    assert!(offset_of!(Utf8, cap) == 2 * size_of::<usize>());
+};
+
+impl Utf8 {
+    /// Returns a copy of the text as a `String`.
+    #[inline]
+    pub fn clone(&self) -> String {
+        String::from(&**self)
+    }
+
+    /// Returns a copy of the text as a `Utf8`.
+    #[inline]
+    pub fn clone_utf8(&self) -> Utf8 {
+        Utf8::from(&**self)
+    }
+}
+
+impl From<String> for Utf8 {
+    #[inline]
+    fn from(text: String) -> Self {
+        let (ptr, len, cap) = text.into_raw_parts();
+        Utf8 {
+            // SAFETY: The pointer of a `String` is never null, including when
+            // nothing is allocated.
+            ptr: unsafe { NonNull::new_unchecked(ptr) },
+            len,
+            cap,
+        }
+    }
+}
+
+impl From<Utf8> for String {
+    #[inline]
+    fn from(text: Utf8) -> Self {
+        // Ownership of the allocation moves to the `String`, therefore `Utf8` must
+        // not free it.
+        let text = ManuallyDrop::new(text);
+        // SAFETY: The three parts came from a `String` and have not changed since.
+        unsafe { String::from_raw_parts(text.ptr.as_ptr(), text.len, text.cap) }
+    }
+}
+
+impl From<&str> for Utf8 {
+    #[inline]
+    fn from(text: &str) -> Self {
+        Utf8::from(String::from(text))
+    }
+}
+
+impl Drop for Utf8 {
+    #[inline]
+    fn drop(&mut self) {
+        // SAFETY: The three parts came from a `String` and have not changed since.
+        // `Utf8` owns the allocation, and it is not accessed again after this.
+        drop(unsafe { String::from_raw_parts(self.ptr.as_ptr(), self.len, self.cap) });
+    }
+}
+
+impl Deref for Utf8 {
+    type Target = str;
+
+    #[inline]
+    fn deref(&self) -> &str {
+        // SAFETY: `ptr` and `len` came from a `String`, which guarantees `len`
+        // initialised bytes of valid UTF-8. They stay allocated and unchanged for
+        // the lifetime of the borrow.
+        unsafe { from_utf8_unchecked(from_raw_parts(self.ptr.as_ptr(), self.len)) }
+    }
+}
+
+// SAFETY: `Utf8` is the only owner of its allocation, as `String` is.
+unsafe impl Send for Utf8 {}
+// SAFETY: Shared references only allow the text to be read.
+unsafe impl Sync for Utf8 {}
+
+impl Clone for Utf8 {
+    #[inline]
+    fn clone(&self) -> Self {
+        self.clone_utf8()
+    }
+}
+
+impl Default for Utf8 {
+    /// Returns empty text, without allocating.
+    #[inline]
+    fn default() -> Self {
+        Utf8::from(String::new())
+    }
+}
+
+impl PartialEq for Utf8 {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl Eq for Utf8 {}
+
+impl PartialEq<str> for Utf8 {
+    #[inline]
+    fn eq(&self, other: &str) -> bool {
+        **self == *other
+    }
+}
+
+impl PartialEq<&str> for Utf8 {
+    #[inline]
+    fn eq(&self, other: &&str) -> bool {
+        **self == **other
+    }
+}
+
+impl PartialOrd for Utf8 {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Utf8 {
+    #[inline]
+    fn cmp(&self, other: &Self) -> Ordering {
+        (**self).cmp(&**other)
+    }
+}
+
+// Hashing, equality and ordering must match `str`, as `Borrow<str>` allows a
+// `&str` to look up a `Utf8` key.
+impl Hash for Utf8 {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (**self).hash(state)
+    }
+}
+
+impl Borrow<str> for Utf8 {
+    #[inline]
+    fn borrow(&self) -> &str {
+        self
+    }
+}
+
+impl Display for Utf8 {
+    #[inline]
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Display::fmt(&**self, f)
+    }
+}
+
+impl Debug for Utf8 {
+    #[inline]
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Debug::fmt(&**self, f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::hash_map::DefaultHasher;
+    use std::collections::{BTreeMap, HashMap};
+    use std::thread;
+
+    // Includes multi-byte characters and a zero byte.
+    const MIXED: &str = "naïve 東京 🦀\0end";
+
+    fn hash_of<T: Hash + ?Sized>(value: &T) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        value.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Converts to `Utf8` and back, checking that all three parts are unchanged.
+    fn check_round_trip(text: String) {
+        let expected = text.as_str().to_owned();
+        let (ptr, len, cap) = (text.as_ptr(), text.len(), text.capacity());
+
+        let utf8 = Utf8::from(text);
+        assert_eq!(utf8.as_ptr(), ptr);
+        assert_eq!((utf8.len, utf8.cap), (len, cap));
+        assert_eq!(utf8, expected.as_str());
+
+        let back = String::from(utf8);
+        assert_eq!(back.as_ptr(), ptr);
+        assert_eq!((back.len(), back.capacity()), (len, cap));
+        assert_eq!(back, expected);
+    }
+
+    #[test]
+    fn test_utf8_round_trip_keeps_pointer() {
+        check_round_trip(String::from("price"));
+        check_round_trip(String::from(MIXED));
+    }
+
+    #[test]
+    fn test_utf8_round_trip_empty() {
+        check_round_trip(String::new());
+    }
+
+    #[test]
+    fn test_utf8_round_trip_unused_capacity() {
+        let mut text = String::with_capacity(64);
+        text.push_str("price");
+        assert!(text.capacity() > text.len());
+        check_round_trip(text);
+
+        // Empty text with an allocation
+        check_round_trip(String::with_capacity(64));
+    }
+
+    #[test]
+    fn test_utf8_round_trip_then_edit() {
+        let mut text = String::from(Utf8::from("price"));
+        text.push_str("_usd");
+        assert_eq!(Utf8::from(text), "price_usd");
+    }
+
+    #[test]
+    fn test_utf8_from_str_copies() {
+        let source = String::from(MIXED);
+        let utf8 = Utf8::from(source.as_str());
+        assert_ne!(utf8.as_ptr(), source.as_ptr());
+        drop(source);
+        assert_eq!(utf8, MIXED);
+    }
+
+    #[test]
+    fn test_utf8_empty_does_not_allocate() {
+        assert_eq!(Utf8::default().cap, 0);
+        assert_eq!(Utf8::from("").cap, 0);
+        assert_eq!(Utf8::default().clone_utf8().cap, 0);
+        assert_eq!(Utf8::default(), "");
+    }
+
+    #[test]
+    fn test_utf8_clone_returns_string() {
+        let utf8 = Utf8::from(MIXED);
+        let copy: String = utf8.clone();
+        assert_ne!(copy.as_ptr(), utf8.as_ptr());
+        assert_eq!(copy, MIXED);
+    }
+
+    #[test]
+    fn test_utf8_clone_utf8() {
+        let utf8 = Utf8::from(MIXED);
+        let copy: Utf8 = utf8.clone_utf8();
+        assert_ne!(copy.as_ptr(), utf8.as_ptr());
+        drop(utf8);
+        assert_eq!(copy, MIXED);
+    }
+
+    #[test]
+    fn test_utf8_clone_inside_struct_and_generic() {
+        #[derive(Clone, Debug, PartialEq)]
+        struct Named {
+            name: Utf8,
+            alias: Option<Utf8>,
+        }
+
+        fn generic_clone<T: Clone>(value: &T) -> T {
+            value.clone()
+        }
+
+        let named = Named {
+            name: Utf8::from("price"),
+            alias: Some(Utf8::from("px")),
+        };
+        let copy = named.clone();
+        assert_eq!(copy, named);
+        assert_ne!(copy.name.as_ptr(), named.name.as_ptr());
+        drop(named);
+        assert_eq!(copy.name, "price");
+
+        let generic: Utf8 = generic_clone(&copy.name);
+        assert_eq!(generic, copy.name);
+    }
+
+    #[test]
+    fn test_utf8_deref_and_formatting() {
+        let utf8 = Utf8::from(MIXED);
+        assert_eq!(utf8.len(), MIXED.len());
+        assert_eq!(utf8.chars().count(), MIXED.chars().count());
+        assert_eq!(format!("{utf8}"), format!("{MIXED}"));
+        assert_eq!(format!("{utf8:?}"), format!("{MIXED:?}"));
+        assert_eq!(format!("{:>8}|", Utf8::from("px")), "      px|");
+    }
+
+    #[test]
+    fn test_utf8_comparison_matches_str() {
+        let values = ["", "a", "ab", "b", "é", MIXED];
+        for a in values {
+            for b in values {
+                let (x, y) = (Utf8::from(a), Utf8::from(b));
+                assert_eq!(x == y, a == b);
+                assert_eq!(x == *b, a == b);
+                assert_eq!(x == b, a == b);
+                assert_eq!(x.cmp(&y), a.cmp(b));
+                assert_eq!(x.partial_cmp(&y), a.partial_cmp(b));
+            }
+            assert_eq!(hash_of(&Utf8::from(a)), hash_of(a));
+        }
+    }
+
+    #[test]
+    fn test_utf8_map_lookup_by_str() {
+        let hashed = HashMap::from([(Utf8::from("price"), 1), (Utf8::from(MIXED), 2)]);
+        assert_eq!(hashed.get("price"), Some(&1));
+        assert_eq!(hashed.get(MIXED), Some(&2));
+        assert_eq!(hashed.get("volume"), None);
+
+        let sorted = BTreeMap::from([(Utf8::from("price"), 1), (Utf8::from(MIXED), 2)]);
+        assert_eq!(sorted.get("price"), Some(&1));
+        assert_eq!(sorted.get(MIXED), Some(&2));
+        assert_eq!(sorted.get("volume"), None);
+    }
+
+    #[test]
+    fn test_utf8_send_and_sync() {
+        let utf8 = Utf8::from(MIXED);
+        thread::scope(|s| {
+            s.spawn(|| assert_eq!(utf8, MIXED));
+            assert_eq!(utf8, MIXED);
+        });
+        let moved = thread::spawn(move || utf8).join().unwrap();
+        assert_eq!(moved, MIXED);
+    }
+
+    #[test]
+    fn test_utf8_option_has_same_size() {
+        assert_eq!(size_of::<Option<Utf8>>(), size_of::<Utf8>());
+    }
+}
