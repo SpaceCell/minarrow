@@ -671,7 +671,7 @@ fn export_categorical_array_to_c(
         private_data: ptr::null_mut(),
     });
 
-    let flags = if field.nullable { 1 } else { 0 };
+    let flags = if field.nullable { 2 } else { 0 };
     let schema_box = Box::new(ArrowSchema {
         format: format_ptr,
         name: name_cstr.as_ptr(),
@@ -1519,6 +1519,7 @@ unsafe fn import_utf8<T: Integer>(
 /// `arr` must contain a valid Utf8View ArrowArray.
 unsafe fn import_utf8_view(arr: &ArrowArray, ownership: Option<Box<ArrowArray>>) -> Arc<Array> {
     let len = arr.length as usize;
+    let offset = arr.offset as usize;
 
     if len == 0 {
         // Clean up ownership if provided
@@ -1541,7 +1542,7 @@ unsafe fn import_utf8_view(arr: &ArrowArray, ownership: Option<Box<ArrowArray>>)
 
     // Pre-read null bitmap so we can skip undefined views at null positions
     let null_bitmap: Option<&[u8]> = if !null_ptr.is_null() {
-        let bitmap_bytes = (len + 7) / 8;
+        let bitmap_bytes = (offset + len + 7) / 8;
         Some(unsafe { slice::from_raw_parts(null_ptr, bitmap_bytes) })
     } else {
         None
@@ -1552,7 +1553,8 @@ unsafe fn import_utf8_view(arr: &ArrowArray, ownership: Option<Box<ArrowArray>>)
     let mut data = Vec64::<u8>::new();
     offsets.push(0u32);
 
-    for i in 0..len {
+    // Sliced arrays share the parent buffers, therefore rows are read from `offset`.
+    for i in offset..offset + len {
         // Check null bitmap — view bytes are undefined for null elements
         if let Some(bitmap) = null_bitmap {
             let byte_idx = i / 8;
@@ -1591,7 +1593,7 @@ unsafe fn import_utf8_view(arr: &ArrowArray, ownership: Option<Box<ArrowArray>>)
 
     // Null mask
     let null_mask = if !null_ptr.is_null() {
-        Some(unsafe { Bitmask::from_raw_slice(null_ptr, len) })
+        Some(unsafe { import_null_mask_offset(null_ptr, offset, len) })
     } else {
         None
     };
@@ -1931,7 +1933,7 @@ fn create_arrow_export(
     });
 
     // ArrowSchema
-    let flags = if field.nullable { 1 } else { 0 };
+    let flags = if field.nullable { 2 } else { 0 };
     let schema_box = Box::new(ArrowSchema {
         format: format_ptr,
         name: name_cstr.as_ptr(),

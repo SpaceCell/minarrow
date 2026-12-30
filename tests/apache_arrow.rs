@@ -19,16 +19,22 @@
 use std::sync::Arc;
 
 use arrow::array::{
-    Array, ArrayRef, Date32Array, Date64Array, DurationMicrosecondArray, DurationMillisecondArray,
-    DurationNanosecondArray, DurationSecondArray, Int32Array, Int64Array, StringArray,
-    Time32SecondArray, TimestampNanosecondArray, UInt32Array,
+    Array, ArrayData, ArrayRef, Date32Array, Date64Array, DurationMicrosecondArray,
+    DurationMillisecondArray, DurationNanosecondArray, DurationSecondArray, Int32Array, Int64Array,
+    StringArray, StringViewArray, Time32SecondArray, TimestampNanosecondArray, UInt32Array,
 };
 use arrow::datatypes::{DataType as ADataType, TimeUnit as ATimeUnit};
+use arrow::ffi::{FFI_ArrowArray, FFI_ArrowSchema, to_ffi};
 use arrow::record_batch::RecordBatch;
 
+use minarrow::ffi::arrow_c_ffi::{
+    ArrowArray, ArrowSchema, export_to_c, import_from_c, import_from_c_owned,
+};
+use minarrow::ffi::arrow_dtype::CategoricalIndexType;
+use minarrow::ffi::schema::Schema;
 use minarrow::{
     Array as MArray, ArrowType, Field, FieldArray, MaskedArray, NumericArray, Table, TextArray,
-    fa_i32, fa_str32, fa_u32,
+    arr_cat32, arr_i32, arr_str32, arr_str32_opt, fa_i32, fa_str32, fa_u32,
 };
 
 #[cfg(feature = "datetime")]
@@ -1197,4 +1203,99 @@ fn rt_arrow_decimal128_negative_scale() {
     let f = Field::new("dec128_neg", ArrowType::Decimal128(10, -3), false, None);
     let fa = FieldArray::new(f, a);
     round_trip_field_array(fa);
+}
+
+// ----- C data interface offsets and flags -----
+
+/// Imports 9-row windows of a string view array, with the window position in
+/// `ArrowArray.offset`, and compares them to the same rows of `source`.
+#[track_caller]
+fn check_utf8_view_windows(source: MArray) {
+    let strings = source.clone().str().str32();
+    let data = StringViewArray::from_iter((0..strings.len()).map(|i| strings.get_str(i))).to_data();
+
+    for offset in [0, 1, 7, 8, 9] {
+        let window = ArrayData::builder(data.data_type().clone())
+            .len(9)
+            .offset(offset)
+            .buffers(data.buffers().to_vec())
+            .null_bit_buffer(data.nulls().map(|n| n.buffer().clone()))
+            .build()
+            .unwrap();
+        let expected = source.slice_clone(offset, 9);
+
+        let (arr, sch) = to_ffi(&window).unwrap();
+        // SAFETY: both pointers refer to valid C data interface structs that
+        // outlive the call, and the import copies the data.
+        let copied = unsafe {
+            import_from_c(
+                &arr as *const FFI_ArrowArray as *const ArrowArray,
+                &sch as *const FFI_ArrowSchema as *const ArrowSchema,
+            )
+        };
+        assert_eq!(*copied, expected, "copying import at offset {offset}");
+
+        // SAFETY: the arrow-rs and Minarrow structs have the same C layout, and
+        // ownership of both boxes moves to the import.
+        let (owned, _) = unsafe {
+            import_from_c_owned(
+                Box::from_raw(Box::into_raw(Box::new(arr)) as *mut ArrowArray),
+                Box::from_raw(Box::into_raw(Box::new(sch)) as *mut ArrowSchema),
+            )
+        };
+        assert_eq!(*owned, expected, "owned import at offset {offset}");
+    }
+}
+
+#[test]
+fn utf8_view_import_reads_from_offset() {
+    check_utf8_view_windows(arr_str32!(
+        "a", "a long string in row 1", "c", "d", "a long string in row 4", "f", "g", "h",
+        "a long string in row 8", "j", "a long string in row 10", "l", "m", "n",
+        "a long string in row 14", "p", "q", "a long string in row 17"
+    ));
+}
+
+#[test]
+fn utf8_view_import_reads_nulls_from_offset() {
+    let null = None::<&str>;
+    check_utf8_view_windows(arr_str32_opt!(
+        null, Some("a long string in row 1"), Some("c"), Some("d"),
+        Some("a long string in row 4"), null, Some("g"), Some("h"), null, Some("j"),
+        Some("a long string in row 10"), null, null, Some("n"),
+        Some("a long string in row 14"), Some("p"), null, Some("a long string in row 17")
+    ));
+}
+
+/// Exports `array` and returns the nullable and dictionary ordered flags that
+/// arrow-rs reads from the schema.
+fn exported_flags(array: MArray, dtype: ArrowType, nullable: bool) -> (bool, bool) {
+    let schema = Schema::from(vec![Field::new("x", dtype, nullable, None)]);
+    let (arr, sch) = export_to_c(Arc::new(array), schema);
+    // SAFETY: the arrow-rs and Minarrow structs have the same C layout, and
+    // both pointers are owned boxes from the export.
+    let (_arr, sch) = unsafe {
+        (
+            Box::from_raw(arr as *mut FFI_ArrowArray),
+            Box::from_raw(sch as *mut FFI_ArrowSchema),
+        )
+    };
+    (sch.nullable(), sch.dictionary_ordered())
+}
+
+#[test]
+fn single_array_export_sets_nullable_flag() {
+    for nullable in [true, false] {
+        let flags = exported_flags(arr_i32!(1, 2), ArrowType::Int32, nullable);
+        assert_eq!(flags, (nullable, false));
+    }
+}
+
+#[test]
+fn single_categorical_export_sets_nullable_flag() {
+    for nullable in [true, false] {
+        let dtype = ArrowType::Dictionary(CategoricalIndexType::UInt32);
+        let flags = exported_flags(arr_cat32!("a", "b"), dtype, nullable);
+        assert_eq!(flags, (nullable, false));
+    }
 }
