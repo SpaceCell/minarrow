@@ -200,20 +200,7 @@ impl<'a> BitmaskV<'a> {
     /// comparison and each set bit is located through a trailing-zeros
     /// count.
     pub fn iter_set(&self) -> impl Iterator<Item = usize> + '_ {
-
-        // Exception case verifies per bit ensuring atomic consistency
-        #[cfg(feature = "lbuffer")]
-        if self.bitmask.is_lbuffer_backed() {
-            return Box::new((0..self.len).filter(move |&i| self.get(i)))
-                as Box<dyn Iterator<Item = usize> + '_>;
-        }
-
-        let scan = iter_window_bits((self.bitmask, self.offset, self.len), true);
-
-        #[cfg(feature = "lbuffer")]
-        return Box::new(scan) as Box<dyn Iterator<Item = usize> + '_>;
-        #[cfg(not(feature = "lbuffer"))]
-        return scan;
+        iter_window_bits((self.bitmask, self.offset, self.len), true)
     }
 
     /// Returns an iterator over all cleared bits (indices relative to the window).
@@ -222,20 +209,7 @@ impl<'a> BitmaskV<'a> {
     /// window's bit offset, so a fully valid word costs a single comparison
     /// and each null is located through a trailing-zeros count.
     pub fn iter_cleared(&self) -> impl Iterator<Item = usize> + '_ {
-
-        // Exception case verifies per bit ensuring atomic consistency
-        #[cfg(feature = "lbuffer")]
-        if self.bitmask.is_lbuffer_backed() {
-            return Box::new((0..self.len).filter(move |&i| !self.get(i)))
-                as Box<dyn Iterator<Item = usize> + '_>;
-        }
-
-        let scan = iter_window_bits((self.bitmask, self.offset, self.len), false);
-
-        #[cfg(feature = "lbuffer")]
-        return Box::new(scan) as Box<dyn Iterator<Item = usize> + '_>;
-        #[cfg(not(feature = "lbuffer"))]
-        return scan;
+        iter_window_bits((self.bitmask, self.offset, self.len), false)
     }
 
     /// Counts number of set bits in the view.

@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Bugfixes
 * `SharedBuffer::into_vec` and `into_vec64` now return only the sliced bytes
 * `FieldArray::refresh_null_count`, and with it `FieldArray::with_array_mut` and the concatenation methods, marks a non-nullable field nullable once its array holds nulls. Arrays that gain nulls through `with_array_mut` now keep their null masks when written to Arrow IPC or Parquet.
-* `Table::new` and, with `lbuffer`, `Table::n_rows` ignore `Array::Null` columns when counting rows.
+* `Table::new` and `Table::n_rows` ignore `Array::Null` columns when counting rows.
 * `ArrayV::new` and `ArrayV::new_nc` now accept any window over `Array::Null`.
 * Fixed the C data interface release for schemas, empty arrays and categorical dictionaries
 * Masked arithmetic and bitwise kernels tail
@@ -352,7 +352,6 @@ where any bugs or reasonable feature requests may be requested anonymously / tre
 - Added default SIMD chipset behaviour.
 - Added bitwise kernels.
 - Added default display trait impl to `Scalar`.
-- Added `LBuffer::freeze()`.
 - Added `NdArray` n-dimensional array with views and chunked variants.
 - Added `XArray` labelled n-dimensional array.
 - Added axis selection, broadcasting, and `Value` support for the n-dimensional types.
@@ -402,7 +401,6 @@ For users wanting IEEE compatibility for floats using `myarr.clone().num().f64()
 - Fixed-format ISO 8601 / RFC 3339 timestamp parsing for `DatetimeArray`.
 - `ArrowType::upcast` for binary operation type promotion.
 - `_into` kernel variants for buffer mutation support.
-- `LBuffer` as a backing buffer type.
 
 ### Fixed
 - The enum accessors. `num()`, `str()`, `bool()`, `dt()` and the typed

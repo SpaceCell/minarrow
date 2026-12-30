@@ -282,7 +282,6 @@ Performance:
 | `fast_hash` | Swaps hashing to `ahash` |
 | `arena` | Bump allocator for bulk array and Table construction |
 | `vmap64` | Mmap-backed `Vec64` on Linux |
-| `lbuffer` | Atomically updated array source |
 
 Extras:
 

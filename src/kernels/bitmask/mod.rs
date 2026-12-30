@@ -205,19 +205,6 @@ pub fn merge_bitmasks_to_new(
         rhs.is_none_or(|(r, offset, len)| r.len() >= offset + len),
         "Right Bitmask too short in merge"
     );
-    #[cfg(feature = "lbuffer")]
-    if lhs.is_some_and(|(l, _, _)| l.is_lbuffer_backed())
-        || rhs.is_some_and(|(r, _, _)| r.is_lbuffer_backed())
-    {
-        let (_, _, len) = lhs.or(rhs)?;
-        let mut out = Bitmask::new_set_all(len, true);
-        for i in 0..len {
-            let l_valid = lhs.is_none_or(|(l, offset, _)| l.get(offset + i));
-            let r_valid = rhs.is_none_or(|(r, offset, _)| r.get(offset + i));
-            out.set(i, l_valid && r_valid);
-        }
-        return Some(out);
-    }
     match (lhs, rhs) {
         (None, None) => None,
         (Some((l, offset, len)), None) | (None, Some((l, offset, len))) => {
@@ -876,29 +863,5 @@ mod tests {
             }
         }
         assert!(merge_bitmasks_to_new(None, None).is_none());
-    }
-
-    /// Merged windows include the mask byte that is still being filled.
-    #[cfg(feature = "lbuffer")]
-    #[test]
-    fn merge_windows_over_lbuffer_masks() {
-        use crate::LBuffer;
-
-        let mut buf = LBuffer::<i64>::with_capacity_masked(64);
-        for i in 0..20i64 {
-            if i % 5 == 0 { buf.push_null().unwrap() } else { buf.push(i).unwrap() };
-        }
-        let l = buf.as_bitmask();
-        let r = Bitmask::from_bools(&(0..20).map(|i| i % 7 != 0).collect::<Vec<_>>());
-        for (loff, roff, len) in [(0, 0, 20), (3, 3, 17), (3, 1, 15)] {
-            let one = merge_bitmasks_to_new(None, Some((&l, loff, len))).unwrap();
-            let both =
-                merge_bitmasks_to_new(Some((&l, loff, len)), Some((&r, roff, len))).unwrap();
-            for i in 0..len {
-                let valid = (loff + i) % 5 != 0;
-                assert_eq!(one.get(i), valid, "bit {i}");
-                assert_eq!(both.get(i), valid && (roff + i) % 7 != 0, "bit {i}");
-            }
-        }
     }
 }

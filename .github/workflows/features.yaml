@@ -20,9 +20,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         config: [default, no-default-features, all-features]
-        include:
-          - os: ubuntu-latest
-            config: lbuffer
     env:
       # Each config builds the full Polars/arrow-rs tree into every example
       # binary; trimming debug info keeps the target dir within disk limits.
@@ -54,7 +51,6 @@ jobs:
             default)             echo "args=" >> "$GITHUB_OUTPUT" ;;
             no-default-features) echo "args=--no-default-features" >> "$GITHUB_OUTPUT" ;;
             all-features)        echo "args=--all-features" >> "$GITHUB_OUTPUT" ;;
-            lbuffer)             echo "args=--features lbuffer" >> "$GITHUB_OUTPUT" ;;
           esac
           # macOS has a known polars FFI roundtrip failure; skip that single test there.
           if [ "${{ matrix.os }}" = "macos-latest" ]; then
@@ -118,7 +114,6 @@ jobs:
             default)             echo "args=" >> "$GITHUB_OUTPUT" ;;
             no-default-features) echo "args=--no-default-features" >> "$GITHUB_OUTPUT" ;;
             all-features)        echo "args=--all-features" >> "$GITHUB_OUTPUT" ;;
-            lbuffer)             echo "args=--features lbuffer" >> "$GITHUB_OUTPUT" ;;
           esac
 
       - name: cargo check (${{ matrix.target }})

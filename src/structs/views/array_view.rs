@@ -831,8 +831,7 @@ impl ArrayV {
     ///
     /// - A view that covers the whole backing array returns a clone with no
     ///   data copy.
-    /// - A view over shared buffers, for example those produced by
-    ///   [`crate::LBuffer::window`], returns a zero-copy window over the same
+    /// - A view over shared buffers returns a zero-copy window over the same
     ///   allocation, which joins with consecutive windows through
     ///   [`Array::adjacent_window`]. A null mask that starts within a byte is
     ///   copied.
@@ -2836,47 +2835,6 @@ mod tests {
         assert!(a.data.is_shared());
         assert_eq!(a.data.as_slice(), &values[6..14]);
         assert_eq!((a.precision, a.scale), (12, 3));
-    }
-
-    #[cfg(feature = "lbuffer")]
-    #[test]
-    fn table_view_over_lbuffer_windows_materialises_without_copying() {
-        use crate::{Field, FieldArray, LBuffer, Table};
-        use crate::ffi::arrow_dtype::ArrowType;
-
-        let mut prices = LBuffer::<f64>::with_capacity(64);
-        let mut sizes = LBuffer::<i64>::with_capacity(64);
-        for i in 0..64 {
-            prices.push(i as f64 + 0.25).unwrap();
-            sizes.push(i * 10).unwrap();
-        }
-        let table = Table::new(
-            "quotes".to_string(),
-            Some(vec![
-                FieldArray::new(
-                    Field::new("price", ArrowType::Float64, false, None),
-                    Array::from_float64(crate::FloatArray::new(prices.window(16, 32), None)),
-                ),
-                FieldArray::new(
-                    Field::new("size", ArrowType::Int64, false, None),
-                    Array::from_int64(IntegerArray::new(sizes.window(16, 32), None)),
-                ),
-            ]),
-        );
-        let first = table.slice(0, 11).to_table();
-        let second = table.slice(11, 21).to_table();
-
-        let Array::NumericArray(NumericArray::Float64(p)) = &second.cols[0].array else {
-            panic!("expected Float64");
-        };
-        assert!(p.data.is_shared());
-        assert_eq!(p.data.as_slice(), &(27..48).map(|i| i as f64 + 0.25).collect::<Vec<_>>()[..]);
-        let Array::NumericArray(NumericArray::Int64(s)) = &first.cols[1].array else {
-            panic!("expected Int64");
-        };
-        assert!(s.data.is_shared());
-        assert_eq!(s.data.as_slice(), &(16..27).map(|i| i * 10).collect::<Vec<_>>()[..]);
-        assert!(first.cols[0].array.adjacent_window(&second.cols[0].array).is_some());
     }
 
     #[test]

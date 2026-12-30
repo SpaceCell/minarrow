@@ -452,17 +452,9 @@ impl SuperTable {
     }
 
     /// Number of rows across all batches.
-    #[cfg(not(feature = "lbuffer"))]
     #[inline]
     pub fn n_rows(&self) -> usize {
         self.n_rows
-    }
-
-    /// Number of rows across all batches.
-    #[cfg(feature = "lbuffer")]
-    #[inline]
-    pub fn n_rows(&self) -> usize {
-        self.batches.iter().map(|b| b.n_rows()).sum()
     }
 
     #[inline]

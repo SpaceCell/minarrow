@@ -250,26 +250,9 @@ impl Table {
     }
 
     /// Returns the number of rows.
-    #[cfg(not(feature = "lbuffer"))]
     #[inline]
     pub fn n_rows(&self) -> usize {
         self.n_rows
-    }
-
-    /// Returns the number of rows.
-    ///
-    /// The row count is the shortest column length, excluding `Array::Null`
-    /// columns, which have no length. Tables of only `Array::Null` columns
-    /// return their recorded row count.
-    #[cfg(feature = "lbuffer")]
-    #[inline]
-    pub fn n_rows(&self) -> usize {
-        self.cols
-            .iter()
-            .filter(|c| !matches!(c.array, Array::Null))
-            .map(|c| c.len())
-            .min()
-            .unwrap_or(self.n_rows)
     }
 
     /// Returns true if the table is empty (no columns or no rows).

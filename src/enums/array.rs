@@ -616,13 +616,7 @@ impl Array {
                         let bm = match $a.null_mask.as_ref() {
                             None => Bitmask::new_set_all(len, true),
                             Some(m) => {
-                                #[allow(unused_mut)]
-                                let mut word_copy = m.len() >= len;
-                                #[cfg(feature = "lbuffer")]
-                                {
-                                    word_copy &= !m.is_lbuffer_backed();
-                                }
-                                if word_copy {
+                                if m.len() >= len {
                                     m.slice_clone(0, len)
                                 } else {
                                     // Masks shorter than the data, are 

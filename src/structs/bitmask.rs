@@ -34,14 +34,10 @@ use std::ops::{BitAnd, BitOr, Deref, DerefMut, Index, Not};
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 use crate::kernels::bitmask::dispatch::iter_window_bits;
-#[cfg(feature = "lbuffer")]
-use crate::structs::lbuffer::LBufferV;
 use crate::traits::concatenate::Concatenate;
 use crate::traits::print::preview_len;
 use crate::traits::shape::Shape;
 use crate::{BitmaskV, Buffer, Length, Offset};
-#[cfg(feature = "lbuffer")]
-use std::sync::atomic::{AtomicU8, Ordering};
 use vec64::Vec64;
 
 /// TODO: Move bitmask kernels here
@@ -87,8 +83,6 @@ impl Bitmask {
     pub fn new(data: impl Into<Buffer<u8>>, len: usize) -> Self {
         let mask = Self { bits: data.into(), len };
         let bits = mask.bits.len() * 8;
-        #[cfg(feature = "lbuffer")]
-        let bits = mask.bits.lbuffer_view().and_then(|view| view.mask_bits()).unwrap_or(bits);
         assert!(len <= bits, "Bitmask::new: len ({len}) > bits in the buffer ({bits})");
         mask
     }
@@ -100,8 +94,6 @@ impl Bitmask {
     pub fn try_new(data: impl Into<Buffer<u8>>, len: usize) -> Result<Self, MinarrowError> {
         let mask = Self { bits: data.into(), len };
         let bits = mask.bits.len() * 8;
-        #[cfg(feature = "lbuffer")]
-        let bits = mask.bits.lbuffer_view().and_then(|view| view.mask_bits()).unwrap_or(bits);
         if len > bits {
             return Err(MinarrowError::IndexError(format!(
                 "bitmask length {len} exceeds the {bits} bits in the buffer"
@@ -219,18 +211,6 @@ impl Bitmask {
         mask
     }
 
-    /// Wrap a null mask view from an [`crate::LBuffer`], sharing its bytes and
-    /// trailing partial byte. Length and bits are read through the view; the
-    /// stored `len` is the owned bit count, zero here.
-    #[cfg(feature = "lbuffer")]
-    #[inline]
-    pub fn from_lbuffer(view: LBufferV<u8>) -> Self {
-        Self {
-            bits: Buffer::from_lbuffer(view),
-            len: 0,
-        }
-    }
-
     /// Create a Bitmask from a raw pointer to a bit-packed buffer.
     ///
     /// - `ptr`: Pointer to a packed `[u8]` (as per Arrow and C FFI).
@@ -302,19 +282,7 @@ impl Bitmask {
     /// *Excludes padding*
     #[inline]
     pub fn len(&self) -> usize {
-        // An LBuffer-backed mask reports the published bit count.
-        #[cfg(feature = "lbuffer")]
-        if let Some(view) = self.bits.lbuffer_view() {
-            return view.mask_bits().unwrap_or(self.len);
-        }
         self.len
-    }
-
-    /// `true` when this bitmask is backed by an [`LBufferV`].
-    #[cfg(feature = "lbuffer")]
-    #[inline]
-    pub(crate) fn is_lbuffer_backed(&self) -> bool {
-        self.bits.lbuffer_view().is_some()
     }
 
     /// Return logical number of bits (slots).
@@ -350,32 +318,6 @@ impl Bitmask {
     /// Always creates a fresh owned copy, even if already owned.
     #[inline]
     pub fn to_owned_copy(&self) -> Self {
-        // Copy the settled bytes plus the byte being filled into an owned
-        // contiguous buffer.
-        #[cfg(feature = "lbuffer")]
-        if let Some(view) = self.bits.lbuffer_view()
-            && let Some((base, settled, filled, _)) = view.mask_state()
-        {
-            let bit_len = settled * 8 + filled;
-            let mut data = Vec64::<u8>::with_capacity((bit_len + 7) / 8);
-            for b in 0..settled {
-                // SAFETY: b < settled, within the allocation and frozen.
-                data.push(unsafe { *base.add(b) });
-            }
-            if filled > 0 {
-                // SAFETY: `settled` indexes the byte being filled, within the
-                // allocation; read atomically to match the producer's writes.
-                data.push(unsafe {
-                    AtomicU8::from_ptr(base.add(settled) as *mut u8).load(Ordering::Relaxed)
-                });
-            }
-            let mut mask = Bitmask {
-                bits: data.into(),
-                len: bit_len,
-            };
-            mask.mask_trailing_bits();
-            return mask;
-        }
         let owned_bits = self.bits.to_owned_copy();
         Bitmask {
             bits: owned_bits,
@@ -388,29 +330,6 @@ impl Bitmask {
     /// Panics only when `idx` exceeds the physical capacity.
     #[inline]
     pub fn get(&self, idx: usize) -> bool {
-        // The settled byte is read plain. The byte being filled read atomically.
-        #[cfg(feature = "lbuffer")]
-        if let Some(view) = self.bits.lbuffer_view()
-            && let Some((base, settled, filled, _)) = view.mask_state()
-        {
-            if idx >= settled * 8 + filled {
-                return false;
-            }
-            let byte_idx = idx >> 3;
-            let byte = if byte_idx < settled {
-                // SAFETY: byte_idx < settled, so it is within the allocation and
-                // frozen (a settled byte is never written again); a plain read
-                // is ordered after the producer's writes by the Acquire in
-                // mask_state, so it races nothing.
-                unsafe { *base.add(byte_idx) }
-            } else {
-                // SAFETY: byte_idx == settled is the byte being filled, within
-                // the allocation; the producer writes it atomically, so read it
-                // atomically.
-                unsafe { AtomicU8::from_ptr(base.add(byte_idx) as *mut u8).load(Ordering::Relaxed) }
-            };
-            return (byte >> (idx & 7)) & 1 != 0;
-        }
         let cap_bits = self.bits.len() * 8;
         assert!(
             idx < cap_bits,
@@ -556,10 +475,6 @@ impl Bitmask {
     /// Returns true if all bits are set (all valid).
     #[inline]
     pub fn all_true(&self) -> bool {
-        #[cfg(feature = "lbuffer")]
-        if self.is_lbuffer_backed() {
-            return self.count_ones() == self.len();
-        }
         if self.len == 0 {
             return true;
         }
@@ -579,10 +494,6 @@ impl Bitmask {
     /// Returns true if all bits are cleared (all null).
     #[inline]
     pub fn all_false(&self) -> bool {
-        #[cfg(feature = "lbuffer")]
-        if self.is_lbuffer_backed() {
-            return self.count_ones() == 0;
-        }
         if self.len == 0 {
             return true;
         }
@@ -622,10 +533,6 @@ impl Bitmask {
     /// Returns true if there are any cleared bits (any nulls).
     #[inline]
     pub fn has_nulls(&self) -> bool {
-        #[cfg(feature = "lbuffer")]
-        if self.is_lbuffer_backed() {
-            return self.count_zeros() > 0;
-        }
         !self.all_true()
     }
 
@@ -650,27 +557,6 @@ impl Bitmask {
     /// Count number of set (1) bits.
     #[inline]
     pub fn count_ones(&self) -> usize {
-        // Popcount the settled bytes and the filled bits of the last byte.
-        #[cfg(feature = "lbuffer")]
-        if let Some(view) = self.bits.lbuffer_view()
-            && let Some((base, settled, filled, _)) = view.mask_state()
-        {
-            let mut ones = 0usize;
-            for b in 0..settled {
-                // SAFETY: b < settled, within the allocation and frozen.
-                ones += unsafe { *base.add(b) }.count_ones() as usize;
-            }
-            if filled > 0 {
-                // SAFETY: `settled` indexes the byte being filled, within the
-                // allocation; read atomically to match the producer's writes.
-                let byte = unsafe {
-                    AtomicU8::from_ptr(base.add(settled) as *mut u8).load(Ordering::Relaxed)
-                };
-                let mask = ((1u16 << filled) - 1) as u8;
-                ones += (byte & mask).count_ones() as usize;
-            }
-            return ones;
-        }
         let full_bytes = self.len / 8;
         let mut count = self.bits[..full_bytes]
             .iter()
@@ -918,26 +804,8 @@ impl Bitmask {
     }
 
     /// Returns the packed byte slice of the bitmask.
-    ///
-    /// For an LBuffer-backed mask this is the settled bytes; the byte still
-    /// being filled joins them once the producer seals.
     #[inline]
     pub fn as_slice(&self) -> &[u8] {
-        #[cfg(feature = "lbuffer")]
-        if let Some(view) = self.bits.lbuffer_view()
-            && let Some((base, settled, filled, sealed)) = view.mask_state()
-        {
-            let n = if sealed && filled > 0 {
-                settled + 1
-            } else {
-                settled
-            };
-            // SAFETY: those `n` bytes are within the allocation and frozen - the
-            // settled bytes always, and the last byte too once sealed (the
-            // producer has stopped). `base` stays valid while `self` holds the
-            // backing Arc, so the slice borrow is sound for `&self`.
-            return unsafe { std::slice::from_raw_parts(base, n) };
-        }
         self.bits.as_slice()
     }
 
@@ -946,8 +814,7 @@ impl Bitmask {
     /// boundary, and `next` starts at the following byte.
     ///
     /// Consolidating consecutive windows avoids incurring a memory copy.
-    /// See [`Buffer::adjacent_window`], and
-    /// [`crate::LBuffer::bitmask_window`] for the windows this joins.
+    /// See [`Buffer::adjacent_window`].
     pub fn adjacent_window(&self, next: &Self) -> Option<Self> {
         // Each window's bytes hold exactly its bits. `next` begins at the
         // byte after `self` only when `self` fills its last byte.
@@ -968,9 +835,8 @@ impl Bitmask {
     /// bits are shared and the window starts on a 64-byte boundary, which
     /// the bitmask kernels require.
     ///
-    /// The window spans the whole bytes that contain its bits, consistent
-    /// with [`crate::LBuffer::bitmask_window`], and joins with the following
-    /// window through [`Bitmask::adjacent_window`].
+    /// The window spans the whole bytes that contain its bits, and joins with
+    /// the following window through [`Bitmask::adjacent_window`].
     ///
     /// Returns `None` for owned bits, or when the window starts off a
     /// 64-byte boundary.
@@ -1127,20 +993,7 @@ impl Bitmask {
     /// set bits costs a single comparison and each set bit is located
     /// through a trailing-zeros count.
     pub fn iter_set(&self) -> impl Iterator<Item = usize> + '_ {
-
-        // Exception case ensuring atomic consistency
-        #[cfg(feature = "lbuffer")]
-        if self.is_lbuffer_backed() {
-            return Box::new((0..self.len()).filter(move |&i| self.get(i)))
-                as Box<dyn Iterator<Item = usize> + '_>;
-        }
-
-        let scan = iter_window_bits((self, 0, self.len()), true);
-
-        #[cfg(feature = "lbuffer")]
-        return Box::new(scan) as Box<dyn Iterator<Item = usize> + '_>;
-        #[cfg(not(feature = "lbuffer"))]
-        return scan;
+        iter_window_bits((self, 0, self.len()), true)
     }
 
     /// Iterator over all indices with cleared bits (nulls).
@@ -1149,20 +1002,7 @@ impl Bitmask {
     /// word costs a single comparison and each null is located through a
     /// trailing-zeros count.
     pub fn iter_cleared(&self) -> impl Iterator<Item = usize> + '_ {
-
-        // Exception case ensuring atomic consistency
-        #[cfg(feature = "lbuffer")]
-        if self.is_lbuffer_backed() {
-            return Box::new((0..self.len()).filter(move |&i| !self.get(i)))
-                as Box<dyn Iterator<Item = usize> + '_>;
-        }
-
-        let scan = iter_window_bits((self, 0, self.len()), false);
-
-        #[cfg(feature = "lbuffer")]
-        return Box::new(scan) as Box<dyn Iterator<Item = usize> + '_>;
-        #[cfg(not(feature = "lbuffer"))]
-        return scan;
+        iter_window_bits((self, 0, self.len()), false)
     }
 
     /// Set all bits to set/cleared.
@@ -1190,19 +1030,6 @@ impl Bitmask {
     /// Returns the byte at `byte_idx` with no bounds checking.
     #[inline(always)]
     pub unsafe fn get_unchecked_byte(&self, byte_idx: usize) -> u8 {
-        // Settled byte read plain; the byte being filled read atomically.
-        #[cfg(feature = "lbuffer")]
-        if let Some(view) = self.bits.lbuffer_view()
-            && let Some((base, settled, _filled, _)) = view.mask_state()
-        {
-            return if byte_idx < settled {
-                // SAFETY: byte_idx < settled, within the allocation and frozen.
-                unsafe { *base.add(byte_idx) }
-            } else {
-                // SAFETY: the byte being filled, within the allocation; read atomically.
-                unsafe { AtomicU8::from_ptr(base.add(byte_idx) as *mut u8).load(Ordering::Relaxed) }
-            };
-        }
         *unsafe { self.bits.get_unchecked(byte_idx) }
     }
 }
@@ -1257,11 +1084,6 @@ impl PartialEq for Bitmask {
         }
         let full_bytes = len / 8;
         let last_bits = len & 7;
-        #[cfg(feature = "lbuffer")]
-        if self.is_lbuffer_backed() || other.is_lbuffer_backed() {
-            return self.as_slice()[..full_bytes] == other.as_slice()[..full_bytes]
-                && (full_bytes * 8..len).all(|i| self.get(i) == other.get(i));
-        }
         let (a, b) = (self.bits.as_slice(), other.bits.as_slice());
         if last_bits != 0 {
             let mask = (1u8 << last_bits) - 1;
@@ -1929,43 +1751,6 @@ mod tests {
                         check("resize", set, &|m| m.resize(new_len, set));
                         check("push_bits", set, &|m| m.push_bits(set, new_len - len));
                     }
-                }
-            }
-        }
-    }
-
-    #[cfg(feature = "lbuffer")]
-    #[test]
-    fn equality_of_lbuffer_masks_compares_every_published_bit() {
-        use crate::LBuffer;
-
-        // Masks of `len` bits with the bit at `null` cleared.
-        let build = |len: usize, null: usize, seal: bool| {
-            let mut buf = LBuffer::<i64>::with_capacity_masked(64);
-            for i in 0..len {
-                if i == null {
-                    buf.push_null().unwrap();
-                } else {
-                    buf.push(1).unwrap();
-                }
-            }
-            if seal {
-                buf.seal();
-            }
-            (buf.as_bitmask(), buf)
-        };
-        for len in 1..=24usize {
-            for null in 0..len {
-                let mut owned = Bitmask::new_set_all(len, true);
-                owned.set(null, false);
-                for seal in [false, true] {
-                    let (mask, _writer) = build(len, null, seal);
-                    let (same, _same_writer) = build(len, null, !seal);
-                    let (other, _other_writer) = build(len, len, seal);
-                    assert!(mask == owned && owned == mask, "len {len}, null {null}");
-                    assert!(mask == same, "len {len}, null {null}");
-                    assert!(mask != other && other != owned, "len {len}, null {null}");
-                    assert_eq!(Bitmask::new(mask.bits.clone(), len), owned);
                 }
             }
         }
