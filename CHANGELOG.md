@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Masked arithmetic and bitwise kernels tail
 * Fixed `all_eq` for bitmask lengths that end just short of a full word
 * Fixed `Bitmask` equality and `resize` to ignore leftover bits past the end of the mask
+* Fixed null masks on windowed datetime and dictionary arithmetic
+* Fixed windowed decimal arithmetic, string concatenation and one-row broadcasting in `resolve_binary_arithmetic`
+* Fixed numeric `SuperArray` arithmetic to return null when either side is null
+* Fixed the row count of dictionary string arithmetic with nulls
 
 ## Breaking
 * `SharedBuffer` can no longer be iterated by value, as it included a memory copy due to the ownership lifecycle. Consider `&buffer` which iterates by reference instead.

@@ -50,7 +50,7 @@ use crate::kernels::arithmetic::std::{
     float_dense_body_std, float_masked_body_std, int_dense_body_std, int_masked_body_std,
 };
 #[cfg(feature = "datetime")]
-use crate::kernels::bitmask::merge_bitmasks_to_new;
+use crate::kernels::bitmask::merge_bitmask_windows_to_new;
 use crate::structs::variants::float::FloatArray;
 use crate::structs::variants::integer::IntegerArray;
 use crate::utils::confirm_equal_len;
@@ -441,8 +441,10 @@ macro_rules! impl_apply_datetime {
             let (rarr, roff, rlen) = rhs;
             confirm_equal_len("apply_datetime: length mismatch", llen, rlen)?;
 
-            let out_mask =
-                merge_bitmasks_to_new(larr.null_mask.as_ref(), rarr.null_mask.as_ref(), llen);
+            let out_mask = merge_bitmask_windows_to_new(
+                larr.null_mask.as_ref().map(|m| (m, loff, llen)),
+                rarr.null_mask.as_ref().map(|m| (m, roff, rlen)),
+            );
             let ldata = &larr.data[loff..loff + llen];
             let rdata = &rarr.data[roff..roff + rlen];
 

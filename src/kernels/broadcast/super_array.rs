@@ -21,6 +21,7 @@ use crate::enums::error::KernelError;
 use crate::enums::error::MinarrowError;
 #[cfg(feature = "chunked")]
 use crate::enums::operators::ArithmeticOperator;
+use crate::kernels::bitmask::merge_bitmask_windows_to_new;
 use crate::kernels::broadcast::array::{broadcast_array_add, broadcast_array_to_table};
 use crate::kernels::broadcast::broadcast_value;
 use crate::kernels::routing::arithmetic::resolve_binary_arithmetic;
@@ -49,20 +50,11 @@ pub fn broadcast_super_array_add(
             )));
         }
         let mask = match null_mask_override {
-            None => {
-                let lhs_null_mask = lhs_chunk.null_mask_view();
-                let rhs_null_mask = rhs_chunk.null_mask_view();
-                let masks = (lhs_null_mask, rhs_null_mask);
-                let common_mask: Option<Arc<Bitmask>> = match masks {
-                    (None, None) => None,
-                    (None, Some(rhs_bm)) => Some(Arc::new(rhs_bm.bitmask.clone())),
-                    (Some(lhs_bm), None) => Some(Arc::new(lhs_bm.bitmask.clone())),
-                    (Some(lhs_bm), Some(rhs_bm)) => {
-                        Some(lhs_bm.bitmask.union(rhs_bm.bitmask).into())
-                    }
-                };
-                common_mask
-            }
+            None => merge_bitmask_windows_to_new(
+                lhs_chunk.array.null_mask().map(|m| (m, lhs_chunk.offset, len_lhs)),
+                rhs_chunk.array.null_mask().map(|m| (m, rhs_chunk.offset, len_rhs)),
+            )
+            .map(Arc::new),
             Some(ref m) => Some(m.clone()),
         };
         let arr_res = broadcast_array_add(lhs_chunk.clone(), rhs_chunk.clone(), mask.as_deref());
@@ -219,20 +211,11 @@ pub fn route_super_array_broadcast(
 
         // Produce a common null mask
         let mask = match null_mask_override {
-            None => {
-                let lhs_null_mask = lhs_chunk.null_mask_view();
-                let rhs_null_mask = rhs_chunk.null_mask_view();
-                let masks = (lhs_null_mask, rhs_null_mask);
-                let common_mask: Option<Arc<Bitmask>> = match masks {
-                    (None, None) => None,
-                    (None, Some(rhs_bm)) => Some(Arc::new(rhs_bm.bitmask.clone())),
-                    (Some(lhs_bm), None) => Some(Arc::new(lhs_bm.bitmask.clone())),
-                    (Some(lhs_bm), Some(rhs_bm)) => {
-                        Some(lhs_bm.bitmask.union(rhs_bm.bitmask).into())
-                    }
-                };
-                common_mask
-            }
+            None => merge_bitmask_windows_to_new(
+                lhs_chunk.array.null_mask().map(|m| (m, lhs_chunk.offset, len_lhs)),
+                rhs_chunk.array.null_mask().map(|m| (m, rhs_chunk.offset, len_rhs)),
+            )
+            .map(Arc::new),
             Some(ref m) => Some(m.clone()),
         };
 
@@ -774,6 +757,62 @@ mod tests {
             assert_eq!(arr.data.as_slice(), &[90, 180, 270]);
         } else {
             panic!("Expected Int32 array");
+        }
+    }
+
+    /// A row is null where either side is null, for whole chunks and for windows
+    /// at equal and different offsets.
+    #[test]
+    fn test_super_array_nulls_from_either_side() {
+        use crate::{Vec64, arr_i32_opt, fa_i32_opt};
+
+        let op = ArithmeticOperator::Add;
+        let l = SuperArray::from_chunks(vec![
+            fa_i32_opt!("test", None::<i32>, Some(1), Some(2)),
+            fa_i32_opt!("test", Some(3), Some(4), None::<i32>),
+        ]);
+        let r = SuperArray::from_chunks(vec![
+            fa_i32_opt!("test", Some(0), None::<i32>, Some(2)),
+            fa_i32_opt!("test", None::<i32>, Some(4), Some(5)),
+        ]);
+        let expected = [
+            arr_i32_opt!(None::<i32>, None::<i32>, Some(4)),
+            arr_i32_opt!(None::<i32>, Some(8), None::<i32>),
+        ];
+        let added = broadcast_super_array_add(l.clone(), r.clone(), None).unwrap();
+        assert_eq!(added.chunks(), expected);
+        let added = route_super_array_broadcast(op, l, r, None).unwrap();
+        assert_eq!(added.chunks(), expected);
+
+        let l0 = (0..80).map(|i| (i % 3 != 0).then_some(i)).collect::<Vec64<_>>();
+        let l1 = (80..160).map(|i| (i % 3 != 0).then_some(i)).collect::<Vec64<_>>();
+        let r0 = (0..80).map(|i| (i % 5 != 0).then_some(i)).collect::<Vec64<_>>();
+        let r1 = (80..160).map(|i| (i % 5 != 0).then_some(i)).collect::<Vec64<_>>();
+        let l = SuperArray::from_chunks(vec![
+            fa_i32_opt!("test", @vec64 l0),
+            fa_i32_opt!("test", @vec64 l1),
+        ]);
+        let r = SuperArray::from_chunks(vec![
+            fa_i32_opt!("test", @vec64 r0),
+            fa_i32_opt!("test", @vec64 r1),
+        ]);
+        for (loff, roff, len) in [(5, 5, 140), (3, 3, 70), (2, 11, 66)] {
+            let (lw, rw) = (l.slice(loff, len), r.slice(roff, len));
+            for added in [
+                broadcast_super_array_add(lw.clone(), rw.clone(), None).unwrap(),
+                route_super_array_broadcast(op, lw, rw, None).unwrap(),
+            ] {
+                let mut row = 0;
+                for chunk in added.chunks() {
+                    let expected = (row..row + chunk.len())
+                        .map(|i| ((loff + i) as i32, (roff + i) as i32))
+                        .map(|(a, b)| (a % 3 != 0 && b % 5 != 0).then_some(a + b))
+                        .collect::<Vec64<_>>();
+                    assert_eq!(*chunk, arr_i32_opt!(expected), "offsets {loff} {roff}, row {row}");
+                    row += chunk.len();
+                }
+                assert_eq!(row, len);
+            }
         }
     }
 }

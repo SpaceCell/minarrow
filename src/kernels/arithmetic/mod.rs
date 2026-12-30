@@ -817,4 +817,54 @@ mod tests {
             assert_eq!(v, 1024);
         }
     }
+
+    /// Datetime windows read the null masks of their own rows.
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn datetime_window_null_masks() {
+        use crate::kernels::arithmetic::dispatch::apply_datetime_i32;
+        use crate::{arr_dt32, arr_dt32_opt, arr_dt64, arr_dt64_opt};
+
+        // Date32: the last two rows of four, with a null in the last row.
+        let a = arr_dt32_opt![Dt::Date32; Some(1), Some(2), Some(3), None::<i32>].dt().dt32();
+        let out = apply_datetime_i32((&a, 2, 2), (&a, 2, 2), ArithmeticOperator::Add).unwrap();
+        assert_eq!((out.get(0), out.get(1)), (Some(6), None));
+
+        let l = (0..150).map(|i| (i % 3 != 0).then_some(i + 1)).collect::<Vec64<_>>();
+        let r = (0..150).map(|i| (i % 5 != 0).then_some(i + 1)).collect::<Vec64<_>>();
+        let l = arr_dt32_opt![Dt::Date32; l].dt().dt32();
+        let r = arr_dt32_opt![Dt::Date32; r].dt().dt32();
+        let dense = arr_dt32![Dt::Date32; (1..=150).collect::<Vec64<_>>()].dt().dt32();
+        for (loff, roff, len) in [(0, 0, 150), (5, 5, 70), (3, 17, 130), (64, 1, 64)] {
+            for rhs in [&r, &dense] {
+                let (lc, rc) = (l.slice_clone(loff, len), rhs.slice_clone(roff, len));
+                for op in [ArithmeticOperator::Add, ArithmeticOperator::Subtract] {
+                    let window = apply_datetime_i32((&l, loff, len), (rhs, roff, len), op).unwrap();
+                    let copied = apply_datetime_i32((&lc, 0, len), (&rc, 0, len), op).unwrap();
+                    assert_eq!(window, copied, "{op:?}, offsets {loff} {roff}, len {len}");
+                }
+            }
+        }
+
+        // Date64: the last two rows of four, with a null in the last row.
+        let a = arr_dt64_opt![Dt::Date64; Some(1), Some(2), Some(3), None::<i64>].dt().dt64();
+        let out = apply_datetime_i64((&a, 2, 2), (&a, 2, 2), ArithmeticOperator::Add).unwrap();
+        assert_eq!((out.get(0), out.get(1)), (Some(6), None));
+
+        let l = (0..150).map(|i| (i % 3 != 0).then_some(i + 1)).collect::<Vec64<_>>();
+        let r = (0..150).map(|i| (i % 5 != 0).then_some(i + 1)).collect::<Vec64<_>>();
+        let l = arr_dt64_opt![Dt::Date64; l].dt().dt64();
+        let r = arr_dt64_opt![Dt::Date64; r].dt().dt64();
+        let dense = arr_dt64![Dt::Date64; (1..=150).collect::<Vec64<_>>()].dt().dt64();
+        for (loff, roff, len) in [(0, 0, 150), (5, 5, 70), (3, 17, 130), (64, 1, 64)] {
+            for rhs in [&r, &dense] {
+                let (lc, rc) = (l.slice_clone(loff, len), rhs.slice_clone(roff, len));
+                for op in [ArithmeticOperator::Add, ArithmeticOperator::Subtract] {
+                    let window = apply_datetime_i64((&l, loff, len), (rhs, roff, len), op).unwrap();
+                    let copied = apply_datetime_i64((&lc, 0, len), (&rc, 0, len), op).unwrap();
+                    assert_eq!(window, copied, "{op:?}, offsets {loff} {roff}, len {len}");
+                }
+            }
+        }
+    }
 }

@@ -19,9 +19,10 @@
 //! result-precision computation are handled here so the caller passes
 //! `DecimalArray` pairs and receives a correctly-typed `DecimalArray` result.
 
+use crate::aliases::DecimalAVT;
 use crate::enums::error::KernelError;
 use crate::enums::operators::ArithmeticOperator;
-use crate::kernels::bitmask::merge_bitmasks_to_new;
+use crate::kernels::bitmask::merge_bitmask_windows_to_new;
 use crate::traits::type_unions::Integer;
 use crate::{Bitmask, DecimalArray, MaskedArray, Vec64};
 
@@ -61,19 +62,27 @@ pub fn decimal_binary<T: Integer + 'static>(
     rhs: &DecimalArray<T>,
     op: ArithmeticOperator,
 ) -> Result<DecimalArray<T>, KernelError> {
-    let len = lhs.len();
-    if len != rhs.len() {
+    decimal_binary_window((lhs, 0, lhs.len()), (rhs, 0, rhs.len()), op)
+}
+
+/// Windowed variant of [`decimal_binary`].
+pub(crate) fn decimal_binary_window<T: Integer + 'static>(
+    lhs: DecimalAVT<T>,
+    rhs: DecimalAVT<T>,
+    op: ArithmeticOperator,
+) -> Result<DecimalArray<T>, KernelError> {
+    let (lhs, lhs_offset, len) = lhs;
+    let (rhs, rhs_offset, rhs_len) = rhs;
+    if len != rhs_len {
         return Err(KernelError::LengthMismatch(format!(
             "decimal_binary: lhs {} vs rhs {}",
-            len,
-            rhs.len()
+            len, rhs_len
         )));
     }
 
-    let merged_mask = merge_bitmasks_to_new(
-        lhs.null_mask.as_ref(),
-        rhs.null_mask.as_ref(),
-        len,
+    let merged_mask = merge_bitmask_windows_to_new(
+        lhs.null_mask.as_ref().map(|m| (m, lhs_offset, len)),
+        rhs.null_mask.as_ref().map(|m| (m, rhs_offset, len)),
     );
 
     // Division and remainder mark zero divisors null, which requires an output
@@ -92,9 +101,9 @@ pub fn decimal_binary<T: Integer + 'static>(
     unsafe { out.set_len(len) };
 
     let (precision, scale) = decimal_binary_into(
-        lhs.data.as_slice(),
+        &lhs.data.as_slice()[lhs_offset..lhs_offset + len],
         (lhs.precision, lhs.scale),
-        rhs.data.as_slice(),
+        &rhs.data.as_slice()[rhs_offset..rhs_offset + len],
         (rhs.precision, rhs.scale),
         op,
         merged_mask.as_ref(),
