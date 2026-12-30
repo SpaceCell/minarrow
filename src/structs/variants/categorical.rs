@@ -1163,8 +1163,8 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
             }
         }
 
-        // Copy and remap other's data. Null rows may contain codes outside the dictionary,
-        // which are clamped to a placeholder entry at the end of the map.
+        // Copy and remap other's data. Null rows may contain codes outside the dictionary.
+        // These are clamped to the last position in the map, which is set to code 0.
         index_map.push(T::from_usize(0));
         let last = index_map.len() - 1;
         let inserted = &mut self.data.as_mut_slice()[index..index + other_len];
@@ -1658,8 +1658,8 @@ impl<T: Integer> Concatenate for CategoricalArray<T> {
                     let code = self.dictionary.add_cat(other_value)?;
                     remap.push(code);
                 }
-                // Null rows may contain codes outside the dictionary, which are clamped
-                // to a placeholder entry at the end of the map.
+                // Null rows may contain codes outside the dictionary. These are clamped to the
+                // last position in the map, which is set to code 0.
                 remap.push(T::from_usize(0));
                 let last = remap.len() - 1;
                 for &other_code in other.data.iter() {
@@ -1682,8 +1682,8 @@ impl<T: Integer> Concatenate for CategoricalArray<T> {
             for other_value in other.unique_values.iter() {
                 remap.push(add_category(&mut self.unique_values, other_value));
             }
-            // Null rows may contain codes outside the dictionary, which are clamped
-            // to a placeholder entry at the end of the map.
+            // Null rows may contain codes outside the dictionary. These are clamped to the
+            // last position in the map, which is set to code 0.
             remap.push(T::from_usize(0));
             let last = remap.len() - 1;
             for &other_code in other.data.iter() {
