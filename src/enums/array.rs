@@ -8332,7 +8332,12 @@ mod bool_word_level_tests {
         m
     }
 
-    const LENGTHS: [usize; 12] = [0, 1, 7, 8, 63, 64, 65, 127, 128, 129, 1000, 4097];
+    // Miri runs use the lengths on either side of the byte and word boundaries.
+    const LENGTHS: &[usize] = if cfg!(miri) {
+        &[0, 1, 7, 8, 63, 64, 65, 129]
+    } else {
+        &[0, 1, 7, 8, 63, 64, 65, 127, 128, 129, 1000, 4097]
+    };
 
     /// The null mask options for one length: none, random masks at several
     /// densities, and a mask longer than the data.
@@ -8425,7 +8430,7 @@ mod bool_word_level_tests {
     #[test]
     fn numeric_bool_matches_reference() {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-        for &len in &LENGTHS {
+        for &len in LENGTHS {
             for (k, array) in arrays(&mut rng, len).iter().enumerate() {
                 let new = array.bool();
                 let old = bool_reference(array);
@@ -8455,7 +8460,7 @@ mod bool_word_level_tests {
 
     #[test]
     fn numeric_bool_large_completes_within_bound() {
-        let len = 1usize << 25;
+        let len = if cfg!(miri) { 1usize << 12 } else { 1usize << 25 };
         let mut mask = Bitmask::new_set_all(len, true);
         mask.set(7, false);
         let array = Array::NumericArray(NumericArray::Int64(Arc::new(IntegerArray {

@@ -124,12 +124,17 @@ jobs:
           pip install pytest pyarrow numpy
           python -m pytest minarrow-py/tests/ -v
 
+  # Run the Rust library tests under Miri and AddressSanitizer.
+  memory-safety:
+    name: Memory safety
+    uses: ./.github/workflows/memory-safety.yaml
+
   # Manual run -> TestPyPI
   publish-testpypi:
     name: Publish to TestPyPI
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    needs: [linux, macos, windows, sdist, audit, test]
+    needs: [linux, macos, windows, sdist, audit, test, memory-safety]
     environment:
       name: testpypi
       url: https://test.pypi.org/project/minarrow/
@@ -151,7 +156,7 @@ jobs:
     name: Publish to PyPI
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
-    needs: [linux, macos, windows, sdist, audit, test]
+    needs: [linux, macos, windows, sdist, audit, test, memory-safety]
     environment:
       name: pypi
       url: https://pypi.org/project/minarrow/

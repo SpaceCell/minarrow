@@ -3702,7 +3702,7 @@ mod tests {
 
     #[test]
     fn test_contains_str_matches_row_loop() {
-        let rows = generated_rows(40_000);
+        let rows = generated_rows(if cfg!(miri) { 200 } else { 40_000 });
         let refs: Vec<&str> = rows.iter().map(|s| s.as_str()).collect();
         let mut a = str_array::<u32>(&refs);
         let nulls: Vec<bool> = (0..refs.len()).map(|i| i % 7 != 3).collect();
@@ -3729,9 +3729,14 @@ mod tests {
 
     #[test]
     fn test_contains_str_case_insensitive_ascii_blocks() {
-        // Rows span several fold blocks of ASCII text.
-        let rows: Vec<String> = (0..60_000)
-            .map(|i| format!("{} Item-{}", ["North", "SOUTH", "east"][i % 3], i * 7))
+        // Rows span several fold blocks of ASCII text. Miri runs use fewer,
+        // longer rows that still extend past the first block.
+        let (n_rows, padding) = if cfg!(miri) { (80, 1_000) } else { (60_000, 0) };
+        let rows: Vec<String> = (0..n_rows)
+            .map(|i| {
+                let region = ["North", "SOUTH", "east"][i % 3];
+                format!("{region} Item-{}{}", i * 7, ".".repeat(padding))
+            })
             .collect();
         let refs: Vec<&str> = rows.iter().map(|s| s.as_str()).collect();
         let mut a = str_array::<u32>(&refs);
@@ -3810,7 +3815,7 @@ mod tests {
 
     #[test]
     fn test_contains_dict_matches_row_loop() {
-        let rows = generated_rows(5_000);
+        let rows = generated_rows(if cfg!(miri) { 100 } else { 5_000 });
         let refs: Vec<&str> = rows.iter().map(|s| s.as_str()).collect();
         let mut a = dict_array::<u32>(&refs);
         let nulls: Vec<bool> = (0..refs.len()).map(|i| i % 5 != 1).collect();

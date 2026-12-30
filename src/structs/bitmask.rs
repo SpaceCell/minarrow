@@ -2126,9 +2126,12 @@ mod word_level_tests {
         m
     }
 
-    const LENGTHS: [usize; 16] = [
-        0, 1, 7, 8, 9, 63, 64, 65, 71, 127, 128, 129, 200, 513, 1000, 4097,
-    ];
+    // Miri runs use the lengths on either side of the byte and word boundaries.
+    const LENGTHS: &[usize] = if cfg!(miri) {
+        &[0, 1, 7, 8, 9, 63, 64, 65, 129]
+    } else {
+        &[0, 1, 7, 8, 9, 63, 64, 65, 71, 127, 128, 129, 200, 513, 1000, 4097]
+    };
     const DENSITIES: [u64; 5] = [0, 5, 50, 95, 100];
 
     fn assert_identical(new: &Bitmask, old: &Bitmask, context: &str) {
@@ -2143,7 +2146,7 @@ mod word_level_tests {
     #[test]
     fn slice_clone_matches_reference() {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-        for &src_len in &LENGTHS {
+        for &src_len in LENGTHS {
             for &density in &DENSITIES {
                 let m = random_mask(&mut rng, src_len, density);
                 let mut cases: Vec<(usize, usize)> = Vec::new();
@@ -2177,7 +2180,7 @@ mod word_level_tests {
     #[test]
     fn slice_clone_matches_reference_over_oversized_buffer() {
         let mut rng = Rng(0xD1B5_4A32_D192_ED03);
-        for &len in &LENGTHS {
+        for &len in LENGTHS {
             let n_bytes = (len + 7) / 8 + 16;
             let bytes: Vec<u8> = (0..n_bytes).map(|_| rng.next() as u8).collect();
             let m = Bitmask::new(Vec64::from_slice(&bytes), len);
@@ -2201,9 +2204,9 @@ mod word_level_tests {
     #[test]
     fn extend_from_slice_matches_reference() {
         let mut rng = Rng(0x2545_F491_4F6C_DD1D);
-        for &dst_len in &LENGTHS {
+        for &dst_len in LENGTHS {
             for &density in &DENSITIES {
-                for &len in &LENGTHS {
+                for &len in LENGTHS {
                     let base = random_mask(&mut rng, dst_len, density);
                     let n_src = (len + 7) / 8 + (rng.below(3));
                     let src: Vec<u8> = (0..n_src).map(|_| rng.next() as u8).collect();
@@ -2228,8 +2231,8 @@ mod word_level_tests {
     #[test]
     fn extend_from_slice_matches_reference_over_unmasked_destination() {
         let mut rng = Rng(0xA076_1D64_78BD_642F);
-        for &dst_len in &LENGTHS {
-            for &len in &LENGTHS {
+        for &dst_len in LENGTHS {
+            for &len in LENGTHS {
                 let n_bytes = (dst_len + 7) / 8;
                 let bytes: Vec<u8> = (0..n_bytes).map(|_| rng.next() as u8 | 0x80).collect();
                 let base = Bitmask::new(Vec64::from_slice(&bytes), dst_len);
@@ -2259,7 +2262,7 @@ mod word_level_tests {
     #[test]
     fn extend_from_bitmask_range_matches_reference() {
         let mut rng = Rng(0xE703_7ED1_A0B4_28DB);
-        for &src_len in &LENGTHS {
+        for &src_len in LENGTHS {
             for &density in &DENSITIES {
                 let other = random_mask(&mut rng, src_len, density);
                 for &dst_len in &[0usize, 1, 5, 8, 13, 64, 67] {
@@ -2289,7 +2292,7 @@ mod word_level_tests {
     #[test]
     fn extend_from_bitmask_matches_bit_by_bit_append() {
         let mut rng = Rng(0x5D1C_93A7_2F64_B0E9);
-        for &src_len in &LENGTHS {
+        for &src_len in LENGTHS {
             for &density in &DENSITIES {
                 let other = random_mask(&mut rng, src_len, density);
                 for &dst_len in &[0usize, 1, 5, 8, 13, 64, 67] {
@@ -2326,7 +2329,7 @@ mod word_level_tests {
 
     #[test]
     fn slice_clone_large_unaligned_completes_within_bound() {
-        let len = 1usize << 28;
+        let len = if cfg!(miri) { 1usize << 12 } else { 1usize << 28 };
         let m = Bitmask::new_set_all(len, true);
         let start = Instant::now();
         let out = m.slice_clone(3, len - 3);
@@ -2336,7 +2339,7 @@ mod word_level_tests {
 
     #[test]
     fn extend_from_slice_large_unaligned_completes_within_bound() {
-        let len = 1usize << 28;
+        let len = if cfg!(miri) { 1usize << 12 } else { 1usize << 28 };
         let src = vec![0xA5u8; len / 8];
         let mut m = Bitmask::new_set_all(3, true);
         let start = Instant::now();

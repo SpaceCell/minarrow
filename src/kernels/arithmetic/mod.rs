@@ -413,7 +413,16 @@ mod tests {
                         .as_slice()
                         .iter()
                         .zip(expected.iter())
-                        .all(|(a, b)| (*a - *b).abs() < $eps)
+                        .all(|(a, b)| {
+                            // Miri varies the precision of `exp` and `ln`, which
+                            // requires a tolerance relative to the result.
+                            let eps = if cfg!(miri) {
+                                80.0 * <$ty>::EPSILON * b.abs()
+                            } else {
+                                $eps
+                            };
+                            (*a - *b).abs() < eps
+                        })
                 );
 
                 // Division by zero for floats yields Inf/NaN, never panics
@@ -475,6 +484,12 @@ mod tests {
         assert_float(&out, &[4.5, 0.0, 18.5], Some(&[true, false, true]));
     }
 
+    /// Mask lengths checked under Miri, covering the ends of bytes, SIMD lanes
+    /// and 64-bit mask words. Other test runs check every length.
+    const MIRI_MASK_LENGTHS: [usize; 18] = [
+        1, 3, 4, 5, 7, 8, 9, 16, 17, 31, 32, 33, 57, 63, 64, 65, 128, 130,
+    ];
+
     /// Masked kernels given an all-set mask must match a scalar reference, here 
     /// performed at every length up to 256, including the lengths that end 57 to 63 rows into a
     /// 64-bit mask word. The inputs are small multiples of 0.5, which ensure the
@@ -486,7 +501,7 @@ mod tests {
         // Floats compare by bit pattern, with every NaN equal to every NaN.
         let same_f64 = |x: f64, y: f64| x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan());
         let same_f32 = |x: f32, y: f32| x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan());
-        for len in 0..=256usize {
+        for len in (0..=256usize).filter(|len| !cfg!(miri) || MIRI_MASK_LENGTHS.contains(len)) {
             let mask = Bitmask::new_set_all(len, true);
             let a: Vec64<f64> = (0..len).map(|i| i as f64 * 1.5 - 40.0).collect();
             let b: Vec64<f64> = (0..len).map(|i| (i % 7) as f64 - 3.0).collect();
@@ -551,7 +566,7 @@ mod tests {
     #[test]
     fn mask_lengths_int_matches_scalar_reference() {
         use ArithmeticOperator::{Add, FloorDiv, Power, Remainder};
-        for len in 1..=130usize {
+        for len in (1..=130usize).filter(|len| !cfg!(miri) || MIRI_MASK_LENGTHS.contains(len)) {
             let x: Vec64<i64> = (0..len).map(|i| i as i64 * 37 - 500).collect();
             let y: Vec64<i64> = (0..len).map(|i| (i % 5) as i64 - 1).collect();
             for nulls in [false, true] {
@@ -598,7 +613,7 @@ mod tests {
     /// 1 to 130, with and without nulls.
     #[test]
     fn mask_lengths_float_matches_scalar_reference() {
-        for len in 1..=130usize {
+        for len in (1..=130usize).filter(|len| !cfg!(miri) || MIRI_MASK_LENGTHS.contains(len)) {
             let a: Vec64<f64> = (0..len).map(|i| i as f64 * 1.5 - 40.0).collect();
             let b: Vec64<f64> = (0..len).map(|i| (i % 7) as f64 - 3.0).collect();
             let a32: Vec64<f32> = a.iter().map(|&v| v as f32).collect();
@@ -624,7 +639,7 @@ mod tests {
     /// length from 1 to 130, with and without nulls.
     #[test]
     fn mask_lengths_fma_matches_scalar_reference() {
-        for len in 1..=130usize {
+        for len in (1..=130usize).filter(|len| !cfg!(miri) || MIRI_MASK_LENGTHS.contains(len)) {
             let a: Vec64<f64> = (0..len).map(|i| i as f64 * 1.5 - 40.0).collect();
             let b: Vec64<f64> = (0..len).map(|i| (i % 7) as f64 - 3.0).collect();
             let c: Vec64<f64> = (0..len).map(|i| (i % 13) as f64 * 0.5).collect();

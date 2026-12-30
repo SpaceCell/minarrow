@@ -417,26 +417,39 @@ mod tests {
 
     /// Window offsets for the offset sweeps. They cover bit positions within a
     /// byte and within a word, whole-word offsets, and offsets that start
-    /// several words into the mask.
-    pub(super) const SWEEP_OFFSETS: [usize; 13] = [0, 1, 2, 3, 7, 8, 13, 63, 64, 65, 67, 512, 515];
+    /// several words into the mask. Miri runs use an aligned offset, one
+    /// inside a byte, and one past the first word.
+    pub(super) const SWEEP_OFFSETS: &[usize] = if cfg!(miri) {
+        &[0, 3, 64]
+    } else {
+        &[0, 1, 2, 3, 7, 8, 13, 63, 64, 65, 67, 512, 515]
+    };
 
     /// Window lengths for the offset sweeps at a SIMD width of `lanes` words.
     /// The two longest lengths span one and three whole vectors plus a partial
-    /// word.
-    pub(super) fn sweep_lengths(lanes: usize) -> [usize; 10] {
+    /// word. Miri runs use a subset that keeps the word boundary and one whole
+    /// vector plus a partial word.
+    pub(super) fn sweep_lengths(lanes: usize) -> Vec<usize> {
         // Bits in one vector of `lanes` words.
         let v = 64 * lanes;
-        [1, 57, 61, 63, 64, 65, 130, 200, v + 37, 3 * v + 37]
+        if cfg!(miri) {
+            vec![1, 63, 64, 65, v + 37]
+        } else {
+            vec![1, 57, 61, 63, 64, 65, 130, 200, v + 37, 3 * v + 37]
+        }
     }
 
     /// Sweep offsets for windows of `len` bits, each paired with the length of
     /// the mask that contains the window. Every offset appears twice, once in a
     /// mask that ends with the window and once in a mask that extends one whole
-    /// vector and a partial word past it.
+    /// vector and a partial word past it. Miri runs use only the masks that end
+    /// with the window, where a read past the window is out of bounds.
     pub(super) fn sweep_windows(len: usize, lanes: usize) -> impl Iterator<Item = (usize, usize)> {
         SWEEP_OFFSETS
-            .into_iter()
+            .iter()
+            .copied()
             .flat_map(move |off| [(off, off + len), (off, off + len + 64 * lanes + 13)])
+            .filter(move |&(off, n)| !cfg!(miri) || n == off + len)
     }
 
     /// Mask of `n` bits with bit `i` set when `i % a == 0 || i % b == 1`. The
@@ -455,25 +468,32 @@ mod tests {
     /// Checks a binary `_into` kernel against a bit-by-bit `Bitmask::get`
     /// reference, over every pair of sweep offsets, the sweep lengths and
     /// output offsets 0, 8 and 64. Output bits outside the window keep their
-    /// prior values.
+    /// prior values. Miri runs check one operator and two output offsets.
     pub(super) fn sweep_binop_into(
         lanes: usize,
         kernel: impl Fn(&mut Bitmask, usize, BitmaskVT<'_>, BitmaskVT<'_>, LogicalOperator),
     ) {
-        let ops = [
-            LogicalOperator::And,
-            LogicalOperator::Or,
-            LogicalOperator::Xor,
-        ];
+        let (ops, out_offs): (&[LogicalOperator], &[usize]) = if cfg!(miri) {
+            (&[LogicalOperator::Xor], &[0, 8])
+        } else {
+            (
+                &[
+                    LogicalOperator::And,
+                    LogicalOperator::Or,
+                    LogicalOperator::Xor,
+                ],
+                &[0, 8, 64],
+            )
+        };
         for len in sweep_lengths(lanes) {
-            for out_off in [0usize, 8, 64] {
+            for &out_off in out_offs {
                 let out_n = out_off + len + 70;
                 let before = sweep_mask(out_n, 4, 9);
                 for (lhs_off, lhs_n) in sweep_windows(len, lanes) {
                     let lhs = sweep_mask(lhs_n, 3, 7);
                     for (rhs_off, rhs_n) in sweep_windows(len, lanes) {
                         let rhs = sweep_mask(rhs_n, 5, 11);
-                        for op in ops {
+                        for &op in ops {
                             let mut out = before.clone();
                             let lhs_window = (&lhs, lhs_off, len);
                             let rhs_window = (&rhs, rhs_off, len);
@@ -556,22 +576,32 @@ mod tests {
 
     /// Mask lengths for the all-bits checks at a SIMD width of `lanes` words.
     /// Every length up to 256 is covered, together with the lengths around the
-    /// end of one and two whole vectors.
+    /// end of one and two whole vectors. Miri runs use the lengths on either
+    /// side of the byte, word and vector boundaries.
     pub(super) fn all_bits_lengths(lanes: usize) -> impl Iterator<Item = usize> {
         // Bits in one vector of `lanes` words.
         let v = 64 * lanes;
         (0..=256)
             .chain(v - 8..=v + 64)
             .chain(2 * v + 56..=2 * v + 64)
+            .filter(move |&len| {
+                let boundaries = [0, 1, 7, 8, 9, 57, 63, 64, 65, v, v + 57];
+                !cfg!(miri) || boundaries.contains(&len)
+            })
     }
 
     /// Bit positions flipped in the all-bits checks of a mask of `len` bits.
     /// Every position is flipped in masks of up to 256 bits. Longer masks have
     /// their first word, final two words, and the first and last bit of every
-    /// other word flipped.
+    /// other word flipped. Miri runs flip the bits on either side of the first
+    /// word boundary, and the first and last bit of the mask.
     pub(super) fn all_bits_flips(len: usize) -> impl Iterator<Item = usize> {
         (0..len).filter(move |&p| {
-            len <= 256 || p < 64 || p + 128 >= len || p % 64 == 0 || p % 64 == 63
+            if cfg!(miri) {
+                [0, 63, 64, len - 1].contains(&p)
+            } else {
+                len <= 256 || p < 64 || p + 128 >= len || p % 64 == 0 || p % 64 == 63
+            }
         })
     }
 
@@ -619,7 +649,12 @@ mod tests {
 
                 // Windows at offsets inside a byte, copied from masks that hold
                 // the opposite value outside the window.
-                for off in [1usize, 3, 5, 11, 19, 63, 67] {
+                let offsets: &[usize] = if cfg!(miri) {
+                    &[67]
+                } else {
+                    &[1, 3, 5, 11, 19, 63, 67]
+                };
+                for &off in offsets {
                     let mut src = Bitmask::new_set_all(off + len + 13, !value);
                     for i in off..off + len {
                         src.set(i, value);
@@ -633,7 +668,12 @@ mod tests {
 
     /// Window offsets for the `in_mask` sweeps. They cover bit positions within
     /// a byte, byte offsets that are not whole words, and whole-word offsets.
-    const IN_MASK_OFFSETS: [usize; 10] = [0, 1, 3, 5, 8, 11, 19, 63, 64, 67];
+    /// Miri runs use one offset inside a byte of the second word.
+    const IN_MASK_OFFSETS: &[usize] = if cfg!(miri) {
+        &[67]
+    } else {
+        &[0, 1, 3, 5, 8, 11, 19, 63, 64, 67]
+    };
 
     /// Rhs masks for the `in_mask` sweeps at window length `len`, each paired
     /// with its window offset and a case description.
@@ -642,13 +682,14 @@ mod tests {
     /// last bit flipped, and the bits outside the window hold the opposite
     /// value. Every offset appears twice, once in a mask that ends with the
     /// window and once in a mask that extends one whole vector and a partial
-    /// word past it.
+    /// word past it. Miri runs use only the masks that end with the window.
     fn in_mask_rhs_windows(len: usize, lanes: usize) -> Vec<(Bitmask, usize, String)> {
         let mut windows = Vec::new();
         for value in [true, false] {
             for flip in [None, Some(0), Some(len - 1)] {
-                for off in IN_MASK_OFFSETS {
-                    for n in [off + len, off + len + 64 * lanes + 13] {
+                for &off in IN_MASK_OFFSETS {
+                    let longer = (!cfg!(miri)).then_some(off + len + 64 * lanes + 13);
+                    for n in [off + len].into_iter().chain(longer) {
                         let mut rhs = Bitmask::new_set_all(n, !value);
                         for i in off..off + len {
                             rhs.set(i, value);
@@ -675,11 +716,14 @@ mod tests {
         not_in_mask: impl Fn(BitmaskVT<'_>, BitmaskVT<'_>) -> Bitmask,
     ) {
         for len in sweep_lengths(lanes).into_iter().chain([7, 8, 9, 40]) {
-            let lhs_masks = IN_MASK_OFFSETS.map(|off| sweep_mask(off + len + 70, 3, 7));
+            let lhs_masks: Vec<Bitmask> = IN_MASK_OFFSETS
+                .iter()
+                .map(|&off| sweep_mask(off + len + 70, 3, 7))
+                .collect();
             for (rhs, rhs_off, case) in in_mask_rhs_windows(len, lanes) {
                 let has_true = (rhs_off..rhs_off + len).any(|i| rhs.get(i));
                 let has_false = (rhs_off..rhs_off + len).any(|i| !rhs.get(i));
-                for (lhs_off, lhs) in IN_MASK_OFFSETS.into_iter().zip(&lhs_masks) {
+                for (&lhs_off, lhs) in IN_MASK_OFFSETS.iter().zip(&lhs_masks) {
                     let lhs_window = (lhs, lhs_off, len);
                     let rhs_window = (&rhs, rhs_off, len);
                     let ins = in_mask(lhs_window, rhs_window);

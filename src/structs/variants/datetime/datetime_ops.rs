@@ -2821,6 +2821,10 @@ mod time_zone_tests {
         (TimeUnit::Nanoseconds, 1_000_000_000),
     ];
 
+    /// Step between the table rows checked at every time unit. Miri runs check
+    /// every fifth row.
+    const ROW_STEP: usize = if cfg!(miri) { 5 } else { 1 };
+
     fn zoned(values: &[i64], tz: &str, unit: TimeUnit) -> DatetimeArray<i64> {
         DatetimeArray::<i64>::from_slice(values, Dt::Timestamp(unit, Some(tz.into())))
     }
@@ -2844,7 +2848,7 @@ mod time_zone_tests {
     #[test]
     fn test_components_read_the_wall_time_of_the_time_zone() {
         for (unit, scale) in UNITS {
-            for (tz, instant, fields, leap) in COMPONENTS {
+            for (tz, instant, fields, leap) in COMPONENTS.iter().step_by(ROW_STEP) {
                 // A fraction of a second is added for the sub-second units.
                 let value = instant * scale + scale / 4;
                 let arr = zoned(&[value], tz, unit);
@@ -2859,7 +2863,7 @@ mod time_zone_tests {
     #[test]
     fn test_truncation_writes_the_utc_value_of_the_period_start_on_the_wall_clock() {
         for (unit, scale) in UNITS {
-            for (tz, period, instant, start) in TRUNCATIONS {
+            for (tz, period, instant, start) in TRUNCATIONS.iter().step_by(ROW_STEP) {
                 let value = instant * scale + scale / 4;
                 let arr = zoned(&[value], tz, unit);
                 let truncated = arr.truncate(*period);
@@ -3147,6 +3151,8 @@ mod time_zone_tests {
     fn test_rows_of_one_array_equal_the_results_of_single_row_arrays() {
         for tz in ["Australia/Sydney", "America/New_York", "Australia/Lord_Howe", "America/Havana"] {
             // Every 20 minutes from 20 days before to 20 days after each transition of 2026.
+            // Miri runs use one row every ten days.
+            let step_by = if cfg!(miri) { 720 } else { 1 };
             let transitions: Vec<i64> = TRUNCATIONS
                 .iter()
                 .filter(|row| row.0 == tz && row.1 == "day")
@@ -3154,7 +3160,9 @@ mod time_zone_tests {
                 .collect();
             let mut values: Vec<i64> = Vec::new();
             for transition in [transitions[3], transitions[transitions.len() - 3]] {
-                values.extend((-1_440..1_440).map(|step| transition + step * 1_200));
+                values.extend(
+                    (-1_440..1_440).step_by(step_by).map(|step| transition + step * 1_200),
+                );
             }
             let reversed: Vec<i64> = values.iter().rev().copied().collect();
             let half = values.len() / 2;
