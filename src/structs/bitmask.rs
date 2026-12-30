@@ -70,7 +70,7 @@ use vec64::Vec64;
 /// assert_eq!(v.get(1), true); // corresponds to original bit 3
 /// ```
 #[repr(C, align(64))]
-#[derive(Clone, PartialEq, Default)]
+#[derive(Clone, Default)]
 pub struct Bitmask {
     pub bits: Buffer<u8>,
     /// Owned bit count.
@@ -79,10 +79,17 @@ pub struct Bitmask {
 
 impl Bitmask {
     /// Constructs a new, empty array.
+    ///
+    /// # Panics
+    /// Panics if `len` exceeds the number of bits in the buffer.
     #[inline]
     pub fn new(data: impl Into<Buffer<u8>>, len: usize) -> Self {
-        let data: Buffer<u8> = data.into();
-        Self { bits: data, len }
+        let mask = Self { bits: data.into(), len };
+        let bits = mask.bits.len() * 8;
+        #[cfg(feature = "lbuffer")]
+        let bits = mask.bits.lbuffer_view().and_then(|view| view.mask_bits()).unwrap_or(bits);
+        assert!(len <= bits, "Bitmask::new: len ({len}) > bits in the buffer ({bits})");
+        mask
     }
 
     /// Ensures all unused bits above self.len are zeroed, per Arrow spec.
@@ -674,28 +681,26 @@ impl Bitmask {
     /// Resizes mask to new_len. New bits set or cleared per `set`.
     ///
     /// Bit-correct across a partial old-byte boundary when extending: the
-    /// byte-level resize only fills *newly added* bytes, so bits in
-    /// `[old_len..next_byte_boundary)` would otherwise be untouched and stay
-    /// at the value the prior `mask_trailing_bits` left them (0). When
-    /// `set` is true those bits are flipped explicitly so the extension
-    /// honours the documented contract regardless of byte alignment.
+    /// byte-level resize only fills *newly added* bytes, and bits in
+    /// `[old_len..next_byte_boundary)` are therefore set or cleared
+    /// separately. Leftover bits past the old length are overwritten.
     pub fn resize(&mut self, new_len: usize, set: bool) {
         let old_len = self.len;
         let new_bytes = (new_len + 7) / 8;
         let fill = if set { 0xFF } else { 0 };
+        if new_len > old_len {
+            // Drop leftover bytes for the resize below to fill.
+            self.bits.truncate((old_len + 7) / 8);
+        }
         self.bits.resize(new_bytes, fill);
         self.len = new_len;
 
-        // Extension across a non-byte-aligned old_len: set=true must reach
-        // the bits in the old partial byte. For set=false the class
-        // invariant already keeps those bits at 0.
-        if set && new_len > old_len && (old_len & 7) != 0 {
-            let byte_boundary = ((old_len + 7) / 8) * 8;
-            let limit = new_len.min(byte_boundary);
-            for i in old_len..limit {
-                // SAFETY: i < limit <= new_len = self.len, byte already exists.
-                unsafe { self.set_unchecked(i, true) };
-            }
+        // Extension across a non-byte-aligned old_len must reach the bits in
+        // the old partial byte.
+        if new_len > old_len && (old_len & 7) != 0 {
+            let keep = (1u8 << (old_len & 7)) - 1;
+            let byte = &mut self.bits.as_mut_slice()[old_len / 8];
+            *byte = (*byte & keep) | (fill & !keep);
         }
 
         self.mask_trailing_bits();
@@ -1220,6 +1225,33 @@ impl Index<usize> for Bitmask {
     #[inline(always)]
     fn index(&self, index: usize) -> &Self::Output {
         if self.get(index) { &true } else { &false }
+    }
+}
+
+/// Compares the length and the bits within it. Leftover bits past the end of
+/// the mask are ignored.
+impl PartialEq for Bitmask {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        let len = self.len();
+        if len != other.len() {
+            return false;
+        }
+        let full_bytes = len / 8;
+        let last_bits = len & 7;
+        #[cfg(feature = "lbuffer")]
+        if self.is_lbuffer_backed() || other.is_lbuffer_backed() {
+            return self.as_slice()[..full_bytes] == other.as_slice()[..full_bytes]
+                && (full_bytes * 8..len).all(|i| self.get(i) == other.get(i));
+        }
+        let (a, b) = (self.bits.as_slice(), other.bits.as_slice());
+        if last_bits != 0 {
+            let mask = (1u8 << last_bits) - 1;
+            if (a[full_bytes] ^ b[full_bytes]) & mask != 0 {
+                return false;
+            }
+        }
+        a[..full_bytes] == b[..full_bytes]
     }
 }
 
@@ -1794,6 +1826,130 @@ mod tests {
         assert_eq!(mask.len(), 5);
         let bits: Vec<bool> = (0..mask.len()).map(|i| mask.get(i)).collect();
         assert_eq!(bits, vec![true, true, false, true, false]);
+    }
+
+    /// Masks of `len` bits over `bytes`, in an owned and in a shared buffer.
+    fn owned_and_shared(bytes: &[u8], len: usize) -> [Bitmask; 2] {
+        use crate::structs::shared_buffer::SharedBuffer;
+
+        let shared = SharedBuffer::from_vec64(Vec64::from_slice(bytes));
+        [
+            Bitmask::new(Vec64::from_slice(bytes), len),
+            Bitmask::new(Buffer::from_shared(shared), len),
+        ]
+    }
+
+    #[test]
+    #[should_panic(expected = "Bitmask::new: len (17) > bits in the buffer (16)")]
+    fn new_panics_when_the_length_exceeds_the_buffer() {
+        Bitmask::new(Vec64::from_slice(&[0u8, 0]), 17);
+    }
+
+    #[test]
+    fn new_accepts_larger_buffers_without_writing_to_them() {
+        use crate::structs::shared_buffer::SharedBuffer;
+
+        for len in 0..=24 {
+            for m in owned_and_shared(&[0xFF; 3], len) {
+                assert_eq!(m.len(), len);
+                assert_eq!(m.count_ones(), len);
+                assert_eq!(m.bits.as_slice(), [0xFF; 3]);
+            }
+        }
+        let shared = SharedBuffer::from_vec64(Vec64::from_slice(&[0xFFu8; 3]));
+        let m = Bitmask::new(Buffer::from_shared(shared.clone()), 5);
+        assert_eq!(m.bits.as_ptr(), shared.as_slice().as_ptr());
+        assert_eq!(Bitmask::new(Vec64::<u8>::new(), 0).len(), 0);
+    }
+
+    #[test]
+    fn equality_ignores_leftover_bits() {
+        for len in 0..=130usize {
+            let bools: Vec<bool> = (0..len).map(|i| i % 3 == 0).collect();
+            let expected = Bitmask::from_bools(&bools);
+            let mut bytes = expected.bits.as_slice().to_vec();
+            if len % 8 != 0 {
+                bytes[len / 8] |= 0xFF << (len % 8);
+            }
+            bytes.push(0xAA);
+            for m in owned_and_shared(&bytes, len) {
+                assert!(m == expected && expected == m, "len {len}");
+                assert!(m != Bitmask::new(Vec64::from_slice(&[0xFF; 17]), len + 1), "len {len}");
+                for i in (0..len).filter(|&i| i < 9 || i + 9 >= len) {
+                    let mut other = expected.clone();
+                    other.set(i, !bools[i]);
+                    assert!(m != other && other != m, "len {len}, bit {i} differs");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn growth_clears_leftover_bits() {
+        for len in 0..=17usize {
+            for new_len in [len + 1, len + 5, len + 8, 32, 42] {
+                let grown = |set: bool| {
+                    let bools: Vec<bool> = (0..new_len).map(|i| i < len || set).collect();
+                    Bitmask::from_bools(&bools)
+                };
+                for m in owned_and_shared(&[0xFF; 4], len) {
+                    let check = |name: &str, set: bool, grow: &dyn Fn(&mut Bitmask)| {
+                        let mut out = m.clone();
+                        grow(&mut out);
+                        let expected = grown(set);
+                        assert_eq!(out.len(), new_len, "{name}, {len} to {new_len}");
+                        for i in 0..new_len {
+                            assert_eq!(
+                                out.get(i),
+                                expected.get(i),
+                                "{name}, {len} to {new_len}, set {set}, bit {i}"
+                            );
+                        }
+                    };
+                    for set in [false, true] {
+                        check("resize", set, &|m| m.resize(new_len, set));
+                        check("push_bits", set, &|m| m.push_bits(set, new_len - len));
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "lbuffer")]
+    #[test]
+    fn equality_of_lbuffer_masks_compares_every_published_bit() {
+        use crate::LBuffer;
+
+        // Masks of `len` bits with the bit at `null` cleared.
+        let build = |len: usize, null: usize, seal: bool| {
+            let mut buf = LBuffer::<i64>::with_capacity_masked(64);
+            for i in 0..len {
+                if i == null {
+                    buf.push_null().unwrap();
+                } else {
+                    buf.push(1).unwrap();
+                }
+            }
+            if seal {
+                buf.seal();
+            }
+            (buf.as_bitmask(), buf)
+        };
+        for len in 1..=24usize {
+            for null in 0..len {
+                let mut owned = Bitmask::new_set_all(len, true);
+                owned.set(null, false);
+                for seal in [false, true] {
+                    let (mask, _writer) = build(len, null, seal);
+                    let (same, _same_writer) = build(len, null, !seal);
+                    let (other, _other_writer) = build(len, len, seal);
+                    assert!(mask == owned && owned == mask, "len {len}, null {null}");
+                    assert!(mask == same, "len {len}, null {null}");
+                    assert!(mask != other && other != owned, "len {len}, null {null}");
+                    assert_eq!(Bitmask::new(mask.bits.clone(), len), owned);
+                }
+            }
+        }
     }
 }
 

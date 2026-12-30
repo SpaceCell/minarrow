@@ -506,8 +506,8 @@ pub fn all_eq_mask(a: BitmaskVT<'_>, b: BitmaskVT<'_>) -> bool {
     let a_bytes = bitmask_window_bytes(am, ao, len);
     let b_bytes = bitmask_window_bytes(bm, bo, len);
     let total_bytes = a_bytes.len();
-    let full_words = total_bytes / 8;
-    let tail_bytes = total_bytes % 8;
+    let full_words = len / 64;
+    let tail_bytes = total_bytes - full_words * 8;
     let full_logical_bytes = len / 8;
     let last_bits = len & 7;
 
@@ -518,6 +518,10 @@ pub fn all_eq_mask(a: BitmaskVT<'_>, b: BitmaskVT<'_>) -> bool {
             if *ap.add(k) != *bp.add(k) {
                 return false;
             }
+        }
+        if tail_bytes == 8 {
+            let m = u64::MAX >> (64 - len % 64);
+            return (*ap.add(full_words) ^ *bp.add(full_words)) & m == 0;
         }
     }
     let base = full_words * 8;
@@ -540,9 +544,60 @@ pub fn all_eq_mask(a: BitmaskVT<'_>, b: BitmaskVT<'_>) -> bool {
 }
 
 /// Returns true if all bits differ across two slices.
+/// Empty slices return `true`.
 #[inline]
 pub fn all_ne_mask(a: BitmaskVT<'_>, b: BitmaskVT<'_>) -> bool {
-    !all_eq_mask(a, b)
+    let (am, ao, len) = a;
+    let (bm, bo, blen) = b;
+    debug_assert_eq!(len, blen);
+
+    if len == 0 {
+        return true;
+    }
+    if ao % 64 != 0 || bo % 64 != 0 {
+        panic!(
+            "all_ne_mask: offsets must be 64-bit aligned (got a: {}, b: {})",
+            ao, bo
+        );
+    }
+
+    let a_bytes = bitmask_window_bytes(am, ao, len);
+    let b_bytes = bitmask_window_bytes(bm, bo, len);
+    let total_bytes = a_bytes.len();
+    let full_words = len / 64;
+    let tail_bytes = total_bytes - full_words * 8;
+    let full_logical_bytes = len / 8;
+    let last_bits = len & 7;
+
+    unsafe {
+        let ap = a_bytes.as_ptr().cast::<u64>();
+        let bp = b_bytes.as_ptr().cast::<u64>();
+        for k in 0..full_words {
+            if *ap.add(k) != !*bp.add(k) {
+                return false;
+            }
+        }
+        if tail_bytes == 8 {
+            let m = u64::MAX >> (64 - len % 64);
+            return (*ap.add(full_words) ^ *bp.add(full_words)) & m == m;
+        }
+    }
+    let base = full_words * 8;
+    for k in 0..tail_bytes {
+        let byte_index = base + k;
+        let diff = a_bytes[byte_index] ^ b_bytes[byte_index];
+        if byte_index < full_logical_bytes {
+            if diff != 0xFF {
+                return false;
+            }
+        } else if last_bits != 0 {
+            let m = (1u8 << last_bits) - 1;
+            if diff & m != m {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Count of set `1` bits in the bitmask using native hardware popcount instructions.

@@ -798,9 +798,8 @@ where
 
 /// Tests if all corresponding bits between two bitmask windows are different.
 ///
-/// Performs bulk inequality comparison across entire bitmask windows by computing the logical
-/// complement of `all_eq_mask_simd`. Returns true only if every corresponding bit pair differs
-/// between the two input windows.
+/// Performs bulk inequality comparison across entire bitmask windows. Returns true only if every
+/// corresponding bit pair differs between the two input windows.
 ///
 /// # Type Parameters
 /// - `LANES`: Number of u64 lanes to process simultaneously for vectorised comparison
@@ -810,12 +809,74 @@ where
 /// - `b`: Second bitmask window as `(mask, offset, length)` tuple
 ///
 /// # Returns
-/// `true` if all corresponding bits are different, `false` if any bits are equal.
+/// `true` if all corresponding bits are different or the windows are empty, `false` if any bits
+/// are equal.
 #[inline]
 pub fn all_ne_mask_simd<const LANES: usize>(a: BitmaskVT<'_>, b: BitmaskVT<'_>) -> bool
 where
 {
-    !all_eq_mask_simd::<LANES>(a, b)
+    let (am, ao, len) = a;
+    let (bm, bo, blen) = b;
+    debug_assert_eq!(len, blen, "BitWindow length mismatch in all_ne_mask");
+
+    if len == 0 {
+        return true;
+    }
+
+    if ao % 64 != 0 || bo % 64 != 0 {
+        panic!(
+            "all_ne_mask_simd: offsets must be 64-bit aligned (got a: {}, b: {})",
+            ao, bo
+        );
+    }
+
+    let a_bytes = bitmask_window_bytes(am, ao, len);
+    let b_bytes = bitmask_window_bytes(bm, bo, len);
+    let total_bytes = a_bytes.len();
+    let full_words = len / 64;
+    let tail_bytes = total_bytes - full_words * 8;
+    let full_logical_bytes = len / 8;
+    let last_bits = len & 7;
+
+    unsafe {
+        let ap = a_bytes.as_ptr().cast::<u64>();
+        let bp = b_bytes.as_ptr().cast::<u64>();
+
+        let mut i = 0;
+        while i + LANES <= full_words {
+            let sa = Simd::<u64, LANES>::from_slice(std::slice::from_raw_parts(ap.add(i), LANES));
+            let sb = Simd::<u64, LANES>::from_slice(std::slice::from_raw_parts(bp.add(i), LANES));
+            if sa != !sb {
+                return false;
+            }
+            i += LANES;
+        }
+        for k in i..full_words {
+            if *ap.add(k) != !*bp.add(k) {
+                return false;
+            }
+        }
+        if tail_bytes == 8 {
+            let m = u64::MAX >> (64 - len % 64);
+            return (*ap.add(full_words) ^ *bp.add(full_words)) & m == m;
+        }
+    }
+    let base = full_words * 8;
+    for k in 0..tail_bytes {
+        let byte_index = base + k;
+        let diff = a_bytes[byte_index] ^ b_bytes[byte_index];
+        if byte_index < full_logical_bytes {
+            if diff != 0xFF {
+                return false;
+            }
+        } else if last_bits != 0 {
+            let m = (1u8 << last_bits) - 1;
+            if diff & m != m {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Vectorised equality test across entire bitmask windows with early termination.
@@ -853,12 +914,12 @@ where
 
     let a_bytes = bitmask_window_bytes(am, ao, len);
     let b_bytes = bitmask_window_bytes(bm, bo, len);
-    // Whole u64 words within the tight byte slice, then byte-by-byte
-    // for the 0..7 leftover. The partial last logical byte is masked
+    // Whole u64 words within the window, then byte-by-byte for the
+    // final partial word. The partial last logical byte is masked
     // to its valid bits so slack differences don't cause false negatives.
     let total_bytes = a_bytes.len();
-    let full_words = total_bytes / 8;
-    let tail_bytes = total_bytes % 8;
+    let full_words = len / 64;
+    let tail_bytes = total_bytes - full_words * 8;
     let full_logical_bytes = len / 8;
     let last_bits = len & 7;
 
@@ -893,6 +954,10 @@ where
                     return false;
                 }
             }
+        }
+        if tail_bytes == 8 {
+            let m = u64::MAX >> (64 - len % 64);
+            return (*ap.add(full_words) ^ *bp.add(full_words)) & m == 0;
         }
     }
     // Partial-byte tail: compare byte-by-byte, masking the partial

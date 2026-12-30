@@ -740,4 +740,66 @@ mod tests {
         use crate::kernels::bitmask::dispatch::{W8, in_mask, not_in_mask};
         sweep_in_mask(W8, in_mask, not_in_mask);
     }
+
+    /// `all_eq` compares only the bits inside the windows. Every bit past the
+    /// end of the windows differs.
+    #[test]
+    fn all_eq_ignores_bits_past_the_window() {
+        use crate::kernels::bitmask::dispatch::all_eq;
+        for len in 1..=256usize {
+            for off in [0usize, 64] {
+                let a = sweep_mask(off + len + 9, 3, 7);
+                let mut b = a.clone();
+                for i in off + len..a.len() {
+                    b.set(i, !a.get(i));
+                }
+                assert!(all_eq((&a, off, len), (&b, off, len)), "len {len}, offset {off}");
+                for p in [0, len / 2, len - 1] {
+                    let mut c = b.clone();
+                    c.set(off + p, !a.get(off + p));
+                    assert!(
+                        !all_eq((&a, off, len), (&c, off, len)),
+                        "len {len}, offset {off}, bit {p} differs"
+                    );
+                }
+            }
+        }
+    }
+
+    /// `all_ne` returns `true` only when every bit inside the windows differs.
+    /// Every bit past the end of the windows is equal.
+    #[test]
+    fn all_ne_requires_every_bit_to_differ() {
+        use crate::kernels::bitmask::dispatch::all_ne;
+        for len in 1..=256usize {
+            for off in [0usize, 64] {
+                let a = sweep_mask(off + len + 9, 3, 7);
+                let mut b = a.clone();
+                for i in off..off + len {
+                    b.set(i, !a.get(i));
+                }
+                assert!(all_ne((&a, off, len), (&b, off, len)), "len {len}, offset {off}");
+                assert!(!all_ne((&a, off, len), (&a, off, len)), "equal, len {len}");
+                for p in [0, len / 2, len - 1] {
+                    let mut c = b.clone();
+                    c.set(off + p, a.get(off + p));
+                    assert!(
+                        !all_ne((&a, off, len), (&c, off, len)),
+                        "len {len}, offset {off}, bit {p} is equal"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn all_eq_and_all_ne_of_empty_windows() {
+        use crate::kernels::bitmask::dispatch::{all_eq, all_ne};
+        let empty = Bitmask::default();
+        let (a, b) = (new_mask(8), Bitmask::new_set_all(8, true));
+        assert!(all_eq((&empty, 0, 0), (&empty, 0, 0)));
+        assert!(all_ne((&empty, 0, 0), (&empty, 0, 0)));
+        assert!(all_eq((&a, 0, 0), (&b, 0, 0)));
+        assert!(all_ne((&a, 0, 0), (&b, 0, 0)));
+    }
 }

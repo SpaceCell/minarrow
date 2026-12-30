@@ -19,9 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `ArrayV::new` and `ArrayV::new_nc` now accept any window over `Array::Null`.
 * Fixed the C data interface release for schemas, empty arrays and categorical dictionaries
 * Masked arithmetic and bitwise kernels tail
+* Fixed `all_eq` for bitmask lengths that end just short of a full word
+* Fixed `Bitmask` equality and `resize` to ignore leftover bits past the end of the mask
 
 ## Breaking
 * `SharedBuffer` can no longer be iterated by value, as it included a memory copy due to the ownership lifecycle. Consider `&buffer` which iterates by reference instead.
+* `all_ne` now returns `true` only when every bit differs, as documented
+* Added a length check to `Bitmask::new`, which panics when the length is larger than the buffer
 
 ## 0.20.0 - 2026-12-20
 
