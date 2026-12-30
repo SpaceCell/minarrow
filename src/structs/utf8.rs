@@ -44,10 +44,10 @@ use std::cmp::Ordering;
 use std::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use std::hash::{Hash, Hasher};
 use std::mem::{ManuallyDrop, offset_of};
-use std::ops::Deref;
+use std::ops::{Deref, DerefMut};
 use std::ptr::NonNull;
-use std::slice::from_raw_parts;
-use std::str::from_utf8_unchecked;
+use std::slice::{from_raw_parts, from_raw_parts_mut};
+use std::str::{from_utf8_unchecked, from_utf8_unchecked_mut};
 
 /// UTF-8 text, equivalent to a `String`.
 ///
@@ -75,6 +75,12 @@ const _: () = {
 };
 
 impl Utf8 {
+    /// Returns the text as a `&str`.
+    #[inline]
+    pub fn as_str(&self) -> &str {
+        self
+    }
+
     /// Returns a copy of the text as a `String`.
     #[inline]
     pub fn clone(&self) -> String {
@@ -141,6 +147,15 @@ impl Deref for Utf8 {
     }
 }
 
+impl DerefMut for Utf8 {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut str {
+        // SAFETY: As for `deref`. `&mut self` is the only access to the text, and
+        // the methods of `&mut str` keep it valid UTF-8 of the same length.
+        unsafe { from_utf8_unchecked_mut(from_raw_parts_mut(self.ptr.as_ptr(), self.len)) }
+    }
+}
+
 // SAFETY: `Utf8` is the only owner of its allocation, as `String` is.
 unsafe impl Send for Utf8 {}
 // SAFETY: Shared references only allow the text to be read.
@@ -192,6 +207,20 @@ impl PartialEq<Utf8> for str {
 }
 
 impl PartialEq<Utf8> for &str {
+    #[inline]
+    fn eq(&self, other: &Utf8) -> bool {
+        **self == **other
+    }
+}
+
+impl PartialEq<String> for Utf8 {
+    #[inline]
+    fn eq(&self, other: &String) -> bool {
+        **self == **other
+    }
+}
+
+impl PartialEq<Utf8> for String {
     #[inline]
     fn eq(&self, other: &Utf8) -> bool {
         **self == **other
@@ -403,6 +432,28 @@ mod tests {
         assert_eq!(sorted.get("price"), Some(&1));
         assert_eq!(sorted.get(MIXED), Some(&2));
         assert_eq!(sorted.get("volume"), None);
+    }
+
+    #[test]
+    fn test_utf8_as_str_and_string_comparison() {
+        let utf8 = Utf8::from(MIXED);
+        assert_eq!(utf8.as_str(), MIXED);
+        assert_eq!(utf8, MIXED.to_string());
+        assert_eq!(MIXED.to_string(), utf8);
+        assert_ne!(utf8, "other".to_string());
+    }
+
+    #[test]
+    fn test_utf8_edit_in_place() {
+        let mut names = vec![Utf8::from("price"), Utf8::from(MIXED), Utf8::default()];
+        let ptr = names[0].as_ptr();
+        for name in names.iter_mut() {
+            name.make_ascii_uppercase();
+        }
+        assert_eq!(names[0], "PRICE");
+        assert_eq!(names[1], MIXED.to_ascii_uppercase());
+        assert_eq!(names[2], "");
+        assert_eq!(names[0].as_ptr(), ptr);
     }
 
     #[test]
