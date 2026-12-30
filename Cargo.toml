@@ -328,20 +328,6 @@ memfd = ["dep:libc"]
 # `cast_arrow`, `cast_polars`, `memfd`, or any other FFI export.
 vmap64 = ["vec64/mmap"]
 
-# Switches `Bitmask::len` from a plain field to an `AtomicUsize`, allowing
-# the bit count to be published via Release on write and observed via
-# Acquire on read. Composes with `Storage::LBuffer`-backed buffers.
-#
-# LBuffer notably breaks Arrow invariants that a buffer does not change size after
-# being allocated, and thus one should be very careful when working in any
-# shared memory and/or FFI contexts, that would require additional sychronisation
-# primitives Minarrow does not provide. Within a single rust process, Minarrow
-# arrays backed by buffer handle it within standard rust semantics.
-#
-# Caution: lbuffer experimental feature and is not currently recommended
-# for production workloads.
-lbuffer = []
-
 default = [
     "views",
     "chunked",
@@ -461,12 +447,6 @@ required-features = ["select", "views"]
 name = "test_selection"
 path = "tests/test_selection.rs"
 required-features = ["select", "views"]
-
-# LBuffer concurrent stress test
-[[test]]
-name = "lbuffer_stress"
-path = "tests/lbuffer_stress.rs"
-required-features = ["lbuffer"]
 
 [[bench]]
 name = "consolidate"

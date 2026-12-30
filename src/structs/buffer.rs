@@ -84,8 +84,6 @@ use std::{fmt, mem};
 use crate::log::warn;
 
 use crate::Vec64;
-#[cfg(feature = "lbuffer")]
-use crate::structs::lbuffer::LBufferV;
 use crate::structs::shared_buffer::SharedBuffer;
 use crate::traits::print::{MAX_PREVIEW, preview_len};
 
@@ -137,14 +135,6 @@ enum Storage<T> {
         offset: usize, // element index (not bytes)
         len: usize,    // element count
     },
-    /// Re-fetching view over a producer-owned `LBuffer<T>`.
-    ///
-    /// Each access through this variant goes via the `LBufferV` handle, which
-    /// re-reads the backing's current base pointer. Survives reallocation of
-    /// the underlying `Vec64<T>` so consumers can hold the buffer while the
-    /// producer continues to grow its storage.
-    #[cfg(feature = "lbuffer")]
-    LBuffer(LBufferV<T>),
     /// Non-owning in-place mutable view over an externally owned window.
     ///
     /// Reads and writes go straight through the raw pointer with no
@@ -200,19 +190,6 @@ impl<T> Buffer<T> {
     pub unsafe fn from_unsafe_mut(ptr: *mut T, len: usize) -> Self {
         Self {
             storage: Storage::UnsafeMut { ptr, len },
-        }
-    }
-
-    /// Construct a buffer backed by an `LBufferV` view.
-    ///
-    /// Reads through the view re-fetch the producer's current backing base on
-    /// every access, so the buffer remains valid across reallocations of the
-    /// underlying `LBuffer`.
-    #[cfg(feature = "lbuffer")]
-    #[inline]
-    pub fn from_lbuffer(view: LBufferV<T>) -> Self {
-        Self {
-            storage: Storage::LBuffer(view),
         }
     }
 
@@ -485,8 +462,6 @@ impl<T> Buffer<T> {
         match &self.storage {
             Storage::Shared { owner, .. } => owner.memfd_fd(),
             Storage::Owned(_) => None,
-            #[cfg(feature = "lbuffer")]
-            Storage::LBuffer(_) => None,
             Storage::UnsafeMut { .. } => None,
         }
     }
@@ -502,8 +477,6 @@ impl<T> Buffer<T> {
                 let ptr = unsafe { bytes.as_ptr().add(offset * size_of_t) };
                 unsafe { std::slice::from_raw_parts(ptr as *const T, *len) }
             }
-            #[cfg(feature = "lbuffer")]
-            Storage::LBuffer(view) => view.as_slice(),
             Storage::UnsafeMut { ptr, len } => unsafe {
                 std::slice::from_raw_parts(*ptr as *const T, *len)
             },
@@ -522,33 +495,9 @@ impl<T> Buffer<T> {
     }
 
     /// Returns the number of elements in the buffer.
-    #[cfg(not(feature = "lbuffer"))]
     #[inline]
     pub fn len(&self) -> usize {
         self.as_slice().len()
-    }
-
-    /// Returns the number of elements in the buffer.
-    #[cfg(feature = "lbuffer")]
-    #[inline]
-    pub fn len(&self) -> usize {
-        match &self.storage {
-            Storage::Owned(vec) => vec.len(),
-            Storage::Shared { len, .. } => *len,
-            Storage::LBuffer(view) => view.len(),
-            Storage::UnsafeMut { len, .. } => *len,
-        }
-    }
-
-    /// The backing [`LBufferV`] when this buffer is LBuffer-backed; `None`
-    /// for owned or shared storage.
-    #[cfg(feature = "lbuffer")]
-    #[inline]
-    pub(crate) fn lbuffer_view(&self) -> Option<&LBufferV<T>> {
-        match &self.storage {
-            Storage::LBuffer(view) => Some(view),
-            _ => None,
-        }
     }
 
     /// Returns true if the buffer is empty.
@@ -585,13 +534,6 @@ impl<T> Buffer<T> {
                 // Only the viewed slice is available, no reserve
                 *len
             }
-            #[cfg(feature = "lbuffer")]
-            Storage::LBuffer(view) => {
-                // The view exposes a fixed-size window over the producer's
-                // backing; capacity from the consumer's perspective is the
-                // window length.
-                view.len()
-            }
             // The borrowed window is fixed-size, so its capacity is its length.
             Storage::UnsafeMut { len, .. } => *len,
         }
@@ -624,17 +566,6 @@ impl<T> Buffer<T> {
                 unsafe {
                     std::ptr::copy_nonoverlapping(ptr as *const T, v.as_mut_ptr(), len);
                     v.set_len(len);
-                }
-                v
-            }
-            #[cfg(feature = "lbuffer")]
-            Storage::LBuffer(view) => {
-                // Snapshot the view's current contents into an owned Vec64.
-                let src = view.as_slice();
-                let mut v = Vec64::with_capacity(src.len());
-                unsafe {
-                    std::ptr::copy_nonoverlapping(src.as_ptr(), v.as_mut_ptr(), src.len());
-                    v.set_len(src.len());
                 }
                 v
             }
@@ -729,20 +660,6 @@ impl<T> Buffer<T> {
                 (shared, 0, len)
             }
             Storage::Shared { owner, offset, len } => (owner, offset, len),
-            #[cfg(feature = "lbuffer")]
-            Storage::LBuffer(view) => {
-                // Snapshot the view into a fresh Vec64 and freeze it.
-                // The producer's backing keeps growing independently.
-                let src = view.as_slice();
-                let mut v = Vec64::with_capacity(src.len());
-                unsafe {
-                    std::ptr::copy_nonoverlapping(src.as_ptr(), v.as_mut_ptr(), src.len());
-                    v.set_len(src.len());
-                }
-                let len = v.len();
-                let shared = unsafe { SharedBuffer::from_vec64_typed(v) };
-                (shared, 0, len)
-            }
             Storage::UnsafeMut { ptr, len } => {
                 // Snapshot the borrowed window into a fresh Vec64 and freeze it.
                 let mut v = Vec64::with_capacity(len);
@@ -766,8 +683,6 @@ impl<T> Buffer<T> {
         match &self.storage {
             Storage::Shared { owner, offset, len } => Some((owner, *offset, *len)),
             Storage::Owned(_) => None,
-            #[cfg(feature = "lbuffer")]
-            Storage::LBuffer(_) => None,
             Storage::UnsafeMut { .. } => None,
         }
     }
@@ -874,10 +789,6 @@ impl<T: Clone> Buffer<T> {
             Storage::Shared { .. } => {
                 panic!("split_off is not supported on Shared buffers")
             }
-            #[cfg(feature = "lbuffer")]
-            Storage::LBuffer(_) => {
-                panic!("split_off is not supported on LBuffer-backed buffers")
-            }
             Storage::UnsafeMut { .. } => {
                 panic!("split_off is not supported on UnsafeMut buffer windows")
             }
@@ -906,7 +817,7 @@ impl<T: Copy> Buffer<T> {
     ///
     /// The shared buffer spans the original element range. Use
     /// [`Buffer::shared_window`] to share a subrange of the same allocation.
-    /// Existing shared, `LBuffer`-backed, and borrowed buffers are returned unchanged.
+    /// Existing shared and borrowed buffers are returned unchanged.
     pub(crate) fn into_shared(self) -> Self {
         if !self.is_owned() {
             return self;
@@ -920,10 +831,6 @@ impl<T: Copy> Buffer<T> {
     ///
     /// - `Owned`: in-place `Vec64::truncate`.
     /// - `Shared`: zero-copy adjustment of the captured length.
-    /// - `LBuffer`: copy-on-write into an owned `Vec64<T>` first, then
-    ///   truncate. The live-view variant has no captured length to
-    ///   shrink directly, so a downstream truncate detaches from the
-    ///   producer's still-growing storage.
     #[inline]
     pub fn truncate(&mut self, new_len: usize) {
         if new_len >= self.len() {
@@ -934,8 +841,6 @@ impl<T: Copy> Buffer<T> {
             Storage::Shared { offset: _, len, .. } => {
                 *len = new_len;
             }
-            #[cfg(feature = "lbuffer")]
-            Storage::LBuffer(_) => self.make_owned_mut().truncate(new_len),
             // Narrow the window in place; the backing allocation is untouched.
             Storage::UnsafeMut { len, .. } => {
                 *len = new_len;
@@ -954,10 +859,6 @@ impl<T: Clone> Clone for Buffer<T> {
                     offset: *offset,
                     len: *len,
                 },
-            },
-            #[cfg(feature = "lbuffer")]
-            Storage::LBuffer(view) => Buffer {
-                storage: Storage::LBuffer(view.clone()),
             },
             // A clone owns its data so it never aliases the borrowed window.
             Storage::UnsafeMut { ptr, len } => {
@@ -1020,10 +921,6 @@ impl<T> DerefMut for Buffer<T> {
             Storage::Shared { .. } => {
                 // indexing via `&mut buf[0]` still panics
                 panic!("Cannot mutably deref a shared buffer")
-            }
-            #[cfg(feature = "lbuffer")]
-            Storage::LBuffer(_) => {
-                panic!("Cannot mutably deref an LBuffer-backed buffer")
             }
         }
     }
@@ -1094,14 +991,6 @@ impl<T: Copy> IntoIterator for Buffer<T> {
                     v
                 };
                 drop(owner);
-                v.into_iter()
-            }
-            #[cfg(feature = "lbuffer")]
-            Storage::LBuffer(view) => {
-                let src = view.as_slice();
-                let mut v = Vec64::with_capacity(src.len());
-                unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), v.as_mut_ptr(), src.len()) };
-                unsafe { v.set_len(src.len()) };
                 v.into_iter()
             }
             Storage::UnsafeMut { ptr, len } => {

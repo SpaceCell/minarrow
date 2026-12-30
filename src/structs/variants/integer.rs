@@ -504,19 +504,6 @@ mod tests {
             );
         }
     }
-
-    #[cfg(feature = "lbuffer")]
-    #[test]
-    fn try_new_accepts_a_growing_null_mask() {
-        use crate::LBuffer;
-
-        let mut buffer = LBuffer::<i32>::with_capacity_masked(8);
-        buffer.push(1).unwrap();
-        buffer.push_null().unwrap();
-        let mask = Some(buffer.as_bitmask());
-        let arr = IntegerArray::<i32>::try_new(vec64![1, 0, 3], mask.clone()).unwrap();
-        assert_eq!(arr, IntegerArray::new(vec64![1, 0, 3], mask));
-    }
 }
 
 #[cfg(test)]

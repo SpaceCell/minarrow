@@ -49,7 +49,7 @@ jobs:
       # - `parallel_proc` keeps Rayon threads running when the tests end.
       # - `shared_dict` and `fast_dict` exceed the time and memory of a runner.
       FEATURES: >-
-        log,default_categorical_8,extended_categorical,extended_numeric_types,decimal,cube,scalar_type,value_type,chunked,allow_mixed_array_batches,large_string,views,matrix,ndarray,dlpack,xarray,datetime,simd,datetime_ops,time_zones,str_arithmetic,fast_hash,broadcast,hash,size,arena,table_metadata,select,regex,lbuffer
+        log,default_categorical_8,extended_categorical,extended_numeric_types,decimal,cube,scalar_type,value_type,chunked,allow_mixed_array_batches,large_string,views,matrix,ndarray,dlpack,xarray,datetime,simd,datetime_ops,time_zones,str_arithmetic,fast_hash,broadcast,hash,size,arena,table_metadata,select,regex
     steps:
       - uses: actions/checkout@v4
 

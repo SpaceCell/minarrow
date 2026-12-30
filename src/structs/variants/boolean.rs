@@ -151,10 +151,6 @@ impl<T> BooleanArray<T> {
     /// Number of logically populated elements.
     #[inline]
     pub fn len(&self) -> usize {
-        #[cfg(feature = "lbuffer")]
-        if self.data.is_lbuffer_backed() {
-            return self.data.len();
-        }
         self.len
     }
 
@@ -457,14 +453,8 @@ impl MaskedArray for BooleanArray<()> {
     }
 
     fn len(&self) -> usize {
-        // For an LBuffer-backed BooleanArray the element count is the
-        // underlying Bitmask's published bit count. For an owned array the
-        // stored `self.len` is the populated-bit count, which can differ
+        // The stored `self.len` is the populated-bit count, which can differ
         // from `data.len()` after `with_capacity`.
-        #[cfg(feature = "lbuffer")]
-        if self.data.is_lbuffer_backed() {
-            return self.data.len();
-        }
         self.len
     }
 

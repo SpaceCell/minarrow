@@ -219,8 +219,6 @@ pub mod structs {
     pub mod dictionary;
     pub mod field;
     pub mod field_array;
-    #[cfg(feature = "lbuffer")]
-    pub mod lbuffer;
     #[cfg(feature = "matrix")]
     pub mod matrix;
     #[cfg(feature = "ndarray")]
@@ -303,8 +301,6 @@ pub use structs::chunked::{
 };
 #[cfg(all(feature = "chunked", feature = "ndarray"))]
 pub use structs::chunked::super_ndarray::SuperNdArray;
-#[cfg(feature = "lbuffer")]
-pub use structs::lbuffer::{LBuffer, LBufferCursor, LBufferV};
 #[cfg(feature = "views")]
 pub use structs::views::array_view::ArrayV;
 pub use structs::views::bitmask_view::BitmaskV;
