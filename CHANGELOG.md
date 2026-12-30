@@ -26,9 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `all_eq` compares bitmasks correctly at every length
 * `Bitmask` equality and `resize` ignore leftover bits past the end of the mask
 * Windowed datetime and dictionary arithmetic reads null masks from the window's own rows
-* `resolve_binary_arithmetic` respects window offsets for decimals, string concatenation and one-row broadcasting
-* String concatenation and `SuperArray` arithmetic return null when either side is null
 * Dictionary string arithmetic with nulls returns the correct row count
+* `CategoricalArray::insert_rows` accepts null rows with any code
 
 ## Breaking
 * As part of a repository cleanup to restore compilation times, improve maintainability and keep the repo focused (i.e., removing experimental layers that aren't really appropriate for the generalised Arrow spec), Value and broadcasting have been removed from Minarrow. If this causes you or your organisation any particular issues, please file an issue or reach out directly.
