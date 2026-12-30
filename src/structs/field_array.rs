@@ -780,9 +780,10 @@ macro_rules! fa_i8 {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_i8!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_i8!())
-    };
+    }};
 }
 
 #[cfg(feature = "extended_numeric_types")]
@@ -813,9 +814,10 @@ macro_rules! fa_i16 {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_i16!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_i16!())
-    };
+    }};
 }
 
 #[macro_export]
@@ -845,9 +847,10 @@ macro_rules! fa_i32 {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_i32!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_i32!())
-    };
+    }};
 }
 
 #[macro_export]
@@ -877,9 +880,10 @@ macro_rules! fa_i64 {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_i64!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_i64!())
-    };
+    }};
 }
 
 // ======== Datetime (i32) ========
@@ -1010,9 +1014,10 @@ macro_rules! fa_u8 {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_u8!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_u8!())
-    };
+    }};
 }
 
 #[cfg(feature = "extended_numeric_types")]
@@ -1043,9 +1048,10 @@ macro_rules! fa_u16 {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_u16!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_u16!())
-    };
+    }};
 }
 
 #[macro_export]
@@ -1075,9 +1081,10 @@ macro_rules! fa_u32 {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_u32!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_u32!())
-    };
+    }};
 }
 
 #[macro_export]
@@ -1107,9 +1114,10 @@ macro_rules! fa_u64 {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_u64!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_u64!())
-    };
+    }};
 }
 
 // ======== Float types ========
@@ -1141,9 +1149,10 @@ macro_rules! fa_f32 {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_f32!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_f32!())
-    };
+    }};
 }
 
 #[macro_export]
@@ -1173,9 +1182,10 @@ macro_rules! fa_f64 {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_f64!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_f64!())
-    };
+    }};
 }
 
 // ======== Boolean ========
@@ -1207,9 +1217,10 @@ macro_rules! fa_bool {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_bool!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_bool!())
-    };
+    }};
 }
 
 // ======== String ========
@@ -1241,9 +1252,10 @@ macro_rules! fa_str32 {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_str32!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_str32!())
-    };
+    }};
 }
 
 #[cfg(feature = "large_string")]
@@ -1274,9 +1286,10 @@ macro_rules! fa_str64 {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_str64!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_str64!())
-    };
+    }};
 }
 
 // ======== Categorical ========
@@ -1309,9 +1322,10 @@ macro_rules! fa_cat8 {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_cat8!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_cat8!())
-    };
+    }};
 }
 
 #[cfg(feature = "extended_categorical")]
@@ -1342,9 +1356,10 @@ macro_rules! fa_cat16 {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_cat16!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_cat16!())
-    };
+    }};
 }
 
 #[macro_export]
@@ -1374,9 +1389,10 @@ macro_rules! fa_cat32 {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_cat32!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_cat32!())
-    };
+    }};
 }
 
 #[cfg(feature = "extended_categorical")]
@@ -1407,9 +1423,10 @@ macro_rules! fa_cat64 {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_cat64!(vec64![$v]))
     }};
-    ($name:expr) => {
+    ($name:expr) => {{
+        use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_cat64!())
-    };
+    }};
 }
 
 // ======== fa_*_opt variants - nullable FieldArray creation ========
