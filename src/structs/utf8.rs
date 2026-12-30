@@ -233,6 +233,7 @@ mod tests {
     use super::*;
     use std::collections::hash_map::DefaultHasher;
     use std::collections::{BTreeMap, HashMap};
+    use std::ptr::from_ref;
     use std::thread;
 
     // Includes multi-byte characters and a zero byte.
@@ -400,7 +401,23 @@ mod tests {
     }
 
     #[test]
-    fn test_utf8_option_has_same_size() {
+    fn test_utf8_option_none_is_zero_pointer() {
+        fn first_field(value: &Option<Utf8>) -> usize {
+            // SAFETY: `Option<Utf8>` is at least one pointer in size and alignment.
+            // Only the first field is read, as the length and capacity of `None`
+            // may be uninitialised.
+            unsafe { from_ref(value).cast::<*const u8>().read() }.addr()
+        }
+
         assert_eq!(size_of::<Option<Utf8>>(), size_of::<Utf8>());
+        assert_eq!(align_of::<Option<Utf8>>(), align_of::<Utf8>());
+        assert_eq!(first_field(&None), 0);
+
+        for text in ["", "price", MIXED] {
+            let utf8 = Utf8::from(text);
+            let ptr = utf8.as_ptr().addr();
+            assert_ne!(ptr, 0);
+            assert_eq!(first_field(&Some(utf8)), ptr);
+        }
     }
 }
