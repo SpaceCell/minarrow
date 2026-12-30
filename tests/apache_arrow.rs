@@ -1299,3 +1299,37 @@ fn single_categorical_export_sets_nullable_flag() {
         assert_eq!(flags, (nullable, false));
     }
 }
+
+#[test]
+fn single_string_export_sets_nullable_flag() {
+    for nullable in [true, false] {
+        let flags = exported_flags(arr_str32!("a", "b"), ArrowType::String, nullable);
+        assert_eq!(flags, (nullable, false));
+    }
+}
+
+#[cfg(feature = "views")]
+#[test]
+fn table_view_export_sets_nullable_flag_on_columns() {
+    use minarrow::ffi::arrow_c_ffi::export_table_view_to_c;
+    use minarrow::{TableV, fa_i32_opt, fa_str32_opt, tbl};
+
+    let table = tbl!(
+        "t",
+        fa_i32_opt!("a", Some(1), None::<i32>, Some(3)),
+        fa_i32!("b", 1, 2, 3),
+        fa_str32_opt!("c", Some("x"), None::<&str>, Some("z")),
+        fa_str32!("d", "x", "y", "z"),
+    );
+    let (arr, sch) = export_table_view_to_c(&TableV::from_table(table, 1, 2), None);
+    // SAFETY: the arrow-rs and Minarrow structs have the same C layout, and
+    // both pointers are owned boxes from the export.
+    let (_arr, sch) = unsafe {
+        (
+            Box::from_raw(arr as *mut FFI_ArrowArray),
+            Box::from_raw(sch as *mut FFI_ArrowSchema),
+        )
+    };
+    let flags: Vec<_> = sch.children().map(|c| (c.nullable(), c.dictionary_ordered())).collect();
+    assert_eq!(flags, [(true, false), (false, false), (true, false), (false, false)]);
+}

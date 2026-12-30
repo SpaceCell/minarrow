@@ -885,6 +885,8 @@ impl<T: Integer> MaskedArray for StringArray<T> {
         };
 
         if n > current_len {
+            // New offsets continue from the last offset, therefore drop any unused bytes after it
+            self.data.truncate(current_offset);
             self.offsets.reserve(n - current_len);
             self.data.reserve((n - current_len) * value_len);
 
@@ -1024,12 +1026,19 @@ impl<T: Integer> MaskedArray for StringArray<T> {
             return;
         }
 
-        self.data.extend_from_slice(&other.data);
-
         let prev_last_offset = *self
             .offsets
             .last()
             .expect("StringArray must have at least one offset");
+        // New offsets continue from the last offset, therefore drop any unused bytes after it
+        self.data.truncate(prev_last_offset.to_usize());
+
+        // Byte range in other's data buffer
+        let src_byte_start = other.offsets[0].to_usize();
+        let src_byte_end = other.offsets[other_len].to_usize();
+        self.data
+            .extend_from_slice(&other.data[src_byte_start..src_byte_end]);
+
         for off in other.offsets.iter().skip(1) {
             let new_offset = prev_last_offset + (*off - other.offsets[0]);
             self.offsets.push(new_offset);
@@ -1070,6 +1079,13 @@ impl<T: Integer> MaskedArray for StringArray<T> {
         }
         let orig_len = self.len();
 
+        let prev_last_offset = *self
+            .offsets
+            .last()
+            .expect("StringArray must have at least one offset");
+        // New offsets continue from the last offset, therefore drop any unused bytes after it
+        self.data.truncate(prev_last_offset.to_usize());
+
         // Byte range in other's data buffer for rows [offset..offset+len)
         let src_byte_start = other.offsets[offset].to_usize();
         let src_byte_end = other.offsets[offset + len].to_usize();
@@ -1077,10 +1093,6 @@ impl<T: Integer> MaskedArray for StringArray<T> {
             .extend_from_slice(&other.data[src_byte_start..src_byte_end]);
 
         // Rebase offsets relative to self's current end
-        let prev_last_offset = *self
-            .offsets
-            .last()
-            .expect("StringArray must have at least one offset");
         let base = other.offsets[offset];
         for i in 1..=len {
             let new_offset = prev_last_offset + (other.offsets[offset + i] - base);
@@ -1127,12 +1139,14 @@ impl<T: Integer> MaskedArray for StringArray<T> {
 
         // Get byte ranges for insertion point
         let insert_byte_offset = self.offsets[index].to_usize();
-        let other_data_len = other.data.len();
+        let other_base = other.offsets[0].to_usize();
+        let other_end = other.offsets[other_len].to_usize();
+        let other_data_len = other_end - other_base;
 
         // Build new data using Vec64
         let mut new_data = Vec64::with_capacity(self.data.len() + other_data_len);
         new_data.extend_from_slice(&self.data.as_ref()[..insert_byte_offset]);
-        new_data.extend_from_slice(&other.data);
+        new_data.extend_from_slice(&other.data[other_base..other_end]);
         new_data.extend_from_slice(&self.data.as_ref()[insert_byte_offset..]);
         self.data = new_data.into();
 
@@ -1141,7 +1155,6 @@ impl<T: Integer> MaskedArray for StringArray<T> {
         new_offsets.extend_from_slice(&self.offsets.as_ref()[..=index]);
 
         // Add other's offsets with adjustment
-        let other_base = other.offsets[0].to_usize();
         for &off in other.offsets.as_ref().iter().skip(1) {
             new_offsets.push(T::from_usize(
                 insert_byte_offset + off.to_usize() - other_base,
@@ -1251,6 +1264,8 @@ impl<T: Integer> MaskedArray for StringArray<T> {
     where
         I: Iterator<Item = Self::LogicalType>,
     {
+        // New strings start at the end of the data, therefore drop any unused bytes after the last offset
+        self.data.truncate((*self.offsets.last().unwrap()).to_usize());
         self.data.reserve(additional_capacity);
         self.offsets.reserve(additional_capacity);
         let values: Vec<Self::LogicalType> = iter.collect();
@@ -1305,6 +1320,8 @@ impl<T: Integer> MaskedArray for StringArray<T> {
     fn extend_from_slice(&mut self, slice: &[Self::LogicalType]) {
         let start_len = self.len();
         let total_bytes: usize = slice.iter().map(|s| s.len()).sum();
+        // New strings start at the end of the data, therefore drop any unused bytes after the last offset
+        self.data.truncate((*self.offsets.last().unwrap()).to_usize());
         self.data.reserve(total_bytes);
         self.offsets.reserve(slice.len());
 
@@ -2134,6 +2151,100 @@ mod tests {
         assert_eq!(arr, StringArray::new(data, None, vec64![1u32, 3, 4]));
         assert_eq!(arr.get_str(0), Some("ab"));
         assert_eq!(arr.get_str(1), Some("c"));
+    }
+
+    #[test]
+    fn insert_rows_copies_only_the_bytes_within_the_offsets() {
+        use crate::{Array, arr_str32};
+
+        for data in [b"XXabc".as_slice(), b"XXabcYY"] {
+            let other = StringArray::new(Vec64::from_slice(data), None, vec64![2u32, 3, 5]);
+            let mut arr = arr_str32!["p", "q"];
+            arr.insert_rows(1, &Array::from_string32(other)).unwrap();
+            assert_eq!(arr, arr_str32!["p", "a", "bc", "q"]);
+        }
+    }
+
+    /// Runs every method that changes the strings on arrays with unused bytes before the
+    /// first offset, after the last offset, and both. Each result must equal the result
+    /// for the same strings without unused bytes.
+    fn check_unused_bytes<T: Integer>() {
+        type Method<T> = fn(&mut StringArray<T>, &StringArray<T>);
+        let methods: [(&str, Method<T>); 18] = [
+            ("append_array", |arr, other| arr.append_array(other)),
+            ("append_range", |arr, other| arr.append_range(other, 1, 2).unwrap()),
+            ("insert_rows at the start", |arr, other| arr.insert_rows(0, other).unwrap()),
+            ("insert_rows in the middle", |arr, other| arr.insert_rows(1, other).unwrap()),
+            ("insert_rows at the end", |arr, other| arr.insert_rows(3, other).unwrap()),
+            ("push_null", |arr, _| arr.push_null()),
+            ("push_nulls", |arr, _| arr.push_nulls(2)),
+            ("extend_from_slice", |arr, _| {
+                arr.extend_from_slice(&["new".to_string(), "er".to_string()])
+            }),
+            ("extend_from_iter_with_capacity", |arr, _| {
+                arr.extend_from_iter_with_capacity(["new".to_string(), "er".to_string()].into_iter(), 5)
+            }),
+            ("resize to more strings", |arr, _| arr.resize(5, "new".to_string())),
+            ("resize to fewer strings", |arr, _| arr.resize(2, "new".to_string())),
+            ("set_str of equal length", |arr, _| arr.set_str(2, "t")),
+            ("set_str of another length", |arr, _| arr.set_str(0, "longer")),
+            ("set_str at the end", |arr, _| arr.set_str(2, "longer")),
+            ("delete_range at the start", |arr, _| arr.delete_range(0, 1)),
+            ("delete_range at the end", |arr, _| arr.delete_range(1, 3)),
+            // `split` does not support shared buffers
+            ("split, first half", |arr, _| {
+                if arr.data.is_owned() {
+                    *arr = arr.clone().split(2).unwrap().0;
+                }
+            }),
+            ("split, second half", |arr, _| {
+                if arr.data.is_owned() {
+                    *arr = arr.clone().split(1).unwrap().1;
+                }
+            }),
+        ];
+
+        // The strings are "p", "qr" and "s", with "qr" null when there is a mask
+        let build = |(before, after): (&str, &str), masked: bool, shared: bool| {
+            let data = Vec64::from_slice(format!("{before}pqrs{after}").as_bytes());
+            let start = before.len() as u64;
+            let mask = masked.then(|| Bitmask::from_bools(&[true, false, true]));
+            let offsets = offsets::<T>(&[start, start + 1, start + 3, start + 4]);
+            let arr = StringArray::<T>::new(data, mask, offsets);
+            if shared { Arc::unwrap_or_clone(Arc::new(arr).into_shared()) } else { arr }
+        };
+
+        let normal = ("", "");
+        let inputs = [normal, ("XX", ""), ("", "YY"), ("XX", "YY")];
+        for (name, method) in methods {
+            // Only the append and insert methods read `other`
+            let reads_other = name.starts_with("append") || name.starts_with("insert");
+            let other_inputs = if reads_other { &inputs[..] } else { &inputs[..1] };
+            for (masked, shared) in [(false, false), (false, true), (true, false), (true, true)] {
+                let run = |arr_bytes, other_bytes| {
+                    let mut arr = build(arr_bytes, masked, shared);
+                    method(&mut arr, &build(other_bytes, masked, shared));
+                    arr.iter_opt().map(|s| s.map(str::to_string)).collect::<Vec<_>>()
+                };
+                let expected = run(normal, normal);
+                for arr_bytes in inputs {
+                    for &other_bytes in other_inputs {
+                        assert_eq!(
+                            run(arr_bytes, other_bytes),
+                            expected,
+                            "{name}, unused bytes {arr_bytes:?}, other {other_bytes:?}, \
+                             masked {masked}, shared {shared}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unused_bytes_do_not_change_the_strings() {
+        check_unused_bytes::<u32>();
+        check_unused_bytes::<u64>();
     }
 
     #[test]
