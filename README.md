@@ -13,25 +13,22 @@
 **Fast, minimal, and ergonomic Apache Arrow implementation in Rust, with PyO3 and Python bindings.**
 
 **Highlights**:
-- < 2s compilation times (_0.15s rebuilds_)
-- Rust to Python for 1m rows in under 220ns¹
-- Guaranteed 64-byte SIMD alignment
-- Fully-typed throughout
-- Embed Python ML in Rust
-- Plug in Polars, Arrow, and Python with Zero-copy FFI, PyCapsule and PYO3
-- NdArray and XArray implementations with native DLPack integration for bridging to Python AI/ML workloads.
-
-**Limitations**:
-- No Arrow lists or structs.
+- Embed and run Python ML in Rust
+- Non-flow breaking compilation times (roughly ~2-4 seconds depending on features/hardware)
+- Enforced 64-byte buffer alignment for SIMD
+- Fully-typed - no compiler-guarantee forfeiting dynamic dispatch
+- Rust to Python interchange in under 220ns¹
+- Plug Polars, Arrow, and Python with Zero-copy FFI, PyCapsule and PYO3
+- NdArray and XArray with native DLPack integration for bridging to Python AI/ML.
 
 ## Why Minarrow?
 
-- **Productive**: Lean base dependencies help keep flow and library fast.
-- **Fully typed**: Enum dispatch ensures constant feedback through a strong compiler + IDE feedback loop
-- **Fail fast**: Errors that might slip through a dynamic dispatch boundary into run-time errors, stay compile-time.
-- **Ergonomics**: Convenient dot syntax, composable opt-up abstractions, and flexible signatures via liberal `From` trait implementations.
-- **Speed**: builds on the `Vec64` crate so data is fully SIMD compatible for an extra layer of low-latency parallelism, with out of the box numeric, bitmask and string SIMD kernels to help get you started.
 - **Minimal Dependencies**: Small security surface - built from foundations. Only `log`, `num-traits` _(and custom-built `Vec64`)_ in the base build.
+- **Fully typed**: no guessing types or raging at lack of typed access -> Enum dispatch enables strong compiler feedback loop for you and AI. Errors that might slip through a dynamic dispatch boundary into run-time errors are caught at compile-time instead.
+- **Ergonomics**: Convenient dot syntax, composable opt-up abstractions, and flexible signatures via liberal `From` trait implementations. Rust that more or less feels like Python.
+- **Speed**: builds on the `Vec64` crate so data is fast and SIMD compatible. Out of the box numeric, bitmask and string SIMD kernels help get you going.
+
+Try it!
 
 ## Installation
 
@@ -300,11 +297,11 @@ See [Cargo.toml](Cargo.toml) for the full list with detailed notes on each.
 
 | Project | Purpose |
 |---------|---------|
-| [`minarrow-py`](py/README.md) | Minarrow Python bindings  |
-| [`minarrow-pyo3`](pyo3/README.md) | Zero-copy Python interop via PyArrow |
-| [`vec64`](https://crates.io/crates/vec64) | Custom 64-byte aligned Vec for SIMD compatible workloads |
-| [`lightstream`](https://crates.io/crates/lightstream) | Zero-copy Arrow streaming over Tokio, TCP, QUIC, WebSocket, Unix sockets, and Stdio |
-| [Lightning Analytics Engine](https://spacecell.com) | Sub-millisecond, zero-config live streaming engine with statistical modelling and data processing. |
+| [SpaceCell Lightning](https://spacecell.com) | Completely Insane Live Data Streaming Engine |
+| [`minarrow-py`](py/README.md) | Minarrow Python |
+| [`minarrow-pyo3`](pyo3/README.md) | Zero-copy Rust <-> Python interop |
+| [`vec64`](https://crates.io/crates/vec64) | 64-byte aligned SIMD Vec |
+| [`lightstream`](https://crates.io/crates/lightstream) | Very fast Arrow data transport |
 
 ## Contributing
 
@@ -324,10 +321,10 @@ Released under the Apache 2.0 License. See [LICENSE](LICENSE) for details.
 
 ## Acknowledgements
 
-Minarrow is a from-scratch implementation of the Apache Arrow memory layout inspired by the standards pioneered by Apache Arrow, Arrow2, and Polars.
+Minarrow is a from-scratch implementation of the Apache Arrow memory layout.
 
 Minarrow is not affiliated with Apache Arrow.
 
 ## SpaceCell
 
-Minarrow is maintained by [SpaceCell](https://spacecell.com) and forms part of its open-source foundation for high-performance data computing.
+Minarrow is maintained by [SpaceCell](https://spacecell.com) .
