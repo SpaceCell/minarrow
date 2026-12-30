@@ -3600,9 +3600,9 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[cfg(feature = "decimal")]
-    use crate::DecimalArray;
+    use crate::{Vec64, arr_dec64, arr_dec128};
     #[cfg(feature = "datetime")]
-    use crate::{Dt, DatetimeArray};
+    use crate::{Dt, DatetimeArray, arr_dt64};
     #[cfg(feature = "datetime")]
     use crate::ffi::arrow_c_ffi::import_from_c;
     use crate::ffi::arrow_c_ffi::{
@@ -3612,8 +3612,8 @@ mod tests {
     use crate::ffi::arrow_dtype::{ArrowType, CategoricalIndexType};
     use crate::ffi::schema::Schema;
     use crate::{
-        Array, BooleanArray, CategoricalArray, Field, FloatArray, IntegerArray, MaskedArray,
-        StringArray, Vec64,
+        Array, BooleanArray, Field, FloatArray, IntegerArray, MaskedArray, StringArray, arr_bool,
+        arr_cat32, arr_f64, arr_i32, arr_str32, vec64,
     };
 
     // Helper for constructing a one-field schema for the given type
@@ -5330,15 +5330,9 @@ mod tests {
 
     const CATEGORICAL: ArrowType = ArrowType::Dictionary(CategoricalIndexType::UInt32);
 
-    fn categorical(codes: &[u32]) -> Array {
-        let dictionary: Vec64<String> =
-            ["apple", "banana", "cherry"].into_iter().map(String::from).collect();
-        Array::from_categorical32(CategoricalArray::new(Vec64::from(codes), dictionary, None))
-    }
-
     #[test]
     fn owned_import_of_categorical_round_trips_and_releases() {
-        let array = Arc::new(categorical(&[0, 1, 0, 2]));
+        let array = Arc::new(arr_cat32!("apple", "banana", "apple", "cherry"));
         let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema_for("c", CATEGORICAL, false));
         unsafe {
             let dict_releases = count_array_releases((*arr_ptr).dictionary);
@@ -5362,7 +5356,7 @@ mod tests {
 
     #[test]
     fn releasing_exported_categorical_releases_dictionary() {
-        let array = Arc::new(categorical(&[0, 1, 0, 2]));
+        let array = Arc::new(arr_cat32!("apple", "banana", "apple", "cherry"));
         let (arr_ptr, sch_ptr) = export_to_c(array, schema_for("c", CATEGORICAL, false));
         unsafe {
             let arr_releases = count_array_releases((*arr_ptr).dictionary);
@@ -5379,7 +5373,7 @@ mod tests {
     /// Dictionaries moved out by the consumer are released by the consumer.
     #[test]
     fn releasing_exported_categorical_skips_moved_dictionary() {
-        let array = Arc::new(categorical(&[0, 1, 0, 2]));
+        let array = Arc::new(arr_cat32!("apple", "banana", "apple", "cherry"));
         let (arr_ptr, sch_ptr) = export_to_c(array, schema_for("c", CATEGORICAL, false));
         unsafe {
             let dict_ptr = (*arr_ptr).dictionary;
@@ -5400,22 +5394,16 @@ mod tests {
     #[test]
     fn owned_import_releases_empty_arrays() {
         let cases = vec![
-            (Array::from_int32(IntegerArray::default()), ArrowType::Int32),
-            (Array::from_float64(FloatArray::default()), ArrowType::Float64),
-            (Array::from_bool(BooleanArray::default()), ArrowType::Boolean),
-            (Array::from_string32(StringArray::default()), ArrowType::String),
+            (arr_i32!(), ArrowType::Int32),
+            (arr_f64!(), ArrowType::Float64),
+            (arr_bool!(), ArrowType::Boolean),
+            (arr_str32!(), ArrowType::String),
             // Two rows without any string bytes.
-            (Array::from_string32(StringArray::from_slice(&["", ""])), ArrowType::String),
+            (arr_str32!("", ""), ArrowType::String),
             #[cfg(feature = "datetime")]
-            (
-                Array::from_datetime_i64(DatetimeArray::from_slice(&[], Dt::Date64)),
-                ArrowType::DateTime(Dt::Date64),
-            ),
+            (arr_dt64![Dt::Date64;], ArrowType::DateTime(Dt::Date64)),
             #[cfg(feature = "decimal")]
-            (
-                Array::from_decimal128(DecimalArray::from_slice(&[], 10, 2)),
-                ArrowType::Decimal128(10, 2),
-            ),
+            (arr_dec128!(Vec64::<i128>::new(), 10, 2), ArrowType::Decimal128(10, 2)),
         ];
         for (array, dtype) in cases {
             let len = array.len();
@@ -5436,37 +5424,25 @@ mod tests {
     #[test]
     fn import_of_misaligned_arrays_copies_and_releases() {
         let cases = vec![
+            (arr_i32!(1, 2, 3), arr_i32!(2, 3), ArrowType::Int32),
+            (arr_f64!(1.0, 2.0, 3.0), arr_f64!(2.0, 3.0), ArrowType::Float64),
+            (arr_bool!(true, false, true), arr_bool!(false, true), ArrowType::Boolean),
+            (arr_str32!("a", "bc", "d"), arr_str32!("bc", "d"), ArrowType::String),
             (
-                Array::from_int32(IntegerArray::from_slice(&[1, 2, 3])),
-                Array::from_int32(IntegerArray::from_slice(&[2, 3])),
-                ArrowType::Int32,
+                arr_cat32!("apple", "banana", "cherry"),
+                arr_cat32!("apple", "banana", "cherry").slice_clone(1, 2),
+                CATEGORICAL,
             ),
-            (
-                Array::from_float64(FloatArray::from_slice(&[1.0, 2.0, 3.0])),
-                Array::from_float64(FloatArray::from_slice(&[2.0, 3.0])),
-                ArrowType::Float64,
-            ),
-            (
-                Array::from_bool(BooleanArray::from_slice(&[true, false, true])),
-                Array::from_bool(BooleanArray::from_slice(&[false, true])),
-                ArrowType::Boolean,
-            ),
-            (
-                Array::from_string32(StringArray::from_slice(&["a", "bc", "d"])),
-                Array::from_string32(StringArray::from_slice(&["bc", "d"])),
-                ArrowType::String,
-            ),
-            (categorical(&[0, 1, 2]), categorical(&[1, 2]), CATEGORICAL),
             #[cfg(feature = "datetime")]
             (
-                Array::from_datetime_i64(DatetimeArray::from_slice(&[1, 2, 3], Dt::Date64)),
-                Array::from_datetime_i64(DatetimeArray::from_slice(&[2, 3], Dt::Date64)),
+                arr_dt64![Dt::Date64; 1, 2, 3],
+                arr_dt64![Dt::Date64; 2, 3],
                 ArrowType::DateTime(Dt::Date64),
             ),
             #[cfg(feature = "decimal")]
             (
-                Array::from_decimal64(DecimalArray::from_slice(&[1, 2, 3], 18, 4)),
-                Array::from_decimal64(DecimalArray::from_slice(&[2, 3], 18, 4)),
+                arr_dec64!(&[1, 2, 3], 18, 4),
+                arr_dec64!(&[2, 3], 18, 4),
                 ArrowType::Decimal64(18, 4),
             ),
         ];
@@ -5501,11 +5477,11 @@ mod tests {
     #[test]
     fn owned_import_of_aligned_arrays_is_zero_copy() {
         let cases = vec![
-            (Array::from_int32(IntegerArray::from_slice(&[1, 2, 3])), ArrowType::Int32),
-            (Array::from_float64(FloatArray::from_slice(&[1.0, 2.0])), ArrowType::Float64),
-            (Array::from_bool(BooleanArray::from_slice(&[true, false])), ArrowType::Boolean),
-            (Array::from_string32(StringArray::from_slice(&["a", "bc"])), ArrowType::String),
-            (categorical(&[0, 1, 2]), CATEGORICAL),
+            (arr_i32!(1, 2, 3), ArrowType::Int32),
+            (arr_f64!(1.0, 2.0), ArrowType::Float64),
+            (arr_bool!(true, false), ArrowType::Boolean),
+            (arr_str32!("a", "bc"), ArrowType::String),
+            (arr_cat32!("apple", "banana", "cherry"), CATEGORICAL),
         ];
         for (array, dtype) in cases {
             let data_ptr = array.data_ptr_and_byte_len().0;

@@ -190,33 +190,40 @@ pub fn popcount_bits(m: BitmaskVT<'_>) -> usize {
     }
 }
 
-/// Merge two optional Bitmasks into a new output mask, computing per-row AND.
+/// Merge two optional Bitmask windows into a new output mask, computing per-row AND.
 /// Returns None if both inputs are None (output is dense).
 #[inline]
 pub fn merge_bitmasks_to_new(
-    lhs: Option<&Bitmask>,
-    rhs: Option<&Bitmask>,
-    len: usize,
+    lhs: Option<BitmaskVT<'_>>,
+    rhs: Option<BitmaskVT<'_>>,
 ) -> Option<Bitmask> {
+    debug_assert!(
+        lhs.is_none_or(|(l, offset, len)| l.len() >= offset + len),
+        "Left Bitmask too short in merge"
+    );
+    debug_assert!(
+        rhs.is_none_or(|(r, offset, len)| r.len() >= offset + len),
+        "Right Bitmask too short in merge"
+    );
+    #[cfg(feature = "lbuffer")]
+    if lhs.is_some_and(|(l, _, _)| l.is_lbuffer_backed())
+        || rhs.is_some_and(|(r, _, _)| r.is_lbuffer_backed())
+    {
+        let (_, _, len) = lhs.or(rhs)?;
+        let mut out = Bitmask::new_set_all(len, true);
+        for i in 0..len {
+            let l_valid = lhs.is_none_or(|(l, offset, _)| l.get(offset + i));
+            let r_valid = rhs.is_none_or(|(r, offset, _)| r.get(offset + i));
+            out.set(i, l_valid && r_valid);
+        }
+        return Some(out);
+    }
     match (lhs, rhs) {
         (None, None) => None,
-        (Some(l), None) | (None, Some(l)) => {
-            debug_assert!(l.len() >= len, "Bitmask too short in merge");
-            let mut out = Bitmask::new_set_all(len, true);
-            for i in 0..len {
-                out.set(i, l.get(i));
-            }
-            Some(out)
+        (Some((l, offset, len)), None) | (None, Some((l, offset, len))) => {
+            Some(l.slice_clone(offset, len))
         }
-        (Some(l), Some(r)) => {
-            debug_assert!(l.len() >= len, "Left Bitmask too short in merge");
-            debug_assert!(r.len() >= len, "Right Bitmask too short in merge");
-            let mut out = Bitmask::new_set_all(len, true);
-            for i in 0..len {
-                out.set(i, l.get(i) && r.get(i));
-            }
-            Some(out)
-        }
+        (Some(l), Some(r)) => Some(dispatch::and_masks(l, r)),
     }
 }
 
@@ -801,5 +808,53 @@ mod tests {
         assert!(all_ne((&empty, 0, 0), (&empty, 0, 0)));
         assert!(all_eq((&a, 0, 0), (&b, 0, 0)));
         assert!(all_ne((&a, 0, 0), (&b, 0, 0)));
+    }
+
+    /// Merged windows match a per-bit reference at equal and different offsets,
+    /// with masks on either side or both.
+    #[test]
+    fn merge_windows_match_per_bit_reference() {
+        let l = Bitmask::from_bools(&(0..300).map(|i| i % 3 != 0).collect::<Vec<_>>());
+        let r = Bitmask::from_bools(&(0..300).map(|i| i % 7 != 2).collect::<Vec<_>>());
+        for (loff, roff) in [(0, 0), (64, 64), (5, 5), (3, 17), (0, 9), (71, 64)] {
+            for len in [0usize, 1, 7, 8, 63, 64, 65, 200] {
+                let (lw, rw) = ((&l, loff, len), (&r, roff, len));
+                let cases = [(Some(lw), None), (None, Some(rw)), (Some(lw), Some(rw))];
+                for (lhs, rhs) in cases {
+                    let out = merge_bitmasks_to_new(lhs, rhs).unwrap();
+                    assert_eq!(out.len(), len);
+                    for i in 0..len {
+                        let want = lhs.is_none_or(|(m, o, _)| m.get(o + i))
+                            && rhs.is_none_or(|(m, o, _)| m.get(o + i));
+                        assert_eq!(out.get(i), want, "offsets {loff} {roff}, len {len}, bit {i}");
+                    }
+                }
+            }
+        }
+        assert!(merge_bitmasks_to_new(None, None).is_none());
+    }
+
+    /// Merged windows include the mask byte that is still being filled.
+    #[cfg(feature = "lbuffer")]
+    #[test]
+    fn merge_windows_over_lbuffer_masks() {
+        use crate::LBuffer;
+
+        let mut buf = LBuffer::<i64>::with_capacity_masked(64);
+        for i in 0..20i64 {
+            if i % 5 == 0 { buf.push_null().unwrap() } else { buf.push(i).unwrap() };
+        }
+        let l = buf.as_bitmask();
+        let r = Bitmask::from_bools(&(0..20).map(|i| i % 7 != 0).collect::<Vec<_>>());
+        for (loff, roff, len) in [(0, 0, 20), (3, 3, 17), (3, 1, 15)] {
+            let one = merge_bitmasks_to_new(None, Some((&l, loff, len))).unwrap();
+            let both =
+                merge_bitmasks_to_new(Some((&l, loff, len)), Some((&r, roff, len))).unwrap();
+            for i in 0..len {
+                let valid = (loff + i) % 5 != 0;
+                assert_eq!(one.get(i), valid, "bit {i}");
+                assert_eq!(both.get(i), valid && (roff + i) % 7 != 0, "bit {i}");
+            }
+        }
     }
 }

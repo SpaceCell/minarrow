@@ -26,31 +26,31 @@ pub fn broadcast_length_1_array(av: ArrayV, len: usize) -> Result<Array, KernelE
     debug_assert_eq!(av.len(), 1, "caller guarantees scalar input");
 
     let null_mask = match av.array.null_mask() {
-        Some(m) if !m.get(0) => Some(Bitmask::new_set_all(len, false)),
+        Some(m) if !m.get(av.offset) => Some(Bitmask::new_set_all(len, false)),
         _ => None,
     };
 
     match av.array {
         Array::NumericArray(NumericArray::Int32(a)) => Ok(Array::from_int32(
-            IntegerArray::<i32>::from_vec64(vec64![a.data[0]; len], null_mask),
+            IntegerArray::<i32>::from_vec64(vec64![a.data[av.offset]; len], null_mask),
         )),
         Array::NumericArray(NumericArray::Int64(a)) => Ok(Array::from_int64(
-            IntegerArray::<i64>::from_vec64(vec64![a.data[0]; len], null_mask),
+            IntegerArray::<i64>::from_vec64(vec64![a.data[av.offset]; len], null_mask),
         )),
         Array::NumericArray(NumericArray::UInt32(a)) => Ok(Array::from_uint32(
-            IntegerArray::<u32>::from_vec64(vec64![a.data[0]; len], null_mask),
+            IntegerArray::<u32>::from_vec64(vec64![a.data[av.offset]; len], null_mask),
         )),
         Array::NumericArray(NumericArray::UInt64(a)) => Ok(Array::from_uint64(
-            IntegerArray::<u64>::from_vec64(vec64![a.data[0]; len], null_mask),
+            IntegerArray::<u64>::from_vec64(vec64![a.data[av.offset]; len], null_mask),
         )),
         Array::NumericArray(NumericArray::Float32(a)) => Ok(Array::from_float32(
-            FloatArray::<f32>::from_vec64(vec64![a.data[0]; len], null_mask),
+            FloatArray::<f32>::from_vec64(vec64![a.data[av.offset]; len], null_mask),
         )),
         Array::NumericArray(NumericArray::Float64(a)) => Ok(Array::from_float64(
-            FloatArray::<f64>::from_vec64(vec64![a.data[0]; len], null_mask),
+            FloatArray::<f64>::from_vec64(vec64![a.data[av.offset]; len], null_mask),
         )),
         Array::BooleanArray(a) => {
-            let v = a.data.get(0);
+            let v = a.data.get(av.offset);
             let bitmask = Bitmask::new_set_all(len, v);
             Ok(Array::BooleanArray(BooleanArray::new(bitmask, null_mask).into()))
         }
@@ -67,15 +67,15 @@ pub fn broadcast_length_1_array(av: ArrayV, len: usize) -> Result<Array, KernelE
         }
         #[cfg(feature = "decimal")]
         Array::NumericArray(NumericArray::Decimal32(a)) => Ok(Array::from_decimal32(
-            DecimalArray::from_vec64(vec64![a.data[0]; len], null_mask, a.precision, a.scale),
+            DecimalArray::from_vec64(vec64![a.data[av.offset]; len], null_mask, a.precision, a.scale),
         )),
         #[cfg(feature = "decimal")]
         Array::NumericArray(NumericArray::Decimal64(a)) => Ok(Array::from_decimal64(
-            DecimalArray::from_vec64(vec64![a.data[0]; len], null_mask, a.precision, a.scale),
+            DecimalArray::from_vec64(vec64![a.data[av.offset]; len], null_mask, a.precision, a.scale),
         )),
         #[cfg(feature = "decimal")]
         Array::NumericArray(NumericArray::Decimal128(a)) => Ok(Array::from_decimal128(
-            DecimalArray::from_vec64(vec64![a.data[0]; len], null_mask, a.precision, a.scale),
+            DecimalArray::from_vec64(vec64![a.data[av.offset]; len], null_mask, a.precision, a.scale),
         )),
         _ => {
             return Err(KernelError::UnsupportedType(
@@ -200,6 +200,60 @@ mod tests {
             assert_eq!(a.scale, 1);
         } else {
             panic!("Expected broadcast Decimal32 array");
+        }
+    }
+
+    #[test]
+    fn test_broadcast_one_row_window_adds_its_own_row() {
+        use crate::arr_i32;
+        use crate::enums::operators::ArithmeticOperator;
+        use crate::kernels::routing::arithmetic::resolve_binary_arithmetic;
+
+        let other = ArrayV::from(arr_i32!(10, 20));
+        for one_row in [ArrayV::new(arr_i32!(1, 2, 3), 2, 1), ArrayV::from(arr_i32!(&[3]))] {
+            for (l, r) in [(one_row.clone(), other.clone()), (other.clone(), one_row)] {
+                let out = resolve_binary_arithmetic(ArithmeticOperator::Add, l, r, None).unwrap();
+                assert_eq!(out, arr_i32!(13, 23));
+            }
+        }
+    }
+
+    /// Each row of a source array broadcasts to the same result as that row
+    /// copied into a new array, including its null.
+    #[test]
+    fn test_broadcast_one_row_windows_match_copied_rows() {
+        #[cfg(feature = "decimal")]
+        use crate::arr_dec64;
+        use crate::{
+            arr_bool_opt, arr_f32_opt, arr_f64_opt, arr_i32, arr_i32_opt, arr_i64, arr_str32_opt,
+            arr_u32_opt, arr_u64_opt,
+        };
+
+        let sources = vec![
+            arr_i32_opt!(None::<i32>, Some(2), None::<i32>, Some(4)),
+            arr_i64!(1, 2, 3, 4),
+            arr_u32_opt!(None::<u32>, Some(2), None::<u32>, Some(4)),
+            arr_u64_opt!(None::<u64>, Some(2), None::<u64>, Some(4)),
+            arr_f32_opt!(None::<f32>, Some(2.0), None::<f32>, Some(4.0)),
+            arr_f64_opt!(None::<f64>, Some(2.0), None::<f64>, Some(4.0)),
+            arr_str32_opt!(None::<&str>, Some("b"), None::<&str>, Some("d")),
+            arr_bool_opt!(None::<bool>, Some(false), None::<bool>, Some(true)),
+            #[cfg(feature = "decimal")]
+            arr_dec64!(&[1, 2, 3, 4], 18, 2; Bitmask::from_bools(&[false, true, false, true])),
+        ];
+        let other = ArrayV::from(arr_i32!(0, 0, 0));
+        for source in sources {
+            for row in 0..4 {
+                let window = ArrayV::new(source.clone(), row, 1);
+                let copied = source.slice_clone(row, 1);
+                let expected = broadcast_length_1_array(copied.into(), 3).unwrap();
+                let (l, _) = maybe_broadcast_scalar_array(window.clone(), other.clone()).unwrap();
+                let (_, r) = maybe_broadcast_scalar_array(other.clone(), window).unwrap();
+                assert_eq!(l.array, expected, "row {row}");
+                assert_eq!(r.array, expected, "row {row}");
+                let valid = source.null_mask().is_none_or(|m| m.get(row));
+                assert_eq!(l.null_count(), if valid { 0 } else { 3 }, "row {row}");
+            }
         }
     }
 }

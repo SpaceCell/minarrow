@@ -17,17 +17,16 @@ use crate::Scalar;
 #[cfg(feature = "decimal")]
 use crate::DecimalArray;
 use crate::enums::error::MinarrowError;
+#[cfg(feature = "decimal")]
+use crate::kernels::bitmask::merge_bitmasks_to_new;
 use crate::kernels::routing::broadcast::maybe_broadcast_scalar_array;
 use crate::{Array, ArrayV, Bitmask, TextArray};
 use crate::{NumericArray, Vec64};
 
-use crate::kernels::arithmetic::{
-    dispatch::{
-        apply_float_f32, apply_float_f64, apply_int_i32, apply_int_i64, apply_int_u32,
-        apply_int_u64,
-    },
-    string_ops::apply_str_str,
+use crate::kernels::arithmetic::dispatch::{
+    apply_float_f32, apply_float_f64, apply_int_i32, apply_int_i64, apply_int_u32, apply_int_u64,
 };
+use crate::kernels::string::concat_str_str;
 #[cfg(feature = "scalar_type")]
 use crate::kernels::arithmetic::std::int_dense_body_std;
 #[cfg(feature = "scalar_type")]
@@ -531,9 +530,15 @@ fn arithmetic_dispatch(
         // String operations for concatenation
         (Array::TextArray(TextArray::String32(l)), Array::TextArray(TextArray::String32(r))) => {
             if matches!(op, ArithmeticOperator::Add) {
-                Ok(Array::TextArray(TextArray::String32(
-                    apply_str_str(l, r)?.into(),
-                )))
+                let mut result = concat_str_str(
+                    (l.as_ref(), lhs_offset, lhs_len),
+                    (r.as_ref(), rhs_offset, rhs_len),
+                );
+                // The result has a null mask only where an input has one.
+                if l.null_mask.is_none() && r.null_mask.is_none() {
+                    result.null_mask = None;
+                }
+                Ok(Array::TextArray(TextArray::String32(result.into())))
             } else {
                 Err(KernelError::UnsupportedType(format!(
                     "Arithmetic operation {:?} not supported for strings",
@@ -544,9 +549,15 @@ fn arithmetic_dispatch(
         #[cfg(feature = "large_string")]
         (Array::TextArray(TextArray::String64(l)), Array::TextArray(TextArray::String64(r))) => {
             if matches!(op, ArithmeticOperator::Add) {
-                Ok(Array::TextArray(TextArray::String64(
-                    apply_str_str(l, r)?.into(),
-                )))
+                let mut result = concat_str_str(
+                    (l.as_ref(), lhs_offset, lhs_len),
+                    (r.as_ref(), rhs_offset, rhs_len),
+                );
+                // The result has a null mask only where an input has one.
+                if l.null_mask.is_none() && r.null_mask.is_none() {
+                    result.null_mask = None;
+                }
+                Ok(Array::TextArray(TextArray::String64(result.into())))
             } else {
                 Err(KernelError::UnsupportedType(format!(
                     "Arithmetic operation {:?} not supported for strings",
@@ -564,7 +575,11 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Decimal32(l)),
             Array::NumericArray(NumericArray::Decimal32(r)),
         ) => {
-            let result = decimal_binary(l.as_ref(), r.as_ref(), op)?;
+            let result = decimal_binary(
+                (l.as_ref(), lhs_offset, lhs_len),
+                (r.as_ref(), rhs_offset, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal32(result.into())))
         }
         #[cfg(feature = "decimal")]
@@ -572,7 +587,11 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Decimal64(l)),
             Array::NumericArray(NumericArray::Decimal64(r)),
         ) => {
-            let result = decimal_binary(l.as_ref(), r.as_ref(), op)?;
+            let result = decimal_binary(
+                (l.as_ref(), lhs_offset, lhs_len),
+                (r.as_ref(), rhs_offset, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal64(result.into())))
         }
         #[cfg(feature = "decimal")]
@@ -580,7 +599,11 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Decimal128(l)),
             Array::NumericArray(NumericArray::Decimal128(r)),
         ) => {
-            let result = decimal_binary(l.as_ref(), r.as_ref(), op)?;
+            let result = decimal_binary(
+                (l.as_ref(), lhs_offset, lhs_len),
+                (r.as_ref(), rhs_offset, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal128(result.into())))
         }
 
@@ -594,7 +617,11 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Decimal64(r)),
         ) => {
             let widened = DecimalArray::<i64>::from(l.as_ref().clone());
-            let result = decimal_binary(&widened, r.as_ref(), op)?;
+            let result = decimal_binary(
+                (&widened, lhs_offset, lhs_len),
+                (r.as_ref(), rhs_offset, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal64(result.into())))
         }
         #[cfg(feature = "decimal")]
@@ -603,7 +630,11 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Decimal32(r)),
         ) => {
             let widened = DecimalArray::<i64>::from(r.as_ref().clone());
-            let result = decimal_binary(l.as_ref(), &widened, op)?;
+            let result = decimal_binary(
+                (l.as_ref(), lhs_offset, lhs_len),
+                (&widened, rhs_offset, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal64(result.into())))
         }
         #[cfg(feature = "decimal")]
@@ -613,7 +644,11 @@ fn arithmetic_dispatch(
         ) => {
             let widened: DecimalArray<i128> =
                 DecimalArray::<i64>::from(l.as_ref().clone()).into();
-            let result = decimal_binary(&widened, r.as_ref(), op)?;
+            let result = decimal_binary(
+                (&widened, lhs_offset, lhs_len),
+                (r.as_ref(), rhs_offset, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal128(result.into())))
         }
         #[cfg(feature = "decimal")]
@@ -623,7 +658,11 @@ fn arithmetic_dispatch(
         ) => {
             let widened: DecimalArray<i128> =
                 DecimalArray::<i64>::from(r.as_ref().clone()).into();
-            let result = decimal_binary(l.as_ref(), &widened, op)?;
+            let result = decimal_binary(
+                (l.as_ref(), lhs_offset, lhs_len),
+                (&widened, rhs_offset, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal128(result.into())))
         }
         #[cfg(feature = "decimal")]
@@ -632,7 +671,11 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Decimal128(r)),
         ) => {
             let widened = DecimalArray::<i128>::from(l.as_ref().clone());
-            let result = decimal_binary(&widened, r.as_ref(), op)?;
+            let result = decimal_binary(
+                (&widened, lhs_offset, lhs_len),
+                (r.as_ref(), rhs_offset, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal128(result.into())))
         }
         #[cfg(feature = "decimal")]
@@ -641,7 +684,11 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Decimal64(r)),
         ) => {
             let widened = DecimalArray::<i128>::from(r.as_ref().clone());
-            let result = decimal_binary(l.as_ref(), &widened, op)?;
+            let result = decimal_binary(
+                (l.as_ref(), lhs_offset, lhs_len),
+                (&widened, rhs_offset, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal128(result.into())))
         }
 
@@ -655,8 +702,16 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Decimal32(r)),
         ) => {
             let lhs_slice = &l.data.as_slice()[lhs_offset..lhs_offset + lhs_len];
-            let promoted = integer_to_decimal(lhs_slice, l.null_mask.as_ref(), r.precision, r.scale)?;
-            let result = decimal_binary(&promoted, r.as_ref(), op)?;
+            let lhs_mask = merge_bitmasks_to_new(
+                l.null_mask.as_ref().map(|m| (m, lhs_offset, lhs_len)),
+                None,
+            );
+            let promoted = integer_to_decimal(lhs_slice, lhs_mask.as_ref(), r.precision, r.scale)?;
+            let result = decimal_binary(
+                (&promoted, 0, lhs_len),
+                (r.as_ref(), rhs_offset, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal32(result.into())))
         }
         #[cfg(feature = "decimal")]
@@ -665,8 +720,16 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Int32(r)),
         ) => {
             let rhs_slice = &r.data.as_slice()[rhs_offset..rhs_offset + rhs_len];
-            let promoted = integer_to_decimal(rhs_slice, r.null_mask.as_ref(), l.precision, l.scale)?;
-            let result = decimal_binary(l.as_ref(), &promoted, op)?;
+            let rhs_mask = merge_bitmasks_to_new(
+                r.null_mask.as_ref().map(|m| (m, rhs_offset, rhs_len)),
+                None,
+            );
+            let promoted = integer_to_decimal(rhs_slice, rhs_mask.as_ref(), l.precision, l.scale)?;
+            let result = decimal_binary(
+                (l.as_ref(), lhs_offset, lhs_len),
+                (&promoted, 0, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal32(result.into())))
         }
         #[cfg(feature = "decimal")]
@@ -675,8 +738,16 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Decimal64(r)),
         ) => {
             let lhs_slice = &l.data.as_slice()[lhs_offset..lhs_offset + lhs_len];
-            let promoted = integer_to_decimal(lhs_slice, l.null_mask.as_ref(), r.precision, r.scale)?;
-            let result = decimal_binary(&promoted, r.as_ref(), op)?;
+            let lhs_mask = merge_bitmasks_to_new(
+                l.null_mask.as_ref().map(|m| (m, lhs_offset, lhs_len)),
+                None,
+            );
+            let promoted = integer_to_decimal(lhs_slice, lhs_mask.as_ref(), r.precision, r.scale)?;
+            let result = decimal_binary(
+                (&promoted, 0, lhs_len),
+                (r.as_ref(), rhs_offset, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal64(result.into())))
         }
         #[cfg(feature = "decimal")]
@@ -685,8 +756,16 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Int64(r)),
         ) => {
             let rhs_slice = &r.data.as_slice()[rhs_offset..rhs_offset + rhs_len];
-            let promoted = integer_to_decimal(rhs_slice, r.null_mask.as_ref(), l.precision, l.scale)?;
-            let result = decimal_binary(l.as_ref(), &promoted, op)?;
+            let rhs_mask = merge_bitmasks_to_new(
+                r.null_mask.as_ref().map(|m| (m, rhs_offset, rhs_len)),
+                None,
+            );
+            let promoted = integer_to_decimal(rhs_slice, rhs_mask.as_ref(), l.precision, l.scale)?;
+            let result = decimal_binary(
+                (l.as_ref(), lhs_offset, lhs_len),
+                (&promoted, 0, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal64(result.into())))
         }
 
@@ -698,8 +777,16 @@ fn arithmetic_dispatch(
         ) => {
             let lhs_slice = &l.data.as_slice()[lhs_offset..lhs_offset + lhs_len];
             let data_i128: Vec64<i128> = lhs_slice.iter().map(|&v| v as i128).collect();
-            let promoted = integer_to_decimal(data_i128.as_slice(), l.null_mask.as_ref(), r.precision, r.scale)?;
-            let result = decimal_binary(&promoted, r.as_ref(), op)?;
+            let lhs_mask = merge_bitmasks_to_new(
+                l.null_mask.as_ref().map(|m| (m, lhs_offset, lhs_len)),
+                None,
+            );
+            let promoted = integer_to_decimal(data_i128.as_slice(), lhs_mask.as_ref(), r.precision, r.scale)?;
+            let result = decimal_binary(
+                (&promoted, 0, lhs_len),
+                (r.as_ref(), rhs_offset, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal128(result.into())))
         }
         #[cfg(feature = "decimal")]
@@ -709,8 +796,16 @@ fn arithmetic_dispatch(
         ) => {
             let rhs_slice = &r.data.as_slice()[rhs_offset..rhs_offset + rhs_len];
             let data_i128: Vec64<i128> = rhs_slice.iter().map(|&v| v as i128).collect();
-            let promoted = integer_to_decimal(data_i128.as_slice(), r.null_mask.as_ref(), l.precision, l.scale)?;
-            let result = decimal_binary(l.as_ref(), &promoted, op)?;
+            let rhs_mask = merge_bitmasks_to_new(
+                r.null_mask.as_ref().map(|m| (m, rhs_offset, rhs_len)),
+                None,
+            );
+            let promoted = integer_to_decimal(data_i128.as_slice(), rhs_mask.as_ref(), l.precision, l.scale)?;
+            let result = decimal_binary(
+                (l.as_ref(), lhs_offset, lhs_len),
+                (&promoted, 0, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal128(result.into())))
         }
         #[cfg(feature = "decimal")]
@@ -720,8 +815,16 @@ fn arithmetic_dispatch(
         ) => {
             let lhs_slice = &l.data.as_slice()[lhs_offset..lhs_offset + lhs_len];
             let data_i128: Vec64<i128> = lhs_slice.iter().map(|&v| v as i128).collect();
-            let promoted = integer_to_decimal(data_i128.as_slice(), l.null_mask.as_ref(), r.precision, r.scale)?;
-            let result = decimal_binary(&promoted, r.as_ref(), op)?;
+            let lhs_mask = merge_bitmasks_to_new(
+                l.null_mask.as_ref().map(|m| (m, lhs_offset, lhs_len)),
+                None,
+            );
+            let promoted = integer_to_decimal(data_i128.as_slice(), lhs_mask.as_ref(), r.precision, r.scale)?;
+            let result = decimal_binary(
+                (&promoted, 0, lhs_len),
+                (r.as_ref(), rhs_offset, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal128(result.into())))
         }
         #[cfg(feature = "decimal")]
@@ -731,8 +834,16 @@ fn arithmetic_dispatch(
         ) => {
             let rhs_slice = &r.data.as_slice()[rhs_offset..rhs_offset + rhs_len];
             let data_i128: Vec64<i128> = rhs_slice.iter().map(|&v| v as i128).collect();
-            let promoted = integer_to_decimal(data_i128.as_slice(), r.null_mask.as_ref(), l.precision, l.scale)?;
-            let result = decimal_binary(l.as_ref(), &promoted, op)?;
+            let rhs_mask = merge_bitmasks_to_new(
+                r.null_mask.as_ref().map(|m| (m, rhs_offset, rhs_len)),
+                None,
+            );
+            let promoted = integer_to_decimal(data_i128.as_slice(), rhs_mask.as_ref(), l.precision, l.scale)?;
+            let result = decimal_binary(
+                (l.as_ref(), lhs_offset, lhs_len),
+                (&promoted, 0, rhs_len),
+                op,
+            )?;
             Ok(Array::NumericArray(NumericArray::Decimal128(result.into())))
         }
 
@@ -746,7 +857,8 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Decimal32(r)),
         ) => {
             let lhs_slice = &l.data.as_slice()[lhs_offset..lhs_offset + lhs_len];
-            let rhs_f64: Vec64<f64> = r.data.as_slice().iter()
+            let rhs_f64: Vec64<f64> = r.data.as_slice()[rhs_offset..rhs_offset + rhs_len]
+                .iter()
                 .map(|&v| v as f64 / 10f64.powi(r.scale as i32))
                 .collect();
             Ok(Array::NumericArray(NumericArray::Float64(
@@ -759,7 +871,8 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Float64(r)),
         ) => {
             let rhs_slice = &r.data.as_slice()[rhs_offset..rhs_offset + rhs_len];
-            let lhs_f64: Vec64<f64> = l.data.as_slice().iter()
+            let lhs_f64: Vec64<f64> = l.data.as_slice()[lhs_offset..lhs_offset + lhs_len]
+                .iter()
                 .map(|&v| v as f64 / 10f64.powi(l.scale as i32))
                 .collect();
             Ok(Array::NumericArray(NumericArray::Float64(
@@ -772,7 +885,8 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Decimal64(r)),
         ) => {
             let lhs_slice = &l.data.as_slice()[lhs_offset..lhs_offset + lhs_len];
-            let rhs_f64: Vec64<f64> = r.data.as_slice().iter()
+            let rhs_f64: Vec64<f64> = r.data.as_slice()[rhs_offset..rhs_offset + rhs_len]
+                .iter()
                 .map(|&v| v as f64 / 10f64.powi(r.scale as i32))
                 .collect();
             Ok(Array::NumericArray(NumericArray::Float64(
@@ -785,7 +899,8 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Float64(r)),
         ) => {
             let rhs_slice = &r.data.as_slice()[rhs_offset..rhs_offset + rhs_len];
-            let lhs_f64: Vec64<f64> = l.data.as_slice().iter()
+            let lhs_f64: Vec64<f64> = l.data.as_slice()[lhs_offset..lhs_offset + lhs_len]
+                .iter()
                 .map(|&v| v as f64 / 10f64.powi(l.scale as i32))
                 .collect();
             Ok(Array::NumericArray(NumericArray::Float64(
@@ -799,7 +914,8 @@ fn arithmetic_dispatch(
         ) => {
             use num_traits::ToPrimitive;
             let lhs_slice = &l.data.as_slice()[lhs_offset..lhs_offset + lhs_len];
-            let rhs_f64: Vec64<f64> = r.data.as_slice().iter()
+            let rhs_f64: Vec64<f64> = r.data.as_slice()[rhs_offset..rhs_offset + rhs_len]
+                .iter()
                 .map(|v| v.to_f64().unwrap() / 10f64.powi(r.scale as i32))
                 .collect();
             Ok(Array::NumericArray(NumericArray::Float64(
@@ -813,7 +929,8 @@ fn arithmetic_dispatch(
         ) => {
             use num_traits::ToPrimitive;
             let rhs_slice = &r.data.as_slice()[rhs_offset..rhs_offset + rhs_len];
-            let lhs_f64: Vec64<f64> = l.data.as_slice().iter()
+            let lhs_f64: Vec64<f64> = l.data.as_slice()[lhs_offset..lhs_offset + lhs_len]
+                .iter()
                 .map(|v| v.to_f64().unwrap() / 10f64.powi(l.scale as i32))
                 .collect();
             Ok(Array::NumericArray(NumericArray::Float64(
@@ -829,7 +946,8 @@ fn arithmetic_dispatch(
         ) => {
             let lhs_f64: Vec64<f64> = l.data.as_slice()[lhs_offset..lhs_offset + lhs_len]
                 .iter().map(|&v| v as f64).collect();
-            let rhs_f64: Vec64<f64> = r.data.as_slice().iter()
+            let rhs_f64: Vec64<f64> = r.data.as_slice()[rhs_offset..rhs_offset + rhs_len]
+                .iter()
                 .map(|&v| v as f64 / 10f64.powi(r.scale as i32))
                 .collect();
             Ok(Array::NumericArray(NumericArray::Float64(
@@ -841,7 +959,8 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Decimal32(l)),
             Array::NumericArray(NumericArray::Float32(r)),
         ) => {
-            let lhs_f64: Vec64<f64> = l.data.as_slice().iter()
+            let lhs_f64: Vec64<f64> = l.data.as_slice()[lhs_offset..lhs_offset + lhs_len]
+                .iter()
                 .map(|&v| v as f64 / 10f64.powi(l.scale as i32))
                 .collect();
             let rhs_f64: Vec64<f64> = r.data.as_slice()[rhs_offset..rhs_offset + rhs_len]
@@ -857,7 +976,8 @@ fn arithmetic_dispatch(
         ) => {
             let lhs_f64: Vec64<f64> = l.data.as_slice()[lhs_offset..lhs_offset + lhs_len]
                 .iter().map(|&v| v as f64).collect();
-            let rhs_f64: Vec64<f64> = r.data.as_slice().iter()
+            let rhs_f64: Vec64<f64> = r.data.as_slice()[rhs_offset..rhs_offset + rhs_len]
+                .iter()
                 .map(|&v| v as f64 / 10f64.powi(r.scale as i32))
                 .collect();
             Ok(Array::NumericArray(NumericArray::Float64(
@@ -869,7 +989,8 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Decimal64(l)),
             Array::NumericArray(NumericArray::Float32(r)),
         ) => {
-            let lhs_f64: Vec64<f64> = l.data.as_slice().iter()
+            let lhs_f64: Vec64<f64> = l.data.as_slice()[lhs_offset..lhs_offset + lhs_len]
+                .iter()
                 .map(|&v| v as f64 / 10f64.powi(l.scale as i32))
                 .collect();
             let rhs_f64: Vec64<f64> = r.data.as_slice()[rhs_offset..rhs_offset + rhs_len]
@@ -886,7 +1007,8 @@ fn arithmetic_dispatch(
             use num_traits::ToPrimitive;
             let lhs_f64: Vec64<f64> = l.data.as_slice()[lhs_offset..lhs_offset + lhs_len]
                 .iter().map(|&v| v as f64).collect();
-            let rhs_f64: Vec64<f64> = r.data.as_slice().iter()
+            let rhs_f64: Vec64<f64> = r.data.as_slice()[rhs_offset..rhs_offset + rhs_len]
+                .iter()
                 .map(|v| v.to_f64().unwrap() / 10f64.powi(r.scale as i32))
                 .collect();
             Ok(Array::NumericArray(NumericArray::Float64(
@@ -899,7 +1021,8 @@ fn arithmetic_dispatch(
             Array::NumericArray(NumericArray::Float32(r)),
         ) => {
             use num_traits::ToPrimitive;
-            let lhs_f64: Vec64<f64> = l.data.as_slice().iter()
+            let lhs_f64: Vec64<f64> = l.data.as_slice()[lhs_offset..lhs_offset + lhs_len]
+                .iter()
                 .map(|v| v.to_f64().unwrap() / 10f64.powi(l.scale as i32))
                 .collect();
             let rhs_f64: Vec64<f64> = r.data.as_slice()[rhs_offset..rhs_offset + rhs_len]
@@ -1222,6 +1345,258 @@ mod decimal_dispatch_tests {
                 assert_eq!(a.data.as_slice(), &[100]); // 1.00
             }
             _ => panic!("expected Decimal64 result"),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Windowed operands
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn dispatch_decimal_window_uses_its_own_rows() {
+        let arr = arr_dec64!(&[1, 2, 3, 4], 18, 2);
+        for (offset, len, expected) in [(0, 4, &[2, 4, 6, 8][..]), (2, 2, &[6, 8][..])] {
+            let window = ArrayV::new(arr.clone(), offset, len);
+            let result =
+                resolve_binary_arithmetic(ArithmeticOperator::Add, window.clone(), window, None)
+                    .unwrap();
+            match result {
+                Array::NumericArray(NumericArray::Decimal64(a)) => {
+                    assert_eq!(a.data.as_slice(), expected);
+                }
+                _ => panic!("expected Decimal64 result"),
+            }
+        }
+    }
+
+    /// Every type pair that involves decimals returns the same result for a
+    /// window as for its rows copied into a new array.
+    #[test]
+    fn dispatch_decimal_windows_match_copied_rows() {
+        use crate::{arr_f32, arr_f32_opt, arr_f64_opt, arr_i32_opt, arr_i64_opt};
+
+        // The first three arrays on each side are decimals.
+        let lhs_dense = [
+            arr_dec32!((0..90).map(|i| i + 100).collect::<Vec64<i32>>(), 9, 2),
+            arr_dec64!((0..90).map(|i| i + 100).collect::<Vec64<i64>>(), 18, 2),
+            arr_dec128!((0..90).map(|i| i + 100).collect::<Vec64<i128>>(), 38, 2),
+            arr_i32!((0..90).map(|i| i + 100).collect::<Vec64<i32>>()),
+            arr_i64!((0..90).map(|i| i + 100).collect::<Vec64<i64>>()),
+            arr_f32!((0..90).map(|i| i as f32 + 100.0).collect::<Vec64<f32>>()),
+            arr_f64!((0..90).map(|i| i as f64 + 100.0).collect::<Vec64<f64>>()),
+        ];
+        let mask = Bitmask::from_bools(&(0..90).map(|i| i % 3 != 0).collect::<Vec<_>>());
+        let lhs_nulls = [
+            arr_dec32!((0..90).map(|i| i + 100).collect::<Vec64<i32>>(), 9, 2; mask.clone()),
+            arr_dec64!((0..90).map(|i| i + 100).collect::<Vec64<i64>>(), 18, 2; mask.clone()),
+            arr_dec128!((0..90).map(|i| i + 100).collect::<Vec64<i128>>(), 38, 2; mask),
+            arr_i32_opt!((0..90i32).map(|i| (i % 3 != 0).then_some(i + 100)).collect::<Vec64<_>>()),
+            arr_i64_opt!((0..90i64).map(|i| (i % 3 != 0).then_some(i + 100)).collect::<Vec64<_>>()),
+            arr_f32_opt!(
+                (0..90).map(|i| (i % 3 != 0).then_some(i as f32 + 100.0)).collect::<Vec64<_>>()
+            ),
+            arr_f64_opt!(
+                (0..90).map(|i| (i % 3 != 0).then_some(i as f64 + 100.0)).collect::<Vec64<_>>()
+            ),
+        ];
+        let rhs_dense = [
+            arr_dec32!((0..90).map(|i| i * 2 + 1).collect::<Vec64<i32>>(), 9, 2),
+            arr_dec64!((0..90).map(|i| i * 2 + 1).collect::<Vec64<i64>>(), 18, 2),
+            arr_dec128!((0..90).map(|i| i * 2 + 1).collect::<Vec64<i128>>(), 38, 2),
+            arr_i32!((0..90).map(|i| i * 2 + 1).collect::<Vec64<i32>>()),
+            arr_i64!((0..90).map(|i| i * 2 + 1).collect::<Vec64<i64>>()),
+            arr_f32!((0..90).map(|i| i as f32 * 2.0 + 1.0).collect::<Vec64<f32>>()),
+            arr_f64!((0..90).map(|i| i as f64 * 2.0 + 1.0).collect::<Vec64<f64>>()),
+        ];
+        let mask = Bitmask::from_bools(&(0..90).map(|i| i % 5 != 0).collect::<Vec<_>>());
+        let rhs_nulls = [
+            arr_dec32!((0..90).map(|i| i * 2 + 1).collect::<Vec64<i32>>(), 9, 2; mask.clone()),
+            arr_dec64!((0..90).map(|i| i * 2 + 1).collect::<Vec64<i64>>(), 18, 2; mask.clone()),
+            arr_dec128!((0..90).map(|i| i * 2 + 1).collect::<Vec64<i128>>(), 38, 2; mask),
+            arr_i32_opt!(
+                (0..90i32).map(|i| (i % 5 != 0).then_some(i * 2 + 1)).collect::<Vec64<_>>()
+            ),
+            arr_i64_opt!(
+                (0..90i64).map(|i| (i % 5 != 0).then_some(i * 2 + 1)).collect::<Vec64<_>>()
+            ),
+            arr_f32_opt!(
+                (0..90).map(|i| (i % 5 != 0).then_some(i as f32 * 2.0 + 1.0)).collect::<Vec64<_>>()
+            ),
+            arr_f64_opt!(
+                (0..90).map(|i| (i % 5 != 0).then_some(i as f64 * 2.0 + 1.0)).collect::<Vec64<_>>()
+            ),
+        ];
+
+        for (lhs, rhs) in [
+            (&lhs_dense, &rhs_dense),
+            (&lhs_nulls, &rhs_dense),
+            (&lhs_dense, &rhs_nulls),
+            (&lhs_nulls, &rhs_nulls),
+        ] {
+            let pairs = lhs
+                .iter()
+                .enumerate()
+                .flat_map(|(i, l)| rhs.iter().enumerate().map(move |(j, r)| (i, l, j, r)))
+                .filter(|(i, _, j, _)| *i < 3 || *j < 3);
+            let mut supported = 0;
+            for (_, l, _, r) in pairs {
+                for (loff, roff, len) in [(0, 0, 90), (5, 5, 70), (3, 17, 66), (88, 2, 2)] {
+                    let window = resolve_binary_arithmetic(
+                        ArithmeticOperator::Add,
+                        ArrayV::new(l.clone(), loff, len),
+                        ArrayV::new(r.clone(), roff, len),
+                        None,
+                    )
+                    .ok();
+                    let copied = resolve_binary_arithmetic(
+                        ArithmeticOperator::Add,
+                        l.slice_clone(loff, len),
+                        r.slice_clone(roff, len),
+                        None,
+                    )
+                    .ok();
+                    supported += window.is_some() as usize;
+                    // Miri varies the low bits of `powi`, which scales decimals to floats.
+                    if let (
+                        Some(Array::NumericArray(NumericArray::Float64(w))),
+                        Some(Array::NumericArray(NumericArray::Float64(c))),
+                    ) = (&window, &copied)
+                    {
+                        assert_eq!((w.len(), &w.null_mask), (c.len(), &c.null_mask));
+                        assert!(w.data.iter().zip(c.data.iter()).all(|(w, c)| (w - c).abs() < 1e-9));
+                    } else {
+                        assert_eq!(window, copied, "offsets {loff} {roff}, len {len}");
+                    }
+                }
+            }
+            // Int64 with Decimal32 and Int32 with Decimal64 are unsupported, in both orders.
+            assert_eq!(supported, (33 - 4) * 4);
+        }
+    }
+}
+
+#[cfg(test)]
+mod string_window_tests {
+    use super::*;
+    use crate::{FieldArray, arr_str32, arr_str32_opt};
+    #[cfg(feature = "large_string")]
+    use crate::{arr_str64, arr_str64_opt};
+
+    /// A row is null where either side is null, for whole arrays and for windows
+    /// at equal and different offsets.
+    #[test]
+    fn string_concat_nulls_from_either_side() {
+        for (l, r, whole, window, shifted) in [
+            (
+                arr_str32_opt!(Some("a"), Some("b"), None::<&str>, Some("d")),
+                arr_str32_opt!(None::<&str>, Some("x"), Some("y"), Some("z")),
+                arr_str32_opt!(None::<&str>, Some("bx"), None::<&str>, Some("dz")),
+                arr_str32_opt!(Some("bx"), None::<&str>, Some("dz")),
+                arr_str32_opt!(None::<&str>, None::<&str>, Some("dy")),
+            ),
+            #[cfg(feature = "large_string")]
+            (
+                arr_str64_opt!(Some("a"), Some("b"), None::<&str>, Some("d")),
+                arr_str64_opt!(None::<&str>, Some("x"), Some("y"), Some("z")),
+                arr_str64_opt!(None::<&str>, Some("bx"), None::<&str>, Some("dz")),
+                arr_str64_opt!(Some("bx"), None::<&str>, Some("dz")),
+                arr_str64_opt!(None::<&str>, None::<&str>, Some("dy")),
+            ),
+        ] {
+            let cases = [(0, 0, 4, whole), (1, 1, 3, window), (1, 0, 3, shifted)];
+            for (loff, roff, len, expected) in cases {
+                let result = resolve_binary_arithmetic(
+                    ArithmeticOperator::Add,
+                    ArrayV::new(l.clone(), loff, len),
+                    ArrayV::new(r.clone(), roff, len),
+                    None,
+                );
+                assert_eq!(result.unwrap(), expected, "offsets {loff} {roff}, len {len}");
+            }
+        }
+    }
+
+    /// Inputs without null masks give a result without one and a non-nullable
+    /// field. A mask on either input is kept, for whole arrays and windows.
+    #[test]
+    fn string_concat_keeps_a_null_mask_only_from_its_inputs() {
+        for (dense, nulls, whole, whole_nulls, window, window_mask) in [
+            (
+                arr_str32!("a", "b", "c"),
+                arr_str32_opt!(None::<&str>, Some("b"), Some("c")),
+                arr_str32!("aa", "bb", "cc"),
+                arr_str32_opt!(None::<&str>, Some("bb"), Some("cc")),
+                arr_str32!("bb", "cc"),
+                arr_str32!("bb", "cc"; Bitmask::new_set_all(2, true)),
+            ),
+            #[cfg(feature = "large_string")]
+            (
+                arr_str64!("a", "b", "c"),
+                arr_str64_opt!(None::<&str>, Some("b"), Some("c")),
+                arr_str64!("aa", "bb", "cc"),
+                arr_str64_opt!(None::<&str>, Some("bb"), Some("cc")),
+                arr_str64!("bb", "cc"),
+                arr_str64!("bb", "cc"; Bitmask::new_set_all(2, true)),
+            ),
+        ] {
+            for (l, r, offset, expected, nullable) in [
+                (&dense, &dense, 0, &whole, false),
+                (&nulls, &dense, 0, &whole_nulls, true),
+                (&dense, &dense, 1, &window, false),
+                (&nulls, &dense, 1, &window_mask, true),
+                (&dense, &nulls, 1, &window_mask, true),
+                (&nulls, &nulls, 1, &window_mask, true),
+            ] {
+                let result = resolve_binary_arithmetic(
+                    ArithmeticOperator::Add,
+                    ArrayV::new(l.clone(), offset, 3 - offset),
+                    ArrayV::new(r.clone(), offset, 3 - offset),
+                    None,
+                )
+                .unwrap();
+                assert_eq!(result, *expected);
+                assert_eq!(FieldArray::from_arr("test", result).field.nullable, nullable);
+            }
+        }
+    }
+
+    /// String concatenation returns the same result for a window as for its
+    /// rows copied into a new array.
+    #[test]
+    fn string_windows_match_copied_rows() {
+        let l = (0..40).map(|i| Some(format!("l{i}"))).collect::<Vec64<_>>();
+        let r = (0..40).map(|i| Some(format!("r{i}"))).collect::<Vec64<_>>();
+        let l_nulls =
+            (0..40).map(|i| (i % 3 != 0).then(|| format!("l{i}"))).collect::<Vec64<_>>();
+        let r_nulls =
+            (0..40).map(|i| (i % 3 != 0).then(|| format!("r{i}"))).collect::<Vec64<_>>();
+
+        for (l, r) in [
+            (arr_str32_opt!(l.clone()), arr_str32_opt!(r.clone())),
+            (arr_str32_opt!(l_nulls.clone()), arr_str32_opt!(r.clone())),
+            (arr_str32_opt!(l_nulls.clone()), arr_str32_opt!(r_nulls.clone())),
+            #[cfg(feature = "large_string")]
+            (arr_str64_opt!(l), arr_str64_opt!(r.clone())),
+            #[cfg(feature = "large_string")]
+            (arr_str64_opt!(l_nulls.clone()), arr_str64_opt!(r)),
+            #[cfg(feature = "large_string")]
+            (arr_str64_opt!(l_nulls), arr_str64_opt!(r_nulls)),
+        ] {
+            for (loff, roff, len) in [(0, 0, 40), (5, 5, 30), (3, 17, 21)] {
+                let window = resolve_binary_arithmetic(
+                    ArithmeticOperator::Add,
+                    ArrayV::new(l.clone(), loff, len),
+                    ArrayV::new(r.clone(), roff, len),
+                    None,
+                );
+                let copied = resolve_binary_arithmetic(
+                    ArithmeticOperator::Add,
+                    l.slice_clone(loff, len),
+                    r.slice_clone(roff, len),
+                    None,
+                );
+                assert_eq!(window.unwrap(), copied.unwrap(), "offsets {loff} {roff}, len {len}");
+            }
         }
     }
 }

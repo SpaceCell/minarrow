@@ -23,8 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `ArrayV::new` and `ArrayV::new_nc` now accept any window over `Array::Null`.
 * Fixed the C data interface release for schemas, empty arrays and categorical dictionaries
 * Masked arithmetic and bitwise kernels tail
-* Fixed `all_eq` for bitmask lengths that end just short of a full word
-* Fixed `Bitmask` equality and `resize` to ignore leftover bits past the end of the mask
+* `all_eq` compares bitmasks correctly at every length
+* `Bitmask` equality and `resize` ignore leftover bits past the end of the mask
+* Windowed datetime and dictionary arithmetic reads null masks from the window's own rows
+* `resolve_binary_arithmetic` respects window offsets for decimals, string concatenation and one-row broadcasting
+* String concatenation and `SuperArray` arithmetic return null when either side is null
+* Dictionary string arithmetic with nulls returns the correct row count
 
 ## Breaking
 * `SharedBuffer` can no longer be iterated by value, as it included a memory copy due to the ownership lifecycle. Consider `&buffer` which iterates by reference instead.
