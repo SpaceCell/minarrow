@@ -900,9 +900,9 @@ impl<T: Copy> From<&DatetimeArray<T>> for IntegerArray<T> {
 
 // Datetime <-> Datetime
 //
-// Width conversions keep the stored values and their time unit. Times of day and
-// durations keep their variant at the new width. Widened `Date32` values are typed
-// `Timestamp` in days, and narrow back to `Date32`. `Date64` and other `Timestamp`
+// Width conversions keep the stored values and their time unit. Times of day keep
+// their variant at the new width. Widened `Date32` values are typed `Timestamp` in
+// days, and narrow back to `Date32`. `Date64`, `Duration64` and other `Timestamp`
 // types have no 32-bit form, and narrowing them returns an error.
 #[cfg(feature = "datetime")]
 impl TryFrom<&DatetimeArray<i64>> for DatetimeArray<i32> {
@@ -910,13 +910,12 @@ impl TryFrom<&DatetimeArray<i64>> for DatetimeArray<i32> {
     fn try_from(src: &DatetimeArray<i64>) -> Result<Self, Self::Error> {
         let dtype = match &src.dtype {
             Dt::Time64(unit) => Dt::Time32(*unit),
-            Dt::Duration64(unit) => Dt::Duration32(*unit),
             Dt::Timestamp(TimeUnit::Days, _) => Dt::Date32,
             // 32-bit types pass through unchanged.
-            Dt::Date32 | Dt::Time32(_) | Dt::Duration32(_) => {
+            Dt::Date32 | Dt::Time32(_) => {
                 src.dtype.clone()
             }
-            Dt::Date64 | Dt::Timestamp(_, _) | Dt::Interval(_) => {
+            Dt::Date64 | Dt::Duration64(_) | Dt::Timestamp(_, _) | Dt::Interval(_) => {
                 return Err(MinarrowError::IncompatibleTypeError {
                     from: "DatetimeArray<i64>",
                     to: "DatetimeArray<i32>",
@@ -949,7 +948,6 @@ impl From<&DatetimeArray<i32>> for DatetimeArray<i64> {
             // 64-bit day counts are typed `Timestamp` in days, as `Date64` is in milliseconds.
             Dt::Date32 => Dt::Timestamp(TimeUnit::Days, None),
             Dt::Time32(unit) => Dt::Time64(*unit),
-            Dt::Duration32(unit) => Dt::Duration64(*unit),
             // 64-bit types pass through unchanged.
             Dt::Date64
             | Dt::Time64(_)

@@ -360,16 +360,12 @@ pub fn fmt_c(dtype: ArrowType) -> CString {
         },
 
         #[cfg(feature = "datetime")]
-        ArrowType::DateTime(Dt::Duration32(u)) => match u {
+        ArrowType::DateTime(Dt::Duration64(u)) => match u {
             TimeUnit::Seconds => b"tDs",
             TimeUnit::Milliseconds => b"tDm",
-            _ => panic!("Duration32 supports Seconds or Milliseconds only"),
-        },
-        #[cfg(feature = "datetime")]
-        ArrowType::DateTime(Dt::Duration64(u)) => match u {
             TimeUnit::Microseconds => b"tDu",
             TimeUnit::Nanoseconds => b"tDn",
-            _ => panic!("Duration64 supports Microseconds or Nanoseconds only"),
+            TimeUnit::Days => panic!("Duration64(Days) is invalid in Arrow C format"),
         },
 
         #[cfg(feature = "datetime")]
@@ -750,9 +746,9 @@ pub unsafe fn import_from_c(arr_ptr: *const ArrowArray, sch_ptr: *const ArrowSch
         #[cfg(feature = "datetime")]
         b"ttn" => ArrowType::DateTime(Dt::Time64(crate::TimeUnit::Nanoseconds)),
         #[cfg(feature = "datetime")]
-        b"tDs" => ArrowType::DateTime(Dt::Duration32(crate::TimeUnit::Seconds)),
+        b"tDs" => ArrowType::DateTime(Dt::Duration64(crate::TimeUnit::Seconds)),
         #[cfg(feature = "datetime")]
-        b"tDm" => ArrowType::DateTime(Dt::Duration32(crate::TimeUnit::Milliseconds)),
+        b"tDm" => ArrowType::DateTime(Dt::Duration64(crate::TimeUnit::Milliseconds)),
         #[cfg(feature = "datetime")]
         b"tDu" => ArrowType::DateTime(Dt::Duration64(crate::TimeUnit::Microseconds)),
         #[cfg(feature = "datetime")]
@@ -864,8 +860,7 @@ pub unsafe fn import_from_c(arr_ptr: *const ArrowArray, sch_ptr: *const ArrowSch
             #[cfg(feature = "datetime")]
             ArrowType::DateTime(
                 dtype @ (Dt::Date32
-                | Dt::Time32(_)
-                | Dt::Duration32(_)),
+                | Dt::Time32(_)),
             ) => unsafe { import_datetime::<i32>(arr, None, dtype) },
             #[cfg(feature = "datetime")]
             ArrowType::DateTime(
@@ -1015,8 +1010,7 @@ pub unsafe fn import_from_c_owned(
             #[cfg(feature = "datetime")]
             ArrowType::DateTime(
                 dtype @ (Dt::Date32
-                | Dt::Time32(_)
-                | Dt::Duration32(_)),
+                | Dt::Time32(_)),
             ) => import_datetime::<i32>(arr, Some(arr_box), dtype),
             #[cfg(feature = "datetime")]
             ArrowType::DateTime(
@@ -1137,8 +1131,7 @@ unsafe fn import_array_zero_copy(
             #[cfg(feature = "datetime")]
             ArrowType::DateTime(
                 dtype @ (Dt::Date32
-                | Dt::Time32(_)
-                | Dt::Duration32(_)),
+                | Dt::Time32(_)),
             ) => import_datetime::<i32>(arr, Some(arr_box), dtype),
             #[cfg(feature = "datetime")]
             ArrowType::DateTime(
@@ -3539,9 +3532,9 @@ fn parse_arrow_format(fmt: &[u8]) -> ArrowType {
         #[cfg(feature = "datetime")]
         b"ttn" => ArrowType::DateTime(Dt::Time64(crate::TimeUnit::Nanoseconds)),
         #[cfg(feature = "datetime")]
-        b"tDs" => ArrowType::DateTime(Dt::Duration32(crate::TimeUnit::Seconds)),
+        b"tDs" => ArrowType::DateTime(Dt::Duration64(crate::TimeUnit::Seconds)),
         #[cfg(feature = "datetime")]
-        b"tDm" => ArrowType::DateTime(Dt::Duration32(crate::TimeUnit::Milliseconds)),
+        b"tDm" => ArrowType::DateTime(Dt::Duration64(crate::TimeUnit::Milliseconds)),
         #[cfg(feature = "datetime")]
         b"tDu" => ArrowType::DateTime(Dt::Duration64(crate::TimeUnit::Microseconds)),
         #[cfg(feature = "datetime")]
@@ -3602,7 +3595,7 @@ mod tests {
     #[cfg(feature = "decimal")]
     use crate::{Vec64, arr_dec64, arr_dec128};
     #[cfg(feature = "datetime")]
-    use crate::{Dt, DatetimeArray, arr_dt64};
+    use crate::{Dt, DatetimeArray, arr_dt64, arr_dt64_opt};
     #[cfg(feature = "datetime")]
     use crate::ffi::arrow_c_ffi::import_from_c;
     use crate::ffi::arrow_c_ffi::{
@@ -4839,8 +4832,8 @@ mod tests {
             (Dt::Time32(TimeUnit::Milliseconds), "ttm"),
             (Dt::Time64(TimeUnit::Microseconds), "ttu"),
             (Dt::Time64(TimeUnit::Nanoseconds), "ttn"),
-            (Dt::Duration32(TimeUnit::Seconds), "tDs"),
-            (Dt::Duration32(TimeUnit::Milliseconds), "tDm"),
+            (Dt::Duration64(TimeUnit::Seconds), "tDs"),
+            (Dt::Duration64(TimeUnit::Milliseconds), "tDm"),
             (Dt::Duration64(TimeUnit::Microseconds), "tDu"),
             (Dt::Duration64(TimeUnit::Nanoseconds), "tDn"),
             (Dt::Timestamp(TimeUnit::Seconds, None), "tss:"),
@@ -4862,7 +4855,7 @@ mod tests {
     #[cfg(feature = "datetime")]
     fn test_array_dt(dtype: &Dt) -> Array {
         match dtype {
-            Dt::Date32 | Dt::Time32(_) | Dt::Duration32(_) => {
+            Dt::Date32 | Dt::Time32(_) => {
                 Array::from_datetime_i32(
                     DatetimeArray::<i32>::from_slice(&[1, 2, 3], dtype.clone()),
                 )
@@ -4908,6 +4901,103 @@ mod tests {
             assert_eq!(imported.arrow_type(), arrow_type, "owned import of {dtype}");
             assert_eq!(*imported, *array);
         }
+    }
+
+    /// The time units of an Arrow duration.
+    #[cfg(feature = "datetime")]
+    const DURATION_UNITS: [crate::TimeUnit; 4] = [
+        crate::TimeUnit::Seconds,
+        crate::TimeUnit::Milliseconds,
+        crate::TimeUnit::Microseconds,
+        crate::TimeUnit::Nanoseconds,
+    ];
+
+    /// Builds a five-row duration array with one null and values beyond 32 bits.
+    #[cfg(feature = "datetime")]
+    fn duration_array(unit: crate::TimeUnit) -> Array {
+        arr_dt64_opt!(
+            Dt::Duration64(unit);
+            Some(5_000_000_000_i64), None::<i64>, Some(-7_000_000_000_i64), Some(1), Some(i64::MAX)
+        )
+    }
+
+    /// Asserts the dtype, values and nulls of an array built by `duration_array`.
+    #[cfg(feature = "datetime")]
+    fn assert_duration_array(array: &Array, unit: crate::TimeUnit) {
+        let Array::TemporalArray(crate::TemporalArray::Datetime64(a)) = array else {
+            panic!("expected Datetime64, got {array:?}");
+        };
+        assert_eq!(a.dtype, Dt::Duration64(unit));
+        assert_eq!(a.len(), 5);
+        assert_eq!(a.null_count(), 1);
+        let values: Vec<Option<i64>> = (0..a.len()).map(|i| a.get(i)).collect();
+        assert_eq!(
+            values,
+            [Some(5_000_000_000), None, Some(-7_000_000_000), Some(1), Some(i64::MAX)]
+        );
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn test_duration64_round_trips_every_unit_through_c_data_interface() {
+        for unit in DURATION_UNITS {
+            let arrow_type = ArrowType::DateTime(Dt::Duration64(unit));
+            let array = Arc::new(duration_array(unit));
+
+            // Copying import.
+            let (arr_ptr, sch_ptr) =
+                export_to_c(array.clone(), schema_for("d", arrow_type.clone(), true));
+            // SAFETY: `export_to_c` returns valid, uniquely owned pointers. Each is
+            // released and freed once, after the copying import.
+            unsafe {
+                let imported = import_from_c(arr_ptr as *const _, sch_ptr as *const _);
+                assert_duration_array(&imported, unit);
+                ((*arr_ptr).release.unwrap())(arr_ptr);
+                ((*sch_ptr).release.unwrap())(sch_ptr);
+                drop(Box::from_raw(arr_ptr));
+                drop(Box::from_raw(sch_ptr));
+            }
+
+            // Owned import, which shares the exported buffer.
+            let (arr_ptr, sch_ptr) =
+                export_to_c(array.clone(), schema_for("d", arrow_type.clone(), true));
+            // SAFETY: `export_to_c` returns valid, uniquely owned pointers, and the
+            // import receives ownership of both.
+            let (imported, field) =
+                unsafe { import_from_c_owned(Box::from_raw(arr_ptr), Box::from_raw(sch_ptr)) };
+            assert_eq!(field.dtype, arrow_type);
+            assert_duration_array(&imported, unit);
+            assert_eq!(imported.data_ptr_and_byte_len().0, array.data_ptr_and_byte_len().0);
+        }
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn test_duration64_round_trips_every_unit_through_array_stream() {
+        use super::{export_array_stream, import_array_stream};
+
+        for unit in DURATION_UNITS {
+            let arrow_type = ArrowType::DateTime(Dt::Duration64(unit));
+            let field = Field::new("d", arrow_type.clone(), true, None);
+            let chunks = vec![Arc::new(duration_array(unit)), Arc::new(duration_array(unit))];
+            let mut stream = export_array_stream(chunks, field);
+            // SAFETY: `stream` is a valid, initialised stream for the whole call.
+            let (arrays, field) = unsafe { import_array_stream(&mut *stream) };
+            assert_eq!(field.dtype, arrow_type);
+            assert_eq!(arrays.len(), 2);
+            for array in &arrays {
+                assert_duration_array(array, unit);
+            }
+        }
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    #[should_panic(expected = "Duration64(Days) is invalid")]
+    fn test_duration64_export_rejects_days() {
+        let dtype = Dt::Duration64(crate::TimeUnit::Days);
+        let array = Arc::new(arr_dt64!(dtype.clone(); 1, 2, 3, 4));
+        let _ = export_to_c(array, schema_for("d", ArrowType::DateTime(dtype), false));
     }
 
     #[cfg(feature = "datetime")]

@@ -178,6 +178,11 @@ result = ma.echo_array(arr)
 print(f"  Output: {result.to_pylist()}")
 assert arr.to_pylist() == result.to_pylist(), "Duration array mismatch!"
 assert result.type == arr.type, f"Duration type mismatch: expected {arr.type}, got {result.type}"
+for unit in ("s", "ms", "us", "ns"):
+    arr = pa.array([5_000_000_000, None, -7_000_000_000, 1, 0], type=pa.duration(unit))
+    result = ma.echo_array(arr)
+    assert result.type == arr.type, f"Duration type mismatch: expected {arr.type}, got {result.type}"
+    assert result.equals(arr), f"Duration array mismatch for {arr.type}!"
 print("  ✓ PASSED")
 
 # Test 17: Timestamp with timezone roundtrip

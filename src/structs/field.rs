@@ -58,7 +58,6 @@ static UNNAMED_FIELD_COUNTER: AtomicUsize = AtomicUsize::new(1);
 ///     `Date64`
 ///     `Time32(TimeUnit)`
 ///     `Time64(TimeUnit)`
-///     `Duration32(TimeUnit)`
 ///     `Duration64(TimeUnit)`
 ///     `Timestamp(TimeUnit, Option<String>)`
 ///     `Interval(IntervalUnit)`

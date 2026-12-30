@@ -76,8 +76,8 @@ MinArrow stores temporal data in `DatetimeArray<i32>` or `DatetimeArray<i64>` to
 | `DatetimeArray<i64>` | `Timestamp(Milliseconds, tz)` | `tsm:tz` | `pa.TimestampArray` |
 | `DatetimeArray<i64>` | `Timestamp(Microseconds, tz)` | `tsu:tz` | `pa.TimestampArray` |
 | `DatetimeArray<i64>` | `Timestamp(Nanoseconds, tz)` | `tsn:tz` | `pa.TimestampArray` |
-| `DatetimeArray<i32>` | `Duration32(Seconds)` | `tDs` | `pa.DurationArray` |
-| `DatetimeArray<i32>` | `Duration32(Milliseconds)` | `tDm` | `pa.DurationArray` |
+| `DatetimeArray<i64>` | `Duration64(Seconds)` | `tDs` | `pa.DurationArray` |
+| `DatetimeArray<i64>` | `Duration64(Milliseconds)` | `tDm` | `pa.DurationArray` |
 | `DatetimeArray<i64>` | `Duration64(Microseconds)` | `tDu` | `pa.DurationArray` |
 | `DatetimeArray<i64>` | `Duration64(Nanoseconds)` | `tDn` | `pa.DurationArray` |
 

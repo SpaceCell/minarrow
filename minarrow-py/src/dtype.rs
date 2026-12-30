@@ -174,7 +174,7 @@ pub fn width_from_arrow(at: &ArrowType) -> u32 {
         Dictionary(idx) => cat_index_width(idx),
         #[cfg(feature = "datetime")]
         DateTime(
-            Dt::Date32 | Dt::Time32(_) | Dt::Duration32(_),
+            Dt::Date32 | Dt::Time32(_),
         ) => 32,
         #[cfg(feature = "datetime")]
         DateTime(

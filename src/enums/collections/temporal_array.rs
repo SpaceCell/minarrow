@@ -84,8 +84,8 @@ use crate::{
 pub enum TemporalArray {
     // The datetimes are chunked by their common memory layout, with the logical type
     // of each array held in its `Dt`.
-    Datetime32(Arc<DatetimeArray<i32>>), // DATE32, TIME32, DURATION(s), DURATION(ms) (32-bit)
-    // DATE64, TIMESTAMP (ms/us/ns), DURATION (ms/us/ns), TIME64, DURATION(us), DURATION(ns)
+    Datetime32(Arc<DatetimeArray<i32>>), // DATE32, TIME32 (32-bit)
+    // DATE64, TIMESTAMP (s/ms/us/ns), DURATION (s/ms/us/ns), TIME64
     Datetime64(Arc<DatetimeArray<i64>>),
     #[default]
     Null, // Default Marker for mem::take

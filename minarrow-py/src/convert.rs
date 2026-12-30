@@ -169,8 +169,7 @@ pub fn build_array_typed(data: &Bound<'_, PyAny>, dtype: &ArrowType) -> PyResult
         #[cfg(feature = "datetime")]
         ArrowType::DateTime(
             dtype @ (Dt::Date32
-            | Dt::Time32(_)
-            | Dt::Duration32(_)),
+            | Dt::Time32(_)),
         ) => build_temporal!(i32, from_datetime_i32, dtype),
         #[cfg(feature = "datetime")]
         ArrowType::DateTime(

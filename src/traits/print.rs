@@ -331,7 +331,7 @@ pub(crate) fn print_ndarray_body<T: Float + Display>(
 ///   `2026-01-01 09:30:00+00:00`.
 /// - `Time32` and `Time64` print the time of day as `HH:MM:SS`, with the
 ///   fraction digits of their time unit.
-/// - `Duration32` and `Duration64` print the stored count with its time unit
+/// - `Duration64` prints the stored count with its time unit
 ///   suffix, as in `90s`.
 ///
 /// With `time_zones`:
@@ -899,7 +899,7 @@ mod tests {
         let arr = timestamp_array(&[Some(90), Some(-5), None], Dt::Duration64(TimeUnit::Seconds));
         assert_datetime_text(arr, &["90s", "-5s", "null"]);
 
-        let arr = DatetimeArray::<i32>::from_slice(&[1_500], Dt::Duration32(TimeUnit::Milliseconds));
+        let arr = DatetimeArray::<i64>::from_slice(&[1_500], Dt::Duration64(TimeUnit::Milliseconds));
         assert_eq!(arr.to_string().lines().last(), Some("[1500ms]"));
     }
 

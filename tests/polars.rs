@@ -23,7 +23,7 @@ use minarrow::{
     fa_str32, fa_u32,
 };
 #[cfg(feature = "datetime")]
-use minarrow::{Dt, TemporalArray, TimeUnit};
+use minarrow::{Dt, TemporalArray, TimeUnit, arr_dt64_opt};
 use polars_core::prelude::*;
 
 // ----- helpers -----
@@ -462,8 +462,8 @@ fn temporal_types() -> Vec<Dt> {
         Dt::Time32(TimeUnit::Milliseconds),
         Dt::Time64(TimeUnit::Microseconds),
         Dt::Time64(TimeUnit::Nanoseconds),
-        Dt::Duration32(TimeUnit::Seconds),
-        Dt::Duration32(TimeUnit::Milliseconds),
+        Dt::Duration64(TimeUnit::Seconds),
+        Dt::Duration64(TimeUnit::Milliseconds),
         Dt::Duration64(TimeUnit::Microseconds),
         Dt::Duration64(TimeUnit::Nanoseconds),
         Dt::Timestamp(TimeUnit::Seconds, None),
@@ -479,7 +479,7 @@ fn temporal_types() -> Vec<Dt> {
 #[cfg(feature = "datetime")]
 fn test_array_dt(dtype: &Dt) -> Array {
     match dtype {
-        Dt::Date32 | Dt::Time32(_) | Dt::Duration32(_) => {
+        Dt::Date32 | Dt::Time32(_) => {
             Array::from_datetime_i32(minarrow::DatetimeArray::<i32>::from_slice(
                 &[1, 2, 3],
                 dtype.clone(),
@@ -502,8 +502,8 @@ fn polars_returned_type(dtype: &Dt) -> Dt {
         Dt::Time32(_) | Dt::Time64(_) => {
             Dt::Time64(TimeUnit::Nanoseconds)
         }
-        Dt::Duration32(TimeUnit::Seconds) => {
-            Dt::Duration32(TimeUnit::Milliseconds)
+        Dt::Duration64(TimeUnit::Seconds) => {
+            Dt::Duration64(TimeUnit::Milliseconds)
         }
         Dt::Timestamp(TimeUnit::Seconds, tz) => {
             Dt::Timestamp(TimeUnit::Milliseconds, tz.clone())
@@ -657,6 +657,60 @@ fn rt_polars_duration_ns() {
         a,
     );
     round_trip_field_array_polars(fa);
+}
+
+/// Polars has no second unit for durations. Seconds arrive in Polars as
+/// milliseconds, and every other unit is unchanged.
+#[cfg(feature = "datetime")]
+#[test]
+fn rt_polars_duration64_every_unit() {
+    let values = [Some(5_000_000_000), None, Some(-7_000_000_000), Some(1), Some(0)];
+    for (unit, polars_unit, returned, scale) in [
+        (
+            TimeUnit::Seconds,
+            polars_core::prelude::TimeUnit::Milliseconds,
+            TimeUnit::Milliseconds,
+            1_000,
+        ),
+        (
+            TimeUnit::Milliseconds,
+            polars_core::prelude::TimeUnit::Milliseconds,
+            TimeUnit::Milliseconds,
+            1,
+        ),
+        (
+            TimeUnit::Microseconds,
+            polars_core::prelude::TimeUnit::Microseconds,
+            TimeUnit::Microseconds,
+            1,
+        ),
+        (
+            TimeUnit::Nanoseconds,
+            polars_core::prelude::TimeUnit::Nanoseconds,
+            TimeUnit::Nanoseconds,
+            1,
+        ),
+    ] {
+        let array = arr_dt64_opt!(Dt::Duration64(unit); minarrow::Vec64::from_slice(&values));
+        let expected: Vec<Option<i64>> = values.iter().map(|v| v.map(|v| v * scale)).collect();
+
+        // The values and dtype in Polars.
+        let series = FieldArray::from_arr("d", array).to_polars();
+        assert_eq!(series.dtype(), &DataType::Duration(polars_unit));
+        assert_eq!(series.null_count(), 1);
+        let physical = series.to_physical_repr();
+        let polars_values: Vec<Option<i64>> = physical.i64().unwrap().iter().collect();
+        assert_eq!(polars_values, expected, "values in Polars for {unit}");
+
+        // The values and dtype on return.
+        let back = FieldArray::from_polars(&series);
+        assert_eq!(back.field.dtype, ArrowType::DateTime(Dt::Duration64(returned)));
+        assert_eq!(back.array.null_count(), 1);
+        assert_eq!(
+            back.array,
+            arr_dt64_opt!(Dt::Duration64(returned); minarrow::Vec64::from_slice(&expected))
+        );
+    }
 }
 
 // ----- Nullability -----

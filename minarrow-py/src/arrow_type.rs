@@ -266,7 +266,6 @@ macro_rules! py_arrow_type_datetime {
             DateTime::Date32(), DateTime::Date64(),
             DateTime::Time32 { unit: PyTimeUnit },
             DateTime::Time64 { unit: PyTimeUnit },
-            DateTime::Duration32 { unit: PyTimeUnit },
             DateTime::Duration64 { unit: PyTimeUnit },
             DateTime::Timestamp { unit: PyTimeUnit, tz: Option<String> },
             DateTime::Interval { unit: PyIntervalUnit },

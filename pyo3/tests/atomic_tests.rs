@@ -56,7 +56,7 @@
 use minarrow::ffi::arrow_dtype::{ArrowType, Dt};
 use minarrow::{
     Array, BooleanArray, Field, FieldArray, FloatArray, IntegerArray, MaskedArray, NumericArray,
-    StringArray, SuperArray, SuperTable, Table, TextArray,
+    StringArray, SuperArray, SuperTable, Table, TextArray, Vec64, arr_dt64_opt,
 };
 use minarrow_pyo3::ffi::{to_py, to_rust};
 use minarrow_pyo3::{PyArray, PyRecordBatch, PyTable};
@@ -130,6 +130,7 @@ fn main() -> PyResult<()> {
         run_test("timestamp roundtrip", || test_timestamp_roundtrip(py), &mut passed, &mut failed);
         run_test("timestamp with tz roundtrip", || test_timestamp_tz_roundtrip(py), &mut passed, &mut failed);
         run_test("duration roundtrip", || test_duration_roundtrip(py), &mut passed, &mut failed);
+        run_test("duration roundtrip in every unit", || test_duration_every_unit_roundtrip(py), &mut passed, &mut failed);
 
         // Categorical: Rust → Python → Rust
         println!("\n--- Categorical ---");
@@ -143,6 +144,7 @@ fn main() -> PyResult<()> {
         run_test("import timestamp from pyarrow", || test_import_timestamp(py), &mut passed, &mut failed);
         run_test("import timestamp+tz from pyarrow", || test_import_timestamp_tz(py), &mut passed, &mut failed);
         run_test("import duration from pyarrow", || test_import_duration(py), &mut passed, &mut failed);
+        run_test("import duration from pyarrow in every unit", || test_import_duration_every_unit(py), &mut passed, &mut failed);
         run_test("import dictionary from pyarrow", || test_import_dictionary(py), &mut passed, &mut failed);
         run_test("import float32 from pyarrow", || test_import_float32(py), &mut passed, &mut failed);
         run_test("import boolean from pyarrow", || test_import_boolean(py), &mut passed, &mut failed);
@@ -1250,6 +1252,46 @@ fn test_duration_roundtrip(py: Python<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// Duration values with one null, and values beyond 32 bits.
+const DURATION_VALUES: [Option<i64>; 5] =
+    [Some(5_000_000_000), None, Some(-7_000_000_000), Some(1), Some(0)];
+
+/// Every duration unit, paired with the PyArrow unit.
+const DURATION_UNITS: [(minarrow::TimeUnit, &str); 4] = [
+    (minarrow::TimeUnit::Seconds, "s"),
+    (minarrow::TimeUnit::Milliseconds, "ms"),
+    (minarrow::TimeUnit::Microseconds, "us"),
+    (minarrow::TimeUnit::Nanoseconds, "ns"),
+];
+
+fn test_duration_every_unit_roundtrip(py: Python<'_>) -> Result<(), String> {
+    let pa = py.import("pyarrow").map_err(|e| format!("{}", e))?;
+    for (unit, name) in DURATION_UNITS {
+        let array = arr_dt64_opt!(Dt::Duration64(unit); Vec64::from_slice(&DURATION_VALUES));
+        let fa = FieldArray::from_arr("dur", array.clone());
+
+        // The dtype and values in PyArrow.
+        let py_obj = PyArray::from(fa).into_pyobject(py).map_err(|e| format!("{}", e))?;
+        let pa_int64 = pa.call_method0("int64").map_err(|e| format!("{}", e))?;
+        let py_type = py_obj.getattr("type").map_err(|e| format!("{}", e))?;
+        assert_eq!(py_type.to_string(), format!("duration[{name}]"));
+        let values: Vec<Option<i64>> = py_obj
+            .call_method1("cast", (pa_int64,))
+            .and_then(|a| a.call_method0("to_pylist"))
+            .and_then(|l| l.extract())
+            .map_err(|e| format!("{}", e))?;
+        assert_eq!(values, DURATION_VALUES);
+
+        // The dtype, values and nulls on return.
+        let back: PyArray = py_obj.extract().map_err(|e| format!("{}", e))?;
+        let back = back.into_inner();
+        assert_eq!(back.field.dtype, ArrowType::DateTime(Dt::Duration64(unit)));
+        assert_eq!(back.array, array);
+        assert_eq!(back.array.null_count(), 1);
+    }
+    Ok(())
+}
+
 // ── Categorical: Rust → Python → Rust ─────────────────────────────
 
 fn test_categorical32_roundtrip(py: Python<'_>) -> Result<(), String> {
@@ -1367,6 +1409,26 @@ fn test_import_duration(py: Python<'_>) -> Result<(), String> {
     match &result.field.dtype {
         ArrowType::DateTime(Dt::Duration64(minarrow::TimeUnit::Microseconds)) => {}
         _ => return Err(format!("Expected Duration64(us), got unexpected variant")),
+    }
+    Ok(())
+}
+
+fn test_import_duration_every_unit(py: Python<'_>) -> Result<(), String> {
+    let pa = py.import("pyarrow").map_err(|e| format!("{}", e))?;
+    for (unit, name) in DURATION_UNITS {
+        let pa_dur = pa.call_method1("duration", (name,)).map_err(|e| format!("{}", e))?;
+        let py_arr = pa
+            .call_method1("array", (DURATION_VALUES.to_vec(), pa_dur))
+            .map_err(|e| format!("{}", e))?;
+        let result = to_rust::try_capsule_array(&py_arr)
+            .ok_or("__arrow_c_array__ not available")?
+            .map_err(|e| format!("{}", e))?;
+        assert_eq!(result.field.dtype, ArrowType::DateTime(Dt::Duration64(unit)));
+        assert_eq!(
+            result.array,
+            arr_dt64_opt!(Dt::Duration64(unit); Vec64::from_slice(&DURATION_VALUES))
+        );
+        assert_eq!(result.array.null_count(), 1);
     }
     Ok(())
 }

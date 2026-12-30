@@ -32,8 +32,8 @@
 //! unchanged: `Int8/16/32/64`, `UInt8/16/32/64`, `Float32/64`, `Boolean`,
 //! `String` / `LargeString`, `Dictionary` (categorical), `Date32`, `Date64`,
 //! `Time32(Seconds | Milliseconds)`, `Time64(Microseconds | Nanoseconds)`,
-//! `Timestamp` (all four units with and without a timezone), `Duration32`,
-//! and `Duration64`.
+//! `Timestamp` (all four units with and without a timezone), and
+//! `Duration64` (all four units).
 //!
 //! ## Null masks
 //!

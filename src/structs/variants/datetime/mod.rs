@@ -117,7 +117,7 @@ pub const UNIX_EPOCH_JULIAN_DAY: i64 = 2_440_588;
 ///
 /// ### Type validation
 /// The constructors panic when `dtype` does not match the storage width of `T`.
-/// `Date32`, `Time32` and `Duration32` require a 32-bit `T`, and `Date64`, `Time64`,
+/// `Date32` and `Time32` require a 32-bit `T`, and `Date64`, `Time64`,
 /// `Duration64` and `Timestamp` require a 64-bit `T`. `Interval` is rejected, as
 /// `DatetimeArray` does not hold interval data.
 ///
@@ -191,7 +191,7 @@ impl<T: Integer> DatetimeArray<T> {
         let data: Buffer<T> = data.into();
         try_validate_null_mask_len(data.len(), &null_mask)?;
         let width = match &dtype {
-            Dt::Date32 | Dt::Time32(_) | Dt::Duration32(_) => Some(4),
+            Dt::Date32 | Dt::Time32(_) => Some(4),
             Dt::Date64 | Dt::Time64(_) | Dt::Duration64(_) | Dt::Timestamp(_, _) => Some(8),
             Dt::Interval(_) => None,
         };
@@ -267,7 +267,6 @@ impl<T: Integer> DatetimeArray<T> {
             Dt::Date64 => TimeUnit::Milliseconds,
             Dt::Time32(unit)
             | Dt::Time64(unit)
-            | Dt::Duration32(unit)
             | Dt::Duration64(unit)
             | Dt::Timestamp(unit, _) => *unit,
             Dt::Interval(_) => {
@@ -283,7 +282,7 @@ impl<T: Integer> DatetimeArray<T> {
     fn validate_dtype(dtype: &Dt) {
         let width = std::mem::size_of::<T>() * 8;
         let expected = match dtype {
-            Dt::Date32 | Dt::Time32(_) | Dt::Duration32(_) => 32,
+            Dt::Date32 | Dt::Time32(_) => 32,
             Dt::Date64
             | Dt::Time64(_)
             | Dt::Duration64(_)
@@ -1123,14 +1122,6 @@ mod dtype_tests {
                 Dt::Time32(TimeUnit::Milliseconds),
                 TimeUnit::Milliseconds,
             ),
-            (
-                Dt::Duration32(TimeUnit::Seconds),
-                TimeUnit::Seconds,
-            ),
-            (
-                Dt::Duration32(TimeUnit::Milliseconds),
-                TimeUnit::Milliseconds,
-            ),
         ]
     }
 
@@ -1145,6 +1136,14 @@ mod dtype_tests {
             (
                 Dt::Time64(TimeUnit::Nanoseconds),
                 TimeUnit::Nanoseconds,
+            ),
+            (
+                Dt::Duration64(TimeUnit::Seconds),
+                TimeUnit::Seconds,
+            ),
+            (
+                Dt::Duration64(TimeUnit::Milliseconds),
+                TimeUnit::Milliseconds,
             ),
             (
                 Dt::Duration64(TimeUnit::Microseconds),
@@ -1306,11 +1305,11 @@ mod dtype_tests {
 
     #[test]
     #[should_panic(expected = "requires 32-bit storage")]
-    fn from_vec64_rejects_duration32_on_64_bit_storage() {
+    fn from_vec64_rejects_time32_on_64_bit_storage() {
         let _ = DatetimeArray::<i64>::from_vec64(
             vec64![1, 2],
             None,
-            Dt::Duration32(TimeUnit::Milliseconds),
+            Dt::Time32(TimeUnit::Milliseconds),
         );
     }
 
@@ -1369,8 +1368,8 @@ mod dtype_tests {
                 Dt::Time64(TimeUnit::Seconds),
             ),
             (
-                Dt::Duration32(TimeUnit::Milliseconds),
-                Dt::Duration64(TimeUnit::Milliseconds),
+                Dt::Time32(TimeUnit::Milliseconds),
+                Dt::Time64(TimeUnit::Milliseconds),
             ),
         ];
         for (narrow, wide) in cases {
@@ -1398,6 +1397,30 @@ mod dtype_tests {
         ] {
             let arr = DatetimeArray::<i64>::from_slice(&[1, 2], dtype);
             assert!(DatetimeArray::<i32>::try_from(&arr).is_err());
+        }
+    }
+
+    #[test]
+    fn narrowing_durations_errors_for_every_unit() {
+        for unit in [
+            TimeUnit::Seconds,
+            TimeUnit::Milliseconds,
+            TimeUnit::Microseconds,
+            TimeUnit::Nanoseconds,
+        ] {
+            let dtype = Dt::Duration64(unit);
+            let array = crate::arr_dt64!(dtype.clone(); 1, 2, 3, 4);
+            let Array::TemporalArray(temporal) = &array else {
+                panic!("expected TemporalArray, got {array:?}");
+            };
+            assert_eq!(
+                temporal.try_dt32().unwrap_err(),
+                MinarrowError::IncompatibleTypeError {
+                    from: "DatetimeArray<i64>",
+                    to: "DatetimeArray<i32>",
+                    message: Some(format!("{dtype} has no 32-bit temporal type")),
+                }
+            );
         }
     }
 

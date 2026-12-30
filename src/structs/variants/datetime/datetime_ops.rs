@@ -837,7 +837,6 @@ impl<T: Integer + FromPrimitive> DatetimeOps for DatetimeArray<T> {
             Dt::Date64 => Dt::Timestamp(new_unit, None),
             Dt::Time32(_) => Dt::Time32(new_unit),
             Dt::Time64(_) => Dt::Time64(new_unit),
-            Dt::Duration32(_) => Dt::Duration32(new_unit),
             Dt::Duration64(_) => Dt::Duration64(new_unit),
             Dt::Timestamp(_, tz) => Dt::Timestamp(new_unit, tz.clone()),
             Dt::Interval(_) => {
@@ -1877,7 +1876,7 @@ mod tests {
         for dtype in [
             Dt::Date32,
             Dt::Time32(TimeUnit::Seconds),
-            Dt::Duration32(TimeUnit::Milliseconds),
+            Dt::Time32(TimeUnit::Milliseconds),
         ] {
             let arr = DatetimeArray::<i32>::from_slice(&[19_000], dtype.clone());
             assert_eq!(arr.add_days(1).unwrap().dtype, dtype);
@@ -1929,14 +1928,14 @@ mod tests {
             time32.cast_time_unit(TimeUnit::Milliseconds).unwrap().dtype,
             Dt::Time32(TimeUnit::Milliseconds)
         );
-        let duration32 =
-            DatetimeArray::<i32>::from_slice(&[1], Dt::Duration32(TimeUnit::Seconds));
+        let duration64 =
+            DatetimeArray::<i64>::from_slice(&[1], Dt::Duration64(TimeUnit::Seconds));
         assert_eq!(
-            duration32
+            duration64
                 .cast_time_unit(TimeUnit::Milliseconds)
                 .unwrap()
                 .dtype,
-            Dt::Duration32(TimeUnit::Milliseconds)
+            Dt::Duration64(TimeUnit::Milliseconds)
         );
 
         let date32 = DatetimeArray::<i32>::from_slice(&[19_000], Dt::Date32);
