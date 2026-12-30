@@ -1,0 +1,95 @@
+name: memory-safety
+
+# Runs the Rust library tests under Miri and AddressSanitizer, on demand and
+# before each release through release.yml.
+
+on:
+  workflow_dispatch: {}
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+jobs:
+  miri:
+    name: miri • ${{ matrix.group }} (nightly)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Miri interprets all test threads on one core, therefore the tests are
+        # split across jobs by module. The `other` group skips the modules of
+        # every other group, which ensures that new modules are always tested.
+        include:
+          - group: bitmask-kernels
+            tests: "kernels::bitmask"
+          - group: kernels
+            tests: "kernels:: --skip kernels::bitmask --skip kernels::string"
+          - group: string-traits
+            tests: "kernels::string traits::"
+          - group: bitmask-table
+            tests: "structs::bitmask structs::table"
+          - group: variants-views
+            tests: "structs::variants structs::views"
+          - group: other
+            tests: >-
+              --skip kernels::
+              --skip structs::bitmask
+              --skip structs::table
+              --skip structs::variants
+              --skip structs::views
+              --skip traits::
+    env:
+      CARGO_INCREMENTAL: 0
+      MIRIFLAGS: -Zmiri-disable-isolation -Zmiri-tree-borrows
+      # AddressSanitizer covers the features that are left out here:
+      # - `memfd` and `vmap64` map memory through the operating system.
+      # - `cast_arrow`, `cast_polars` and `c_ffi_tests` call other crates or C.
+      # - `parallel_proc` keeps Rayon threads running when the tests end.
+      # - `shared_dict` and `fast_dict` exceed the time and memory of a runner.
+      FEATURES: >-
+        log,default_categorical_8,extended_categorical,extended_numeric_types,decimal,cube,scalar_type,value_type,chunked,allow_mixed_array_batches,large_string,views,matrix,ndarray,dlpack,xarray,datetime,simd,datetime_ops,time_zones,str_arithmetic,fast_hash,broadcast,hash,size,arena,table_metadata,select,regex,lbuffer
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (nightly)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly
+          components: miri,rust-src
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          key: miri-${{ matrix.group }}
+
+      - run: cargo +nightly miri test --lib --locked --features "$FEATURES" -- --test-threads=1 ${{ matrix.tests }}
+
+  address-sanitizer:
+    name: address-sanitizer (nightly)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Line tables give source locations in the reports, and keep the target
+      # dir within disk limits.
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      RUSTFLAGS: -Zsanitizer=address
+      ASAN_OPTIONS: detect_leaks=1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (nightly)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          key: address-sanitizer
+
+      # The target is set to keep the sanitizer flags off build scripts and
+      # procedural macros.
+      - run: cargo +nightly test --lib --locked --all-features --target x86_64-unknown-linux-gnu

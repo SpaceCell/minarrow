@@ -3381,8 +3381,12 @@ mod tests {
 
     #[test]
     fn test_pow_parse_string_as_float() {
-        assert_eq!(String32("9.0".into()).pow(Float32(0.5)), Float64(3.0));
-        assert_eq!(Float64(16.0).pow(String32("0.25".into())), Float64(2.0));
+        let out = String32("9.0".into()).pow(Float32(0.5));
+        assert!(matches!(out, Float64(_)));
+        assert!((out.f64() - 3.0).abs() < 1e-14);
+        let out = Float64(16.0).pow(String32("0.25".into()));
+        assert!(matches!(out, Float64(_)));
+        assert!((out.f64() - 2.0).abs() < 1e-14);
     }
 
     #[test]

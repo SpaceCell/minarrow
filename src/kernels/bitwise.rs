@@ -532,12 +532,18 @@ mod tests {
         }
     }
 
+    /// Mask lengths checked under Miri, covering the ends of bytes, SIMD lanes
+    /// and 64-bit mask words. Other test runs check every length.
+    const MIRI_MASK_LENGTHS: [usize; 18] = [
+        1, 3, 4, 5, 7, 8, 9, 16, 17, 31, 32, 33, 57, 63, 64, 65, 128, 130,
+    ];
+
     /// Masked bitwise kernels given an all-set mask match a scalar reference
     /// at every length up to 256, including the lengths that end 57 to 63 rows
     /// into a 64-bit mask word.
     #[test]
     fn bitwise_all_set_mask_matches_scalar_reference() {
-        for len in 0..=256usize {
+        for len in (0..=256usize).filter(|len| !cfg!(miri) || MIRI_MASK_LENGTHS.contains(len)) {
             let mask = Bitmask::new_set_all(len, true);
             let lhs: Vec64<i64> = (0..len).map(|i| i as i64 * 0x1F3 - 77).collect();
             let rhs: Vec64<i64> = (0..len).map(|i| (i as i64) << 3 ^ 0x5A).collect();
@@ -561,7 +567,7 @@ mod tests {
     /// from 1 to 130, with and without nulls.
     #[test]
     fn mask_lengths_bitwise_matches_scalar_reference() {
-        for len in 1..=130usize {
+        for len in (1..=130usize).filter(|len| !cfg!(miri) || MIRI_MASK_LENGTHS.contains(len)) {
             let lhs: Vec64<i64> = (0..len).map(|i| i as i64 * 0x1F3 - 77).collect();
             let rhs: Vec64<i64> = (0..len).map(|i| (i as i64) << 3 ^ 0x5A).collect();
             for nulls in [false, true] {

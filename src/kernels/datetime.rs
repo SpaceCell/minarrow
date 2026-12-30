@@ -1015,6 +1015,14 @@ mod floor_tests {
         TimeUnit::Days,
     ];
 
+    /// Rows in each array of random values. Miri runs use enough rows to extend
+    /// past the first mask word.
+    const RANDOM_ROWS: usize = if cfg!(miri) { 88 } else { 4000 };
+
+    /// Step between the time units checked with random values. Miri runs check
+    /// seconds and days.
+    const UNIT_STEP: usize = if cfg!(miri) { 4 } else { 1 };
+
     fn units_per_day(unit: TimeUnit) -> i64 {
         match unit {
             TimeUnit::Seconds => 86_400,
@@ -1027,7 +1035,7 @@ mod floor_tests {
 
     /// Values at and around the epoch, Sunday week starts, the `time` crate's
     /// range limits, the `i32` Julian day wrap of the `Days` unit and the ends
-    /// of the `i64` and `i32` ranges.
+    /// of the `i64` and `i32` ranges. Miri runs use every 29th value.
     fn boundary_values(unit: TimeUnit) -> Vec<i64> {
         let per_day = units_per_day(unit) as i128;
         let min_day = Date::MIN.to_julian_day() as i128 - 2_440_588;
@@ -1069,7 +1077,7 @@ mod floor_tests {
                 }
             }
         }
-        out
+        out.into_iter().step_by(if cfg!(miri) { 29 } else { 1 }).collect()
     }
 
     /// Runs both forms over the window, returning `None` when the form panics.
@@ -1142,10 +1150,10 @@ mod floor_tests {
     #[test]
     fn floor_matches_reference_across_i64_range() {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-        for unit in UNITS {
+        for unit in UNITS.into_iter().step_by(UNIT_STEP) {
             let per_day = units_per_day(unit);
             for scenario in 0..3 {
-                let values: Vec<i64> = (0..4000)
+                let values: Vec<i64> = (0..RANDOM_ROWS)
                     .map(|_| match scenario {
                         // The full i64 range.
                         0 => rng.next() as i64,
@@ -1156,7 +1164,7 @@ mod floor_tests {
                         _ => rng.next() as i64 % (40 * per_day),
                     })
                     .collect();
-                for density in [0u64, 5, 50, 100] {
+                for density in [0u64, 5, 50, 100].into_iter().filter(|d| !cfg!(miri) || *d == 50) {
                     let mask = (density < 100).then(|| {
                         let mut m = Bitmask::new_set_all(values.len(), true);
                         for i in 0..values.len() {
@@ -1172,7 +1180,7 @@ mod floor_tests {
                         Dt::Timestamp(unit, None),
                     );
                     let n = values.len();
-                    for (offset, len) in [(0, n), (3, n - 3), (65, 1000), (n, 0)] {
+                    for (offset, len) in [(0, n), (3, n - 3), (65, n / 4), (n, 0)] {
                         assert_same(
                             &src,
                             offset,
@@ -1281,10 +1289,10 @@ mod floor_tests {
     #[test]
     fn truncate_week_matches_reference_with_nulls_and_offsets() {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-        for unit in UNITS {
+        for unit in UNITS.into_iter().step_by(UNIT_STEP) {
             let per_day = units_per_day(unit);
             for scenario in 0..2 {
-                let values: Vec<i64> = (0..4000)
+                let values: Vec<i64> = (0..RANDOM_ROWS)
                     .map(|_| match scenario {
                         // The full i64 range.
                         0 => rng.next() as i64,
@@ -1293,7 +1301,7 @@ mod floor_tests {
                             + (rng.next() % per_day as u64) as i64,
                     })
                     .collect();
-                for density in [0u64, 5, 50] {
+                for density in [0u64, 5, 50].into_iter().filter(|d| !cfg!(miri) || *d == 50) {
                     let mut mask = Bitmask::new_set_all(values.len(), true);
                     for i in 0..values.len() {
                         if rng.next() % 100 < density {
@@ -1319,7 +1327,7 @@ mod floor_tests {
 
     #[test]
     fn floor_large_completes_within_bound() {
-        let len = 1usize << 24;
+        let len = if cfg!(miri) { 1usize << 13 } else { 1usize << 24 };
         let values: Vec<i64> = (0..len as i64).map(|i| i * 61_000).collect();
         let src = DatetimeArray::<i64>::from_slice(
             &values,

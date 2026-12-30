@@ -4354,6 +4354,7 @@ mod tests {
         );
         assert_eq!(table.metadata(), &table_meta);
         assert_eq!(table.n_rows(), 3);
+        unsafe { drop(Box::from_raw(stream_ptr)) };
     }
 
     // ─── View export round-trip tests ──────────────────────────────────
