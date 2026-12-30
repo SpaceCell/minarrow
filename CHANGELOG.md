@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## Added
+* Added `arr_dt32_opt!`, `arr_dt64_opt!`, `fa_dt32_opt!` and `fa_dt64_opt!`, and null mask support in the existing datetime macros
+
 ## Optimisations
 * `Bitmask::window_bytes` performance enhancements leveraging adjacency.
 
@@ -24,8 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Breaking
 * `SharedBuffer` can no longer be iterated by value, as it included a memory copy due to the ownership lifecycle. Consider `&buffer` which iterates by reference instead.
-* `all_ne` now returns `true` only when every bit differs, as documented
-* Added a length check to `Bitmask::new`, which panics when the length is larger than the buffer
+* `all_ne` now correctly returns `true` only when every bit differs, as documented
+* Added a length check to `Bitmask::new`. This panics when the length is larger than the buffer. `try_new` variants can avoid this using `Result` if preferred.
+* `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` now support multiple input collection variants, consistent with the other macros 
 
 ## 0.20.0 - 2026-12-20
 

@@ -895,20 +895,37 @@ macro_rules! fa_i64 {
 /// by `;`. The Field uses the same type.
 ///
 /// ```ignore
-/// use minarrow::{fa_dt32, vec64, Dt, TimeUnit};
+/// use minarrow::{fa_dt32, vec64, Bitmask, Dt, TimeUnit};
 /// let a = fa_dt32!("day", Dt::Date32; 20_454, 20_455);
 /// let b = fa_dt32!("day", Dt::Date32; 20_454);
 /// let c = fa_dt32!("clock", Dt::Time32(TimeUnit::Milliseconds); @vec64 vec64![1, 2, 3]);
 /// let d = fa_dt32!("day", Dt::Date32;);
+/// let e = fa_dt32!("day", Dt::Date32; @slice &[20_454, 20_455][..]);
+/// let f = fa_dt32!("day", Dt::Date32; 20_454, 20_455; Bitmask::from_bools(&[true, false]));
 /// ```
 #[cfg(feature = "datetime")]
 #[macro_export]
 macro_rules! fa_dt32 {
-    ($name:expr, $dtype:expr; @vec64 $v:expr $(,)?) => {
-        $crate::FieldArray::from_arr($name, $crate::arr_dt32!($dtype; $v))
+    ($name:expr, $dtype:expr; @vec64 $v:expr; $mask:expr) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt32!($dtype; $v; $mask))
+    };
+    ($name:expr, $dtype:expr; @slice $v:expr; $mask:expr) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt32!($dtype; $v; $mask))
+    };
+    ($name:expr, $dtype:expr; $v:expr; $mask:expr) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt32!($dtype; $v; $mask))
+    };
+    ($name:expr, $dtype:expr; $first:expr, $($rest:expr),+ ; $mask:expr) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt32!($dtype; $first, $($rest),+ ; $mask))
     };
     ($name:expr, $dtype:expr; $first:expr, $($rest:expr),+ $(,)?) => {
         $crate::FieldArray::from_arr($name, $crate::arr_dt32!($dtype; $first, $($rest),+))
+    };
+    ($name:expr, $dtype:expr; @vec64 $v:expr $(,)?) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt32!($dtype; $v))
+    };
+    ($name:expr, $dtype:expr; @slice $v:expr $(,)?) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt32!($dtype; $v))
     };
     ($name:expr, $dtype:expr; $v:expr $(,)?) => {{
         use $crate::vec64;
@@ -928,20 +945,37 @@ macro_rules! fa_dt32 {
 /// the values by `;`. The Field uses the same type.
 ///
 /// ```ignore
-/// use minarrow::{fa_dt64, vec64, Dt, TimeUnit};
+/// use minarrow::{fa_dt64, vec64, Bitmask, Dt, TimeUnit};
 /// let a = fa_dt64!("ts", Dt::Timestamp(TimeUnit::Seconds, None); 1_768_521_600, 1_775_865_600);
 /// let b = fa_dt64!("ts", Dt::Timestamp(TimeUnit::Seconds, None); 1_768_521_600);
 /// let c = fa_dt64!("day", Dt::Date64; @vec64 vec64![1, 2, 3]);
 /// let d = fa_dt64!("ts", Dt::Timestamp(TimeUnit::Seconds, None););
+/// let e = fa_dt64!("day", Dt::Date64; @slice &[1, 2, 3][..]);
+/// let f = fa_dt64!("day", Dt::Date64; 1, 2, 3; Bitmask::from_bools(&[true, false, true]));
 /// ```
 #[cfg(feature = "datetime")]
 #[macro_export]
 macro_rules! fa_dt64 {
-    ($name:expr, $dtype:expr; @vec64 $v:expr $(,)?) => {
-        $crate::FieldArray::from_arr($name, $crate::arr_dt64!($dtype; $v))
+    ($name:expr, $dtype:expr; @vec64 $v:expr; $mask:expr) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt64!($dtype; $v; $mask))
+    };
+    ($name:expr, $dtype:expr; @slice $v:expr; $mask:expr) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt64!($dtype; $v; $mask))
+    };
+    ($name:expr, $dtype:expr; $v:expr; $mask:expr) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt64!($dtype; $v; $mask))
+    };
+    ($name:expr, $dtype:expr; $first:expr, $($rest:expr),+ ; $mask:expr) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt64!($dtype; $first, $($rest),+ ; $mask))
     };
     ($name:expr, $dtype:expr; $first:expr, $($rest:expr),+ $(,)?) => {
         $crate::FieldArray::from_arr($name, $crate::arr_dt64!($dtype; $first, $($rest),+))
+    };
+    ($name:expr, $dtype:expr; @vec64 $v:expr $(,)?) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt64!($dtype; $v))
+    };
+    ($name:expr, $dtype:expr; @slice $v:expr $(,)?) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt64!($dtype; $v))
     };
     ($name:expr, $dtype:expr; $v:expr $(,)?) => {{
         use $crate::vec64;
@@ -1471,6 +1505,74 @@ macro_rules! fa_i64_opt {
         use $crate::vec64;
         $crate::FieldArray::from_arr($name, $crate::arr_i64_opt!())
     }};
+}
+
+// ======== Datetime (i32) ========
+
+/// Build a named `FieldArray` of i32-backed datetimes from `Option` values, with
+/// `None` as null.
+///
+/// The `Dt` is required, and must be a 32-bit type: `Date32`, `Time32`
+/// or `Duration32`. It follows the column name and is separated from the values
+/// by `;`. The Field uses the same type.
+///
+/// ```ignore
+/// use minarrow::{fa_dt32_opt, vec64, Dt};
+/// let a = fa_dt32_opt!("day", Dt::Date32; Some(20_454), None::<i32>);
+/// let b = fa_dt32_opt!("day", Dt::Date32; None::<i32>);
+/// let c = fa_dt32_opt!("day", Dt::Date32; @vec64 vec64![Some(20_454), None::<i32>]);
+/// let d = fa_dt32_opt!("day", Dt::Date32;);
+/// ```
+#[cfg(feature = "datetime")]
+#[macro_export]
+macro_rules! fa_dt32_opt {
+    ($name:expr, $dtype:expr; $first:expr, $($rest:expr),+ $(,)?) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt32_opt!($dtype; $first, $($rest),+))
+    };
+    ($name:expr, $dtype:expr; @vec64 $v:expr $(,)?) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt32_opt!($dtype; $v))
+    };
+    ($name:expr, $dtype:expr; $v:expr $(,)?) => {{
+        use $crate::vec64;
+        $crate::FieldArray::from_arr($name, $crate::arr_dt32_opt!($dtype; vec64![$v]))
+    }};
+    ($name:expr, $dtype:expr;) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt32_opt!($dtype;))
+    };
+}
+
+// ======== Datetime (i64) ========
+
+/// Build a named `FieldArray` of i64-backed datetimes from `Option` values, with
+/// `None` as null.
+///
+/// The `Dt` is required, and must be a 64-bit type: `Date64`, `Time64`,
+/// `Duration64` or `Timestamp`. It follows the column name and is separated from
+/// the values by `;`. The Field uses the same type.
+///
+/// ```ignore
+/// use minarrow::{fa_dt64_opt, vec64, Dt};
+/// let a = fa_dt64_opt!("day", Dt::Date64; Some(1), None::<i64>);
+/// let b = fa_dt64_opt!("day", Dt::Date64; None::<i64>);
+/// let c = fa_dt64_opt!("day", Dt::Date64; @vec64 vec64![Some(1), None::<i64>]);
+/// let d = fa_dt64_opt!("day", Dt::Date64;);
+/// ```
+#[cfg(feature = "datetime")]
+#[macro_export]
+macro_rules! fa_dt64_opt {
+    ($name:expr, $dtype:expr; $first:expr, $($rest:expr),+ $(,)?) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt64_opt!($dtype; $first, $($rest),+))
+    };
+    ($name:expr, $dtype:expr; @vec64 $v:expr $(,)?) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt64_opt!($dtype; $v))
+    };
+    ($name:expr, $dtype:expr; $v:expr $(,)?) => {{
+        use $crate::vec64;
+        $crate::FieldArray::from_arr($name, $crate::arr_dt64_opt!($dtype; vec64![$v]))
+    }};
+    ($name:expr, $dtype:expr;) => {
+        $crate::FieldArray::from_arr($name, $crate::arr_dt64_opt!($dtype;))
+    };
 }
 
 // ======== Integer (unsigned) ========
@@ -2282,6 +2384,8 @@ mod fa_macro_tests {
 #[cfg(test)]
 mod fa_macro_extensions_tests {
     use crate::{Array, Bitmask, NumericArray, Vec64, vec64};
+    #[cfg(feature = "datetime")]
+    use crate::{Dt, TemporalArray, ffi::arrow_dtype::ArrowType};
 
     fn f64_values_and_mask(fa: &crate::FieldArray) -> (Vec<f64>, Option<Bitmask>) {
         match &fa.array {
@@ -2355,5 +2459,189 @@ mod fa_macro_extensions_tests {
 
         let empty = fa_f64!("a");
         assert_eq!(empty.len(), 0);
+    }
+
+    #[cfg(feature = "datetime")]
+    fn assert_fa_dt32(fa: &crate::FieldArray, dtype: &Dt, values: &[i32], valid: Option<&[bool]>) {
+        assert_eq!(fa.field.name, "a");
+        assert_eq!(fa.field.dtype, ArrowType::DateTime(dtype.clone()));
+        assert_eq!(fa.field.nullable, valid.is_some());
+        let nulls = valid.map_or(0, |v| v.iter().filter(|b| !**b).count());
+        assert_eq!(fa.null_count(), nulls);
+        match &fa.array {
+            Array::TemporalArray(TemporalArray::Datetime32(a)) => {
+                assert_eq!(&a.dtype, dtype);
+                assert_eq!(a.data.as_slice(), values);
+                assert_eq!(a.null_mask.is_some(), valid.is_some());
+                if let (Some(mask), Some(valid)) = (&a.null_mask, valid) {
+                    assert_eq!(mask.len(), valid.len());
+                    let bits: Vec<bool> = (0..mask.len()).map(|i| mask.get(i)).collect();
+                    assert_eq!(bits, valid);
+                }
+            }
+            other => panic!("expected Datetime32, got {other:?}"),
+        }
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn fa_dt32_forms_without_mask() {
+        let dt = Dt::Date32;
+        let v: Vec64<i32> = vec64![1, 2, 3];
+        let s: &[i32] = &[1, 2, 3];
+
+        assert_fa_dt32(&fa_dt32!("a", dt.clone(); 1, 2, 3), &dt, &[1, 2, 3], None);
+        assert_fa_dt32(&fa_dt32!("a", dt.clone(); 1, 2, 3,), &dt, &[1, 2, 3], None);
+        assert_fa_dt32(&fa_dt32!("a", dt.clone(); @vec64 v), &dt, &[1, 2, 3], None);
+        assert_fa_dt32(&fa_dt32!("a", dt.clone(); @vec64 vec64![1, 2]), &dt, &[1, 2], None);
+        assert_fa_dt32(&fa_dt32!("a", dt.clone(); @slice s), &dt, &[1, 2, 3], None);
+        assert_fa_dt32(&fa_dt32!("a", dt.clone(); 5), &dt, &[5], None);
+        assert_fa_dt32(&fa_dt32!("a", dt.clone(); 5,), &dt, &[5], None);
+        assert_fa_dt32(&fa_dt32!("a", dt.clone();), &dt, &[], None);
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn fa_dt32_forms_with_mask() {
+        let dt = Dt::Date32;
+        let valid = [true, false, true];
+        let m = Bitmask::from_bools(&valid);
+        let v: Vec64<i32> = vec64![1, 2, 3];
+        let s: &[i32] = &[1, 2, 3];
+
+        let marked_vec64 = fa_dt32!("a", dt.clone(); @vec64 v.clone(); m.clone());
+        assert_fa_dt32(&marked_vec64, &dt, &[1, 2, 3], Some(&valid));
+
+        let marked_slice = fa_dt32!("a", dt.clone(); @slice s; m.clone());
+        assert_fa_dt32(&marked_slice, &dt, &[1, 2, 3], Some(&valid));
+
+        let container = fa_dt32!("a", dt.clone(); v; m.clone());
+        assert_fa_dt32(&container, &dt, &[1, 2, 3], Some(&valid));
+
+        let listed = fa_dt32!("a", dt.clone(); 1, 2, 3; m);
+        assert_fa_dt32(&listed, &dt, &[1, 2, 3], Some(&valid));
+
+        let all_null = fa_dt32!("a", dt.clone(); 1, 2; Bitmask::from_bools(&[false, false]));
+        assert_fa_dt32(&all_null, &dt, &[1, 2], Some(&[false, false]));
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn fa_dt32_opt_forms() {
+        let dt = Dt::Date32;
+        let valid = [true, false, true];
+
+        let listed = fa_dt32_opt!("a", dt.clone(); Some(1), None::<i32>, Some(3));
+        assert_fa_dt32(&listed, &dt, &[1, 0, 3], Some(&valid));
+
+        let trailing = fa_dt32_opt!("a", dt.clone(); Some(1), None::<i32>, Some(3),);
+        assert_fa_dt32(&trailing, &dt, &[1, 0, 3], Some(&valid));
+
+        let marked_vec64 = fa_dt32_opt!("a", dt.clone(); @vec64 vec64![Some(1), None::<i32>]);
+        assert_fa_dt32(&marked_vec64, &dt, &[1, 0], Some(&[true, false]));
+
+        let single = fa_dt32_opt!("a", dt.clone(); Some(5));
+        assert_fa_dt32(&single, &dt, &[5], None);
+
+        let single_null = fa_dt32_opt!("a", dt.clone(); None::<i32>);
+        assert_fa_dt32(&single_null, &dt, &[0], Some(&[false]));
+
+        let all_null = fa_dt32_opt!("a", dt.clone(); None::<i32>, None::<i32>);
+        assert_fa_dt32(&all_null, &dt, &[0, 0], Some(&[false, false]));
+
+        let empty = fa_dt32_opt!("a", dt.clone(););
+        assert_fa_dt32(&empty, &dt, &[], None);
+    }
+
+    #[cfg(feature = "datetime")]
+    fn assert_fa_dt64(fa: &crate::FieldArray, dtype: &Dt, values: &[i64], valid: Option<&[bool]>) {
+        assert_eq!(fa.field.name, "a");
+        assert_eq!(fa.field.dtype, ArrowType::DateTime(dtype.clone()));
+        assert_eq!(fa.field.nullable, valid.is_some());
+        let nulls = valid.map_or(0, |v| v.iter().filter(|b| !**b).count());
+        assert_eq!(fa.null_count(), nulls);
+        match &fa.array {
+            Array::TemporalArray(TemporalArray::Datetime64(a)) => {
+                assert_eq!(&a.dtype, dtype);
+                assert_eq!(a.data.as_slice(), values);
+                assert_eq!(a.null_mask.is_some(), valid.is_some());
+                if let (Some(mask), Some(valid)) = (&a.null_mask, valid) {
+                    assert_eq!(mask.len(), valid.len());
+                    let bits: Vec<bool> = (0..mask.len()).map(|i| mask.get(i)).collect();
+                    assert_eq!(bits, valid);
+                }
+            }
+            other => panic!("expected Datetime64, got {other:?}"),
+        }
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn fa_dt64_forms_without_mask() {
+        let dt = Dt::Date64;
+        let v: Vec64<i64> = vec64![1, 2, 3];
+        let s: &[i64] = &[1, 2, 3];
+
+        assert_fa_dt64(&fa_dt64!("a", dt.clone(); 1, 2, 3), &dt, &[1, 2, 3], None);
+        assert_fa_dt64(&fa_dt64!("a", dt.clone(); 1, 2, 3,), &dt, &[1, 2, 3], None);
+        assert_fa_dt64(&fa_dt64!("a", dt.clone(); @vec64 v), &dt, &[1, 2, 3], None);
+        assert_fa_dt64(&fa_dt64!("a", dt.clone(); @vec64 vec64![1, 2]), &dt, &[1, 2], None);
+        assert_fa_dt64(&fa_dt64!("a", dt.clone(); @slice s), &dt, &[1, 2, 3], None);
+        assert_fa_dt64(&fa_dt64!("a", dt.clone(); 5), &dt, &[5], None);
+        assert_fa_dt64(&fa_dt64!("a", dt.clone(); 5,), &dt, &[5], None);
+        assert_fa_dt64(&fa_dt64!("a", dt.clone();), &dt, &[], None);
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn fa_dt64_forms_with_mask() {
+        let dt = Dt::Date64;
+        let valid = [true, false, true];
+        let m = Bitmask::from_bools(&valid);
+        let v: Vec64<i64> = vec64![1, 2, 3];
+        let s: &[i64] = &[1, 2, 3];
+
+        let marked_vec64 = fa_dt64!("a", dt.clone(); @vec64 v.clone(); m.clone());
+        assert_fa_dt64(&marked_vec64, &dt, &[1, 2, 3], Some(&valid));
+
+        let marked_slice = fa_dt64!("a", dt.clone(); @slice s; m.clone());
+        assert_fa_dt64(&marked_slice, &dt, &[1, 2, 3], Some(&valid));
+
+        let container = fa_dt64!("a", dt.clone(); v; m.clone());
+        assert_fa_dt64(&container, &dt, &[1, 2, 3], Some(&valid));
+
+        let listed = fa_dt64!("a", dt.clone(); 1, 2, 3; m);
+        assert_fa_dt64(&listed, &dt, &[1, 2, 3], Some(&valid));
+
+        let all_null = fa_dt64!("a", dt.clone(); 1, 2; Bitmask::from_bools(&[false, false]));
+        assert_fa_dt64(&all_null, &dt, &[1, 2], Some(&[false, false]));
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn fa_dt64_opt_forms() {
+        let dt = Dt::Date64;
+        let valid = [true, false, true];
+
+        let listed = fa_dt64_opt!("a", dt.clone(); Some(1), None::<i64>, Some(3));
+        assert_fa_dt64(&listed, &dt, &[1, 0, 3], Some(&valid));
+
+        let trailing = fa_dt64_opt!("a", dt.clone(); Some(1), None::<i64>, Some(3),);
+        assert_fa_dt64(&trailing, &dt, &[1, 0, 3], Some(&valid));
+
+        let marked_vec64 = fa_dt64_opt!("a", dt.clone(); @vec64 vec64![Some(1), None::<i64>]);
+        assert_fa_dt64(&marked_vec64, &dt, &[1, 0], Some(&[true, false]));
+
+        let single = fa_dt64_opt!("a", dt.clone(); Some(5));
+        assert_fa_dt64(&single, &dt, &[5], None);
+
+        let single_null = fa_dt64_opt!("a", dt.clone(); None::<i64>);
+        assert_fa_dt64(&single_null, &dt, &[0], Some(&[false]));
+
+        let all_null = fa_dt64_opt!("a", dt.clone(); None::<i64>, None::<i64>);
+        assert_fa_dt64(&all_null, &dt, &[0, 0], Some(&[false, false]));
+
+        let empty = fa_dt64_opt!("a", dt.clone(););
+        assert_fa_dt64(&empty, &dt, &[], None);
     }
 }

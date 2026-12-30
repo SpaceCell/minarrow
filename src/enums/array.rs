@@ -4938,18 +4938,46 @@ macro_rules! arr_i64 {
 /// 32-bit type: `Date32`, `Time32` or `Duration32`.
 ///
 /// ```ignore
-/// use minarrow::{arr_dt32, vec64, Dt, TimeUnit};
+/// use minarrow::{arr_dt32, vec64, Bitmask, Dt, TimeUnit};
 /// let a = arr_dt32![Dt::Date32; 20_454, 20_455];
 /// let b = arr_dt32![Dt::Time32(TimeUnit::Milliseconds); vec64![1, 2, 3]];
+/// let c = arr_dt32![Dt::Date32; &[20_454, 20_455]];
+/// let d = arr_dt32![Dt::Date32; 20_454, 20_455; Bitmask::from_bools(&[true, false])];
 /// ```
 #[cfg(feature = "datetime")]
 #[macro_export]
 macro_rules! arr_dt32 {
-    ($dtype:expr; $v:expr) => {
+    ($dtype:expr; &[ $($x:expr),+ $(,)? ] ; $mask:expr) => {{
+        use $crate::vec64;
+        let temp_vec = vec64![$($x),+];
         $crate::Array::from_datetime_i32($crate::DatetimeArray::<i32>::from_vec64(
-            $v, None, $dtype,
+            temp_vec, Some($mask), $dtype,
+        ))
+    }};
+    ($dtype:expr; &[ $($x:expr),+ $(,)? ]) => {{
+        use $crate::vec64;
+        let temp_vec = vec64![$($x),+];
+        $crate::Array::from_datetime_i32($crate::DatetimeArray::<i32>::from_vec64(
+            temp_vec, None, $dtype,
+        ))
+    }};
+    ($dtype:expr; $v:expr; $mask:expr) => {
+        $crate::Array::from_datetime_i32($crate::DatetimeArray::<i32>::from_vec64(
+            $v.into(), Some($mask), $dtype,
         ))
     };
+    ($dtype:expr; $v:expr) => {
+        $crate::Array::from_datetime_i32($crate::DatetimeArray::<i32>::from_vec64(
+            $v.into(), None, $dtype,
+        ))
+    };
+    ($dtype:expr; $($x:expr),+ ; $mask:expr) => {{
+        use $crate::vec64;
+        let temp_vec = vec64![$($x),+];
+        $crate::Array::from_datetime_i32($crate::DatetimeArray::<i32>::from_vec64(
+            temp_vec, Some($mask), $dtype,
+        ))
+    }};
     ($dtype:expr; $($x:expr),+ $(,)?) => {{
         use $crate::vec64;
         let temp_vec = vec64![$($x),+];
@@ -4973,18 +5001,46 @@ macro_rules! arr_dt32 {
 /// 64-bit type: `Date64`, `Time64`, `Duration64` or `Timestamp`.
 ///
 /// ```ignore
-/// use minarrow::{arr_dt64, vec64, Dt, TimeUnit};
+/// use minarrow::{arr_dt64, vec64, Bitmask, Dt, TimeUnit};
 /// let a = arr_dt64![Dt::Timestamp(TimeUnit::Seconds, None); 1_768_521_600, 1_775_865_600];
 /// let b = arr_dt64![Dt::Date64; vec64![1, 2, 3]];
+/// let c = arr_dt64![Dt::Date64; &[1, 2, 3]];
+/// let d = arr_dt64![Dt::Date64; 1, 2, 3; Bitmask::from_bools(&[true, false, true])];
 /// ```
 #[cfg(feature = "datetime")]
 #[macro_export]
 macro_rules! arr_dt64 {
-    ($dtype:expr; $v:expr) => {
+    ($dtype:expr; &[ $($x:expr),+ $(,)? ] ; $mask:expr) => {{
+        use $crate::vec64;
+        let temp_vec = vec64![$($x),+];
         $crate::Array::from_datetime_i64($crate::DatetimeArray::<i64>::from_vec64(
-            $v, None, $dtype,
+            temp_vec, Some($mask), $dtype,
+        ))
+    }};
+    ($dtype:expr; &[ $($x:expr),+ $(,)? ]) => {{
+        use $crate::vec64;
+        let temp_vec = vec64![$($x),+];
+        $crate::Array::from_datetime_i64($crate::DatetimeArray::<i64>::from_vec64(
+            temp_vec, None, $dtype,
+        ))
+    }};
+    ($dtype:expr; $v:expr; $mask:expr) => {
+        $crate::Array::from_datetime_i64($crate::DatetimeArray::<i64>::from_vec64(
+            $v.into(), Some($mask), $dtype,
         ))
     };
+    ($dtype:expr; $v:expr) => {
+        $crate::Array::from_datetime_i64($crate::DatetimeArray::<i64>::from_vec64(
+            $v.into(), None, $dtype,
+        ))
+    };
+    ($dtype:expr; $($x:expr),+ ; $mask:expr) => {{
+        use $crate::vec64;
+        let temp_vec = vec64![$($x),+];
+        $crate::Array::from_datetime_i64($crate::DatetimeArray::<i64>::from_vec64(
+            temp_vec, Some($mask), $dtype,
+        ))
+    }};
     ($dtype:expr; $($x:expr),+ $(,)?) => {{
         use $crate::vec64;
         let temp_vec = vec64![$($x),+];
@@ -5620,6 +5676,80 @@ macro_rules! arr_i64_opt {
         let temp_vec = vec64![];
         let (vals, mask) = $crate::enums::array::extract_option_values64(temp_vec);
         $crate::Array::from_int64($crate::IntegerArray::<i64>::from_vec64(vals, mask))
+    }};
+}
+
+// ======== Datetime (i32) ========
+
+/// Build an `Array` of i32-backed datetimes from `Option` values, with `None` as null.
+/// The `Dt` is required and precedes the values, separated by `;`. It must be a
+/// 32-bit type: `Date32`, `Time32` or `Duration32`.
+///
+/// ```ignore
+/// use minarrow::{arr_dt32_opt, vec64, Dt, TimeUnit};
+/// let a = arr_dt32_opt![Dt::Date32; Some(20_454), None::<i32>, Some(20_455)];
+/// let b = arr_dt32_opt![Dt::Time32(TimeUnit::Milliseconds); vec64![Some(1), None::<i32>]];
+/// ```
+#[cfg(feature = "datetime")]
+#[macro_export]
+macro_rules! arr_dt32_opt {
+    ($dtype:expr; $v:expr) => {{
+        let (vals, mask) = $crate::enums::array::extract_option_values64($v);
+        $crate::Array::from_datetime_i32($crate::DatetimeArray::<i32>::from_vec64(
+            vals, mask, $dtype,
+        ))
+    }};
+    ($dtype:expr; $($x:expr),+ $(,)?) => {{
+        use $crate::vec64;
+        let temp_vec = vec64![$($x),+];
+        let (vals, mask) = $crate::enums::array::extract_option_values64(temp_vec);
+        $crate::Array::from_datetime_i32($crate::DatetimeArray::<i32>::from_vec64(
+            vals, mask, $dtype,
+        ))
+    }};
+    ($dtype:expr;) => {{
+        let temp_vec = $crate::Vec64::new();
+        let (vals, mask) = $crate::enums::array::extract_option_values64(temp_vec);
+        $crate::Array::from_datetime_i32($crate::DatetimeArray::<i32>::from_vec64(
+            vals, mask, $dtype,
+        ))
+    }};
+}
+
+// ======== Datetime (i64) ========
+
+/// Build an `Array` of i64-backed datetimes from `Option` values, with `None` as null.
+/// The `Dt` is required and precedes the values, separated by `;`. It must be a
+/// 64-bit type: `Date64`, `Time64`, `Duration64` or `Timestamp`.
+///
+/// ```ignore
+/// use minarrow::{arr_dt64_opt, vec64, Dt, TimeUnit};
+/// let a = arr_dt64_opt![Dt::Timestamp(TimeUnit::Seconds, None); Some(1_768_521_600), None::<i64>];
+/// let b = arr_dt64_opt![Dt::Date64; vec64![Some(1), None::<i64>]];
+/// ```
+#[cfg(feature = "datetime")]
+#[macro_export]
+macro_rules! arr_dt64_opt {
+    ($dtype:expr; $v:expr) => {{
+        let (vals, mask) = $crate::enums::array::extract_option_values64($v);
+        $crate::Array::from_datetime_i64($crate::DatetimeArray::<i64>::from_vec64(
+            vals, mask, $dtype,
+        ))
+    }};
+    ($dtype:expr; $($x:expr),+ $(,)?) => {{
+        use $crate::vec64;
+        let temp_vec = vec64![$($x),+];
+        let (vals, mask) = $crate::enums::array::extract_option_values64(temp_vec);
+        $crate::Array::from_datetime_i64($crate::DatetimeArray::<i64>::from_vec64(
+            vals, mask, $dtype,
+        ))
+    }};
+    ($dtype:expr;) => {{
+        let temp_vec = $crate::Vec64::new();
+        let (vals, mask) = $crate::enums::array::extract_option_values64(temp_vec);
+        $crate::Array::from_datetime_i64($crate::DatetimeArray::<i64>::from_vec64(
+            vals, mask, $dtype,
+        ))
     }};
 }
 
@@ -7422,6 +7552,8 @@ mod concat_tests {
 mod arr_macro_extensions_tests {
     use crate::traits::masked_array::MaskedArray;
     use crate::{Array, Bitmask, FloatArray, NumericArray, StringArray, TextArray, Vec64, vec64};
+    #[cfg(feature = "datetime")]
+    use crate::{Dt, TemporalArray, TimeUnit};
 
     fn expect_int32_mask(arr: Array) -> (Vec<i32>, Option<Bitmask>) {
         match arr {
@@ -7804,6 +7936,168 @@ mod arr_macro_extensions_tests {
             b.hash_element_at(0, &mut h2);
             assert_eq!(h1.finish(), h2.finish());
         }
+    }
+
+    #[cfg(feature = "datetime")]
+    fn assert_dt32(arr: Array, dtype: &Dt, values: &[i32], valid: Option<&[bool]>) {
+        match arr {
+            Array::TemporalArray(TemporalArray::Datetime32(a)) => {
+                assert_eq!(&a.dtype, dtype);
+                assert_eq!(a.data.as_slice(), values);
+                assert_eq!(a.null_mask.is_some(), valid.is_some());
+                if let (Some(mask), Some(valid)) = (&a.null_mask, valid) {
+                    assert_eq!(mask.len(), valid.len());
+                    let bits: Vec<bool> = (0..mask.len()).map(|i| mask.get(i)).collect();
+                    assert_eq!(bits, valid);
+                }
+            }
+            other => panic!("expected Datetime32, got {other:?}"),
+        }
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn arr_dt32_forms_without_mask() {
+        let dt = Dt::Date32;
+        let v: Vec64<i32> = vec64![1, 2, 3];
+        let s: &[i32] = &[1, 2, 3];
+
+        assert_dt32(arr_dt32!(dt.clone(); &[1, 2, 3]), &dt, &[1, 2, 3], None);
+        assert_dt32(arr_dt32!(dt.clone(); &[1, 2, 3,]), &dt, &[1, 2, 3], None);
+        assert_dt32(arr_dt32!(dt.clone(); v), &dt, &[1, 2, 3], None);
+        assert_dt32(arr_dt32!(dt.clone(); vec64![1, 2, 3]), &dt, &[1, 2, 3], None);
+        assert_dt32(arr_dt32!(dt.clone(); s), &dt, &[1, 2, 3], None);
+        assert_dt32(arr_dt32!(dt.clone(); s.to_vec()), &dt, &[1, 2, 3], None);
+        assert_dt32(arr_dt32!(dt.clone(); 1, 2, 3), &dt, &[1, 2, 3], None);
+        assert_dt32(arr_dt32!(dt.clone(); 1, 2, 3,), &dt, &[1, 2, 3], None);
+        assert_dt32(arr_dt32!(dt.clone();), &dt, &[], None);
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn arr_dt32_forms_with_mask() {
+        let dt = Dt::Duration32(TimeUnit::Milliseconds);
+        let valid = [true, false, true];
+        let m = Bitmask::from_bools(&valid);
+        let v: Vec64<i32> = vec64![1, 2, 3];
+        let s: &[i32] = &[1, 2, 3];
+
+        assert_dt32(arr_dt32!(dt.clone(); &[1, 2, 3]; m.clone()), &dt, &[1, 2, 3], Some(&valid));
+        assert_dt32(arr_dt32!(dt.clone(); v; m.clone()), &dt, &[1, 2, 3], Some(&valid));
+        assert_dt32(arr_dt32!(dt.clone(); s; m.clone()), &dt, &[1, 2, 3], Some(&valid));
+        assert_dt32(arr_dt32!(dt.clone(); s.to_vec(); m.clone()), &dt, &[1, 2, 3], Some(&valid));
+        assert_dt32(arr_dt32!(dt.clone(); 1, 2, 3; m), &dt, &[1, 2, 3], Some(&valid));
+
+        let all_null = arr_dt32!(dt.clone(); 1, 2; Bitmask::from_bools(&[false, false]));
+        assert_eq!(all_null.null_count(), 2);
+        assert_dt32(all_null, &dt, &[1, 2], Some(&[false, false]));
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn arr_dt32_opt_forms() {
+        let dt = Dt::Time32(TimeUnit::Seconds);
+        let valid = [true, false, true];
+
+        let from_vec64 = arr_dt32_opt!(dt.clone(); vec64![Some(1), None::<i32>, Some(3)]);
+        assert_eq!(from_vec64.null_count(), 1);
+        assert_dt32(from_vec64, &dt, &[1, 0, 3], Some(&valid));
+
+        let listed = arr_dt32_opt!(dt.clone(); Some(1), None::<i32>, Some(3));
+        assert_dt32(listed, &dt, &[1, 0, 3], Some(&valid));
+
+        let trailing = arr_dt32_opt!(dt.clone(); Some(1), None::<i32>, Some(3),);
+        assert_dt32(trailing, &dt, &[1, 0, 3], Some(&valid));
+
+        let no_nulls = arr_dt32_opt!(dt.clone(); Some(1), Some(2));
+        assert_dt32(no_nulls, &dt, &[1, 2], None);
+
+        let all_null = arr_dt32_opt!(dt.clone(); None::<i32>, None::<i32>);
+        assert_eq!(all_null.null_count(), 2);
+        assert_dt32(all_null, &dt, &[0, 0], Some(&[false, false]));
+
+        assert_dt32(arr_dt32_opt!(dt.clone();), &dt, &[], None);
+    }
+
+    #[cfg(feature = "datetime")]
+    fn assert_dt64(arr: Array, dtype: &Dt, values: &[i64], valid: Option<&[bool]>) {
+        match arr {
+            Array::TemporalArray(TemporalArray::Datetime64(a)) => {
+                assert_eq!(&a.dtype, dtype);
+                assert_eq!(a.data.as_slice(), values);
+                assert_eq!(a.null_mask.is_some(), valid.is_some());
+                if let (Some(mask), Some(valid)) = (&a.null_mask, valid) {
+                    assert_eq!(mask.len(), valid.len());
+                    let bits: Vec<bool> = (0..mask.len()).map(|i| mask.get(i)).collect();
+                    assert_eq!(bits, valid);
+                }
+            }
+            other => panic!("expected Datetime64, got {other:?}"),
+        }
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn arr_dt64_forms_without_mask() {
+        let dt = Dt::Date64;
+        let v: Vec64<i64> = vec64![1, 2, 3];
+        let s: &[i64] = &[1, 2, 3];
+
+        assert_dt64(arr_dt64!(dt.clone(); &[1, 2, 3]), &dt, &[1, 2, 3], None);
+        assert_dt64(arr_dt64!(dt.clone(); &[1, 2, 3,]), &dt, &[1, 2, 3], None);
+        assert_dt64(arr_dt64!(dt.clone(); v), &dt, &[1, 2, 3], None);
+        assert_dt64(arr_dt64!(dt.clone(); vec64![1, 2, 3]), &dt, &[1, 2, 3], None);
+        assert_dt64(arr_dt64!(dt.clone(); s), &dt, &[1, 2, 3], None);
+        assert_dt64(arr_dt64!(dt.clone(); s.to_vec()), &dt, &[1, 2, 3], None);
+        assert_dt64(arr_dt64!(dt.clone(); 1, 2, 3), &dt, &[1, 2, 3], None);
+        assert_dt64(arr_dt64!(dt.clone(); 1, 2, 3,), &dt, &[1, 2, 3], None);
+        assert_dt64(arr_dt64!(dt.clone();), &dt, &[], None);
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn arr_dt64_forms_with_mask() {
+        let dt = Dt::Duration64(TimeUnit::Nanoseconds);
+        let valid = [true, false, true];
+        let m = Bitmask::from_bools(&valid);
+        let v: Vec64<i64> = vec64![1, 2, 3];
+        let s: &[i64] = &[1, 2, 3];
+
+        assert_dt64(arr_dt64!(dt.clone(); &[1, 2, 3]; m.clone()), &dt, &[1, 2, 3], Some(&valid));
+        assert_dt64(arr_dt64!(dt.clone(); v; m.clone()), &dt, &[1, 2, 3], Some(&valid));
+        assert_dt64(arr_dt64!(dt.clone(); s; m.clone()), &dt, &[1, 2, 3], Some(&valid));
+        assert_dt64(arr_dt64!(dt.clone(); s.to_vec(); m.clone()), &dt, &[1, 2, 3], Some(&valid));
+        assert_dt64(arr_dt64!(dt.clone(); 1, 2, 3; m), &dt, &[1, 2, 3], Some(&valid));
+
+        let all_null = arr_dt64!(dt.clone(); 1, 2; Bitmask::from_bools(&[false, false]));
+        assert_eq!(all_null.null_count(), 2);
+        assert_dt64(all_null, &dt, &[1, 2], Some(&[false, false]));
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn arr_dt64_opt_forms() {
+        let dt = Dt::Time64(TimeUnit::Microseconds);
+        let valid = [true, false, true];
+
+        let from_vec64 = arr_dt64_opt!(dt.clone(); vec64![Some(1), None::<i64>, Some(3)]);
+        assert_eq!(from_vec64.null_count(), 1);
+        assert_dt64(from_vec64, &dt, &[1, 0, 3], Some(&valid));
+
+        let listed = arr_dt64_opt!(dt.clone(); Some(1), None::<i64>, Some(3));
+        assert_dt64(listed, &dt, &[1, 0, 3], Some(&valid));
+
+        let trailing = arr_dt64_opt!(dt.clone(); Some(1), None::<i64>, Some(3),);
+        assert_dt64(trailing, &dt, &[1, 0, 3], Some(&valid));
+
+        let no_nulls = arr_dt64_opt!(dt.clone(); Some(1), Some(2));
+        assert_dt64(no_nulls, &dt, &[1, 2], None);
+
+        let all_null = arr_dt64_opt!(dt.clone(); None::<i64>, None::<i64>);
+        assert_eq!(all_null.null_count(), 2);
+        assert_dt64(all_null, &dt, &[0, 0], Some(&[false, false]));
+
+        assert_dt64(arr_dt64_opt!(dt.clone();), &dt, &[], None);
     }
 }
 
