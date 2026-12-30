@@ -163,6 +163,22 @@ impl<T: Float> XArray<T> {
         XArray { data: NdArrayE::Owned(data), axes }
     }
 
+    /// Create with named dimensions and no coordinates, returning an error when the names
+    /// do not match the dimensions.
+    ///
+    /// # Errors
+    /// Returns `MinarrowError::ShapeError` if the number of names differs from the number
+    /// of dimensions.
+    pub fn try_new(data: NdArray<T>, dim_names: &[&str]) -> Result<Self, MinarrowError> {
+        if data.ndim() != dim_names.len() {
+            return Err(MinarrowError::ShapeError {
+                message: format!("{} dim names for {}D array", dim_names.len(), data.ndim()),
+            });
+        }
+        let axes = dim_names.iter().map(|n| Axis::named(*n)).collect();
+        Ok(XArray { data: NdArrayE::Owned(data), axes })
+    }
+
     /// Create with fully specified axes.
     pub fn with_axes(data: NdArray<T>, axes: Vec<Axis>) -> Self {
         assert_eq!(
@@ -1935,4 +1951,25 @@ mod tests {
         let _ = XArray::from_view(nd.as_view(), axes);
     }
 
+
+    #[test]
+    fn try_new_matches_new() {
+        let data = NdArray::from_slice(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], &[3, 2]);
+        let xa = XArray::try_new(data.clone(), &["obs", "feat"]).unwrap();
+        assert_eq!(xa, XArray::new(data, &["obs", "feat"]));
+        assert_eq!(xa.dim_names(), vec!["obs", "feat"]);
+    }
+
+    #[test]
+    fn try_new_rejects_a_different_number_of_names() {
+        let data = NdArray::from_slice(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], &[3, 2]);
+        for names in [&["obs"][..], &["obs", "feat", "extra"]] {
+            assert_eq!(
+                XArray::try_new(data.clone(), names).unwrap_err(),
+                MinarrowError::ShapeError {
+                    message: format!("{} dim names for 2D array", names.len()),
+                }
+            );
+        }
+    }
 }

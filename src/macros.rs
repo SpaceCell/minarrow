@@ -62,6 +62,19 @@ macro_rules! impl_numeric_array_constructors {
                 Self { data, null_mask }
             }
 
+            /// Constructs an array, returning an error when the null mask does not fit the data.
+            ///
+            /// # Errors
+            /// Returns `MinarrowError::ShapeError` if the null mask length differs from the data length.
+            pub fn try_new(
+                data: impl Into<Buffer<T>>,
+                null_mask: Option<Bitmask>,
+            ) -> Result<Self, $crate::enums::error::MinarrowError> {
+                let data: Buffer<T> = data.into();
+                crate::utils::try_validate_null_mask_len(data.len(), &null_mask)?;
+                Ok(Self { data, null_mask })
+            }
+
             /// Constructs an array with reserved capacity and optional null mask.
             ///
             /// # Arguments

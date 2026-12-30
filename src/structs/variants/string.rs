@@ -45,6 +45,7 @@
 use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 use std::ops::{Index, Range};
+use std::str::from_utf8;
 use std::sync::Arc;
 
 use num_traits::{NumCast, Zero};
@@ -58,7 +59,7 @@ use crate::traits::masked_array::MaskedArray;
 use crate::traits::print::{MAX_PREVIEW, preview_len};
 use crate::traits::shape::Shape;
 use crate::traits::type_unions::Integer;
-use crate::utils::validate_null_mask_len;
+use crate::utils::{try_validate_null_mask_len, validate_null_mask_len};
 
 #[cfg(feature = "shared_dict")]
 use crate::structs::dictionary::Dictionary;
@@ -120,6 +121,11 @@ pub struct StringArray<T> {
 
 impl<T: Integer> StringArray<T> {
     /// Constructs a new, empty array.
+    ///
+    /// # Panics
+    /// Panics if the null mask length differs from the number of strings. Debug builds also
+    /// panic on invalid offsets or UTF-8, whereas release builds skip those checks. Consider
+    /// [`try_new`](Self::try_new) for untrusted data.
     #[inline]
     pub fn new(
         data: impl Into<Buffer<u8>>,
@@ -129,11 +135,76 @@ impl<T: Integer> StringArray<T> {
         let data: Buffer<u8> = data.into();
         let offsets: Buffer<T> = offsets.into();
         validate_null_mask_len(offsets.len() - 1, &null_mask);
+        // Validate the offsets and UTF-8 in debug builds.
+        if cfg!(debug_assertions) {
+            return Self::try_new(data, null_mask, offsets)
+                .unwrap_or_else(|e| panic!("StringArray::new: {e}"));
+        }
         Self {
             data,
             null_mask,
             offsets,
         }
+    }
+
+    /// Constructs a StringArray, returning an error on invalid offsets, UTF-8 or null mask.
+    ///
+    /// # Errors
+    /// - `MinarrowError::ShapeError` if `offsets` is empty, or the null mask length differs
+    ///   from the number of strings.
+    /// - `MinarrowError::IndexError` if an offset is outside the data, is less than the
+    ///   offset before it, or is not on a character boundary.
+    /// - `MinarrowError::TypeError` if the strings are not valid UTF-8.
+    pub fn try_new(
+        data: impl Into<Buffer<u8>>,
+        null_mask: Option<Bitmask>,
+        offsets: impl Into<Buffer<T>>,
+    ) -> Result<Self, MinarrowError> {
+        let data: Buffer<u8> = data.into();
+        let offsets: Buffer<T> = offsets.into();
+        let positions = offsets.as_slice();
+        let (Some(first), Some(last)) = (positions.first(), positions.last()) else {
+            return Err(MinarrowError::ShapeError {
+                message: "string offsets are empty, expected at least 1".to_string(),
+            });
+        };
+        try_validate_null_mask_len(positions.len() - 1, &null_mask)?;
+        if let Some(i) = positions.windows(2).position(|pair| pair[1] < pair[0]) {
+            return Err(MinarrowError::IndexError(format!(
+                "string offset {:?} at position {} is less than the previous offset {:?}",
+                positions[i + 1], i + 1, positions[i]
+            )));
+        }
+        let bytes = first
+            .to_usize()
+            .zip(last.to_usize())
+            .and_then(|(start, end)| data.as_slice().get(start..end))
+            .ok_or_else(|| {
+                MinarrowError::IndexError(format!(
+                    "string offsets {first:?} to {last:?} exceed the data length {}",
+                    data.len()
+                ))
+            })?;
+        let text = from_utf8(bytes).map_err(|e| MinarrowError::TypeError {
+            from: "Buffer<u8>",
+            to: "StringArray",
+            message: Some(e.to_string()),
+        })?;
+        let start = Integer::to_usize(*first);
+        if let Some(i) = positions
+            .iter()
+            .position(|&offset| !text.is_char_boundary(Integer::to_usize(offset) - start))
+        {
+            return Err(MinarrowError::IndexError(format!(
+                "string offset {:?} at position {i} is not on a character boundary",
+                positions[i]
+            )));
+        }
+        Ok(Self {
+            data,
+            null_mask,
+            offsets,
+        })
     }
 
     /// Constructs a contiguous StringArray from a slice of string slices (no nulls).
@@ -2029,6 +2100,128 @@ mod tests {
         assert_eq!(arr.get_str(1), Some("xy"));
         assert_eq!(arr.get_str(2), Some("ef"));
         assert_eq!(arr.len(), 3);
+    }
+
+    #[test]
+    fn try_new_matches_new() {
+        use crate::{Array, arr_str32, arr_str32_opt};
+
+        let data = Vec64::from_slice("aéb".as_bytes());
+        let arr = StringArray::<u32>::try_new(data.clone(), None, vec64![0u32, 1, 3, 4]).unwrap();
+        assert_eq!(arr, StringArray::new(data, None, vec64![0u32, 1, 3, 4]));
+        assert_eq!(Array::from_string32(arr), arr_str32!["a", "é", "b"]);
+
+        let data = Vec64::from_slice(b"abcd");
+        let mask = Some(Bitmask::from_bools(&[true, false, true]));
+        let offsets = vec64![0u32, 2, 2, 4];
+        let arr = StringArray::try_new(data.clone(), mask.clone(), offsets.clone()).unwrap();
+        assert_eq!(arr, StringArray::new(data, mask, offsets));
+        assert_eq!(Array::from_string32(arr), arr_str32_opt![Some("ab"), None::<&str>, Some("cd")]);
+    }
+
+    #[test]
+    fn try_new_accepts_empty_arrays() {
+        let arr = StringArray::<u32>::try_new(vec64![], None, vec64![0u32]).unwrap();
+        assert_eq!(arr, StringArray::default());
+    }
+
+    #[test]
+    fn try_new_accepts_bytes_outside_the_offsets() {
+        // The bytes before the first offset and after the last are not part of any string
+        let data = Vec64::from_slice(b"\xFFabc\xFF");
+        let arr = StringArray::<u32>::try_new(data.clone(), None, vec64![1u32, 3, 4]).unwrap();
+        assert_eq!(arr, StringArray::new(data, None, vec64![1u32, 3, 4]));
+        assert_eq!(arr.get_str(0), Some("ab"));
+        assert_eq!(arr.get_str(1), Some("c"));
+    }
+
+    #[test]
+    fn try_new_rejects_empty_offsets() {
+        assert_eq!(
+            StringArray::<u32>::try_new(vec64![], None, vec64![]).unwrap_err(),
+            MinarrowError::ShapeError {
+                message: "string offsets are empty, expected at least 1".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn try_new_rejects_a_null_mask_of_another_length() {
+        let mask = Bitmask::from_bools(&[true, false, true]);
+        assert_eq!(
+            StringArray::try_new(Vec64::from_slice(b"ab"), Some(mask), vec64![0u32, 1, 2])
+                .unwrap_err(),
+            MinarrowError::ShapeError {
+                message: "null mask length 3 does not match data length 2".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn try_new_rejects_invalid_offsets() {
+        let error = |offsets: Vec64<i32>| {
+            StringArray::try_new(Vec64::from_slice("aébc".as_bytes()), None, offsets).unwrap_err()
+        };
+        for (offsets, message) in [
+            (vec64![6, 7], "string offsets 6 to 7 exceed the data length 5"),
+            (vec64![-1, 2], "string offsets -1 to 2 exceed the data length 5"),
+            (vec64![0, 6], "string offsets 0 to 6 exceed the data length 5"),
+            (
+                vec64![0, 4, 1, 5],
+                "string offset 1 at position 2 is less than the previous offset 4",
+            ),
+            (vec64![0, 2, 5], "string offset 2 at position 1 is not on a character boundary"),
+        ] {
+            assert_eq!(error(offsets), MinarrowError::IndexError(message.to_string()));
+        }
+    }
+
+    #[test]
+    fn try_new_rejects_invalid_utf8() {
+        let error = |message: &str| MinarrowError::TypeError {
+            from: "Buffer<u8>",
+            to: "StringArray",
+            message: Some(message.to_string()),
+        };
+        let data = Vec64::from_slice(b"ab\xFFcd");
+        let offsets = vec64![0u32, 2, 3, 5];
+        assert_eq!(
+            StringArray::try_new(data.clone(), None, offsets.clone()).unwrap_err(),
+            error("invalid utf-8 sequence of 1 bytes from index 2")
+        );
+        // Bytes in null slots are validated as well
+        let mask = Bitmask::from_bools(&[true, false, true]);
+        assert_eq!(
+            StringArray::try_new(data, Some(mask), offsets).unwrap_err(),
+            error("invalid utf-8 sequence of 1 bytes from index 2")
+        );
+        // The offsets end in the middle of a character
+        assert_eq!(
+            StringArray::try_new(Vec64::from_slice("aé".as_bytes()), None, vec64![0u32, 2])
+                .unwrap_err(),
+            error("incomplete utf-8 byte sequence from index 1")
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "invalid utf-8 sequence of 1 bytes from index 1")]
+    fn new_panics_on_invalid_utf8_in_debug_builds() {
+        StringArray::new(Vec64::from_slice(b"a\xFF"), None, vec64![0u32, 2]);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "string offsets 0 to 3 exceed the data length 2")]
+    fn new_panics_on_invalid_offsets_in_debug_builds() {
+        StringArray::new(Vec64::from_slice(b"ab"), None, vec64![0u32, 3]);
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn new_skips_string_checks_in_release_builds() {
+        let arr = StringArray::new(Vec64::from_slice(b"ab"), None, vec64![0u32, 3]);
+        assert_eq!(arr.len(), 1);
     }
 }
 

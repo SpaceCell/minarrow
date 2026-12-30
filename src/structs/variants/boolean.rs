@@ -63,7 +63,7 @@ use crate::traits::concatenate::Concatenate;
 use crate::traits::masked_array::MaskedArray;
 use crate::traits::print::{MAX_PREVIEW, preview_len};
 use crate::traits::shape::Shape;
-use crate::utils::validate_null_mask_len;
+use crate::utils::{try_validate_null_mask_len, validate_null_mask_len};
 use crate::{Length, Offset, Vec64, impl_arc_masked_array};
 
 /// # BooleanArray
@@ -131,6 +131,21 @@ impl<T> BooleanArray<T> {
             len,
             _phantom: PhantomData,
         }
+    }
+
+    /// Constructs a BoolArray, returning an error when the null mask does not fit the data.
+    ///
+    /// # Errors
+    /// Returns `MinarrowError::ShapeError` if the null mask length differs from the data length.
+    pub fn try_new(data: Bitmask, null_mask: Option<Bitmask>) -> Result<Self, MinarrowError> {
+        let len = data.len();
+        try_validate_null_mask_len(len, &null_mask)?;
+        Ok(Self {
+            data,
+            null_mask,
+            len,
+            _phantom: PhantomData,
+        })
     }
 
     /// Number of logically populated elements.
@@ -1193,7 +1208,8 @@ impl_arc_masked_array!(
 
 #[cfg(test)]
 mod tests {
-    use crate::BooleanArray;
+    use crate::enums::error::MinarrowError;
+    use crate::{Array, Bitmask, BooleanArray, arr_bool, arr_bool_opt};
     use crate::traits::{concatenate::Concatenate, masked_array::MaskedArray};
 
     #[test]
@@ -1513,6 +1529,33 @@ mod tests {
         assert_eq!(result.get(3), Some(true));
         assert_eq!(result.get(4), None);
         assert_eq!(result.null_count(), 2);
+    }
+
+    #[test]
+    fn try_new_matches_new() {
+        let data = Bitmask::from_bools(&[true, false, true]);
+        let arr = BooleanArray::try_new(data.clone(), None).unwrap();
+        assert_eq!(arr, BooleanArray::new(data, None));
+        assert_eq!(Array::from_bool(arr), arr_bool![true, false, true]);
+
+        // The null slot has the default value, as in the macro
+        let data = Bitmask::from_bools(&[true, false, true]);
+        let mask = Some(Bitmask::from_bools(&[true, false, true]));
+        let arr = BooleanArray::try_new(data.clone(), mask.clone()).unwrap();
+        assert_eq!(arr, BooleanArray::new(data, mask));
+        assert_eq!(Array::from_bool(arr), arr_bool_opt![Some(true), None::<bool>, Some(true)]);
+    }
+
+    #[test]
+    fn try_new_rejects_a_null_mask_of_another_length() {
+        let data = Bitmask::from_bools(&[true, false, true]);
+        let mask = Bitmask::from_bools(&[true, false]);
+        assert_eq!(
+            BooleanArray::<()>::try_new(data, Some(mask)).unwrap_err(),
+            MinarrowError::ShapeError {
+                message: "null mask length 2 does not match data length 3".to_string(),
+            }
+        );
     }
 }
 

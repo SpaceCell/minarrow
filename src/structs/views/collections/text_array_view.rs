@@ -105,6 +105,26 @@ impl TextArrayV {
         }
     }
 
+    /// Creates a new `TextArrayView` with the given offset and length, returning an error
+    /// when the window is out of bounds.
+    ///
+    /// # Errors
+    /// Returns `MinarrowError::IndexError` if the window exceeds the array.
+    pub fn try_new(array: TextArray, offset: usize, len: usize) -> Result<Self, MinarrowError> {
+        let array_len = array.len();
+        if !offset.checked_add(len).is_some_and(|end| end <= array_len) {
+            return Err(MinarrowError::IndexError(format!(
+                "view window (offset {offset}, len {len}) exceeds array length {array_len}"
+            )));
+        }
+        Ok(Self {
+            array,
+            offset,
+            len,
+            null_count: OnceLock::new(),
+        })
+    }
+
     /// Creates a new `TextArrayView` with a precomputed null count.
     pub fn new_nc(array: TextArray, offset: usize, len: usize, null_count: usize) -> Self {
         assert!(
@@ -548,6 +568,33 @@ mod tests {
                 "windowed to_text_array must allocate a fresh buffer"
             ),
             _ => panic!("expected String32 variant"),
+        }
+    }
+
+    #[test]
+    fn try_new_matches_new() {
+        use crate::arr_str32;
+
+        let array = arr_str32!["a", "b", "c"].str();
+        let view = TextArrayV::try_new(array.clone(), 1, 2).unwrap();
+        assert_eq!(view, TextArrayV::new(array.clone(), 1, 2));
+        assert_eq!(view.len(), 2);
+        // An empty window at the end of the array is valid
+        assert_eq!(TextArrayV::try_new(array.clone(), 3, 0).unwrap(), TextArrayV::new(array.clone(), 3, 0));
+    }
+
+    #[test]
+    fn try_new_rejects_windows_out_of_bounds() {
+        use crate::arr_str32;
+
+        let array = arr_str32!["a", "b", "c"].str();
+        for (offset, len) in [(2, 2), (4, 0), (0, 4), (usize::MAX, 1), (1, usize::MAX)] {
+            assert_eq!(
+                TextArrayV::try_new(array.clone(), offset, len).unwrap_err(),
+                MinarrowError::IndexError(format!(
+                    "view window (offset {offset}, len {len}) exceeds array length 3"
+                ))
+            );
         }
     }
 }

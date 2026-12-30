@@ -110,6 +110,26 @@ impl TemporalArrayV {
         }
     }
 
+    /// Creates a new `TemporalArrayView` with the given offset and length, returning an error
+    /// when the window is out of bounds.
+    ///
+    /// # Errors
+    /// Returns `MinarrowError::IndexError` if the window exceeds the array.
+    pub fn try_new(array: TemporalArray, offset: usize, len: usize) -> Result<Self, MinarrowError> {
+        let array_len = array.len();
+        if !offset.checked_add(len).is_some_and(|end| end <= array_len) {
+            return Err(MinarrowError::IndexError(format!(
+                "view window (offset {offset}, len {len}) exceeds array length {array_len}"
+            )));
+        }
+        Ok(Self {
+            array,
+            offset,
+            len,
+            null_count: OnceLock::new(),
+        })
+    }
+
     /// Creates a new `TemporalArrayView` with a precomputed null count.
     pub fn new_nc(array: TemporalArray, offset: usize, len: usize, null_count: usize) -> Self {
         assert!(
@@ -922,6 +942,33 @@ mod tests {
                 "windowed to_temporal_array must allocate a fresh buffer"
             ),
             _ => panic!("expected Datetime64 variant"),
+        }
+    }
+
+    #[test]
+    fn try_new_matches_new() {
+        use crate::arr_dt64;
+
+        let array = arr_dt64![Dt::Date64; 1000, 2000, 3000].dt();
+        let view = TemporalArrayV::try_new(array.clone(), 1, 2).unwrap();
+        assert_eq!(view, TemporalArrayV::new(array.clone(), 1, 2));
+        assert_eq!(view.len(), 2);
+        // An empty window at the end of the array is valid
+        assert_eq!(TemporalArrayV::try_new(array.clone(), 3, 0).unwrap(), TemporalArrayV::new(array.clone(), 3, 0));
+    }
+
+    #[test]
+    fn try_new_rejects_windows_out_of_bounds() {
+        use crate::arr_dt64;
+
+        let array = arr_dt64![Dt::Date64; 1000, 2000, 3000].dt();
+        for (offset, len) in [(2, 2), (4, 0), (0, 4), (usize::MAX, 1), (1, usize::MAX)] {
+            assert_eq!(
+                TemporalArrayV::try_new(array.clone(), offset, len).unwrap_err(),
+                MinarrowError::IndexError(format!(
+                    "view window (offset {offset}, len {len}) exceeds array length 3"
+                ))
+            );
         }
     }
 }

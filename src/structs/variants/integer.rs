@@ -220,6 +220,7 @@ impl<'a, T: Integer> crate::traits::consolidate::Consolidate
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::enums::error::MinarrowError;
     use crate::structs::bitmask::Bitmask;
     use crate::traits::masked_array::MaskedArray;
     use crate::vec64;
@@ -469,6 +470,52 @@ mod tests {
 
         assert!(arr.data.capacity() >= initial_capacity);
         assert_eq!(arr.len(), 5);
+    }
+
+    #[test]
+    fn try_new_matches_new() {
+        use crate::{Array, arr_i32, arr_i32_opt};
+
+        let values = vec64![1, 2, 3];
+        let arr = IntegerArray::<i32>::try_new(values.clone(), None).unwrap();
+        assert_eq!(arr, IntegerArray::new(values, None));
+        assert_eq!(Array::from_int32(arr), arr_i32![1, 2, 3]);
+
+        // The null slot has the default value, as in the macro
+        let values = vec64![1, 0, 3];
+        let mask = Some(Bitmask::from_bools(&[true, false, true]));
+        let arr = IntegerArray::<i32>::try_new(values.clone(), mask.clone()).unwrap();
+        assert_eq!(arr, IntegerArray::new(values, mask));
+        assert_eq!(Array::from_int32(arr), arr_i32_opt![Some(1), None::<i32>, Some(3)]);
+    }
+
+    #[test]
+    fn try_new_rejects_a_null_mask_of_another_length() {
+        for bools in [&[true, false][..], &[true, false, true, true]] {
+            assert_eq!(
+                IntegerArray::<i32>::try_new(vec64![1, 2, 3], Some(Bitmask::from_bools(bools)))
+                    .unwrap_err(),
+                MinarrowError::ShapeError {
+                    message: format!(
+                        "null mask length {} does not match data length 3",
+                        bools.len()
+                    ),
+                }
+            );
+        }
+    }
+
+    #[cfg(feature = "lbuffer")]
+    #[test]
+    fn try_new_accepts_a_growing_null_mask() {
+        use crate::LBuffer;
+
+        let mut buffer = LBuffer::<i32>::with_capacity_masked(8);
+        buffer.push(1).unwrap();
+        buffer.push_null().unwrap();
+        let mask = Some(buffer.as_bitmask());
+        let arr = IntegerArray::<i32>::try_new(vec64![1, 0, 3], mask.clone()).unwrap();
+        assert_eq!(arr, IntegerArray::new(vec64![1, 0, 3], mask));
     }
 }
 

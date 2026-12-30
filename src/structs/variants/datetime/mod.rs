@@ -62,6 +62,7 @@ use std::fmt::{Display, Formatter, Result as FmtResult};
 
 #[cfg(feature = "datetime")]
 use crate::Buffer;
+use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 use crate::enums::time_units::TimeUnit;
 use crate::ffi::arrow_dtype::Dt;
@@ -69,7 +70,7 @@ use crate::traits::concatenate::Concatenate;
 use crate::traits::masked_array::MaskedArray;
 use crate::traits::shape::Shape;
 use crate::traits::type_unions::Integer;
-use crate::utils::validate_null_mask_len;
+use crate::utils::{try_validate_null_mask_len, validate_null_mask_len};
 use crate::{
     Bitmask, Length, Offset, impl_arc_masked_array, impl_array_ref_deref, impl_masked_array,
 };
@@ -174,6 +175,38 @@ impl<T: Integer> DatetimeArray<T> {
             null_mask: null_mask,
             dtype,
         }
+    }
+
+    /// Constructs an array from a buffer, an optional null mask and its temporal type,
+    /// returning an error on invalid input.
+    ///
+    /// # Errors
+    /// - `MinarrowError::ShapeError` if the null mask length differs from the data length.
+    /// - `MinarrowError::IncompatibleTypeError` if `dtype` does not match the storage width of `T`.
+    pub fn try_new(
+        data: impl Into<Buffer<T>>,
+        null_mask: Option<Bitmask>,
+        dtype: Dt,
+    ) -> Result<Self, MinarrowError> {
+        let data: Buffer<T> = data.into();
+        try_validate_null_mask_len(data.len(), &null_mask)?;
+        let width = match &dtype {
+            Dt::Date32 | Dt::Time32(_) | Dt::Duration32(_) => Some(4),
+            Dt::Date64 | Dt::Time64(_) | Dt::Duration64(_) | Dt::Timestamp(_, _) => Some(8),
+            Dt::Interval(_) => None,
+        };
+        if width != Some(size_of::<T>()) {
+            return Err(MinarrowError::IncompatibleTypeError {
+                from: "Dt",
+                to: "DatetimeArray",
+                message: Some(format!("{dtype} cannot be stored as {}-bit values", size_of::<T>() * 8)),
+            });
+        }
+        Ok(Self {
+            data,
+            null_mask,
+            dtype,
+        })
     }
 
     /// Constructs an array with reserved capacity and optional null mask.
@@ -1001,6 +1034,73 @@ mod tests {
                 Err(crate::enums::error::MinarrowError::IncompatibleTypeError { .. })
             ));
         }
+    }
+
+    #[test]
+    fn try_new_matches_new() {
+        use crate::{Array, arr_dt32_opt, arr_dt64, arr_dt64_opt};
+
+        let dtype = Dt::Timestamp(TimeUnit::Milliseconds, None);
+        let values = vec64![1000i64, 2000];
+        let arr = DatetimeArray::<i64>::try_new(values.clone(), None, dtype.clone()).unwrap();
+        assert_eq!(arr, DatetimeArray::new(values, None, dtype.clone()));
+        assert_eq!(Array::from_datetime_i64(arr), arr_dt64![dtype; 1000, 2000]);
+
+        // The null slots have the default value, as in the macros
+        let mask = Some(Bitmask::from_bools(&[true, false]));
+        let arr =
+            DatetimeArray::<i64>::try_new(vec64![1000, 0], mask.clone(), Dt::Date64).unwrap();
+        assert_eq!(arr, DatetimeArray::new(vec64![1000, 0], mask.clone(), Dt::Date64));
+        assert_eq!(
+            Array::from_datetime_i64(arr),
+            arr_dt64_opt![Dt::Date64; Some(1000), None::<i64>]
+        );
+
+        let arr = DatetimeArray::<i32>::try_new(vec64![1, 0], mask.clone(), Dt::Date32).unwrap();
+        assert_eq!(arr, DatetimeArray::new(vec64![1, 0], mask, Dt::Date32));
+        assert_eq!(
+            Array::from_datetime_i32(arr),
+            arr_dt32_opt![Dt::Date32; Some(1), None::<i32>]
+        );
+    }
+
+    #[test]
+    fn try_new_rejects_a_null_mask_of_another_length() {
+        let mask = Bitmask::from_bools(&[true]);
+        assert_eq!(
+            DatetimeArray::<i64>::try_new(vec64![1000, 2000], Some(mask), Dt::Date64).unwrap_err(),
+            MinarrowError::ShapeError {
+                message: "null mask length 1 does not match data length 2".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn try_new_rejects_temporal_types_of_another_width() {
+        assert_eq!(
+            DatetimeArray::<i64>::try_new(vec64![1000], None, Dt::Date32).unwrap_err(),
+            MinarrowError::IncompatibleTypeError {
+                from: "Dt",
+                to: "DatetimeArray",
+                message: Some(format!("{} cannot be stored as 64-bit values", Dt::Date32)),
+            }
+        );
+        assert!(DatetimeArray::<i32>::try_new(vec64![1000], None, Dt::Date64).is_err());
+    }
+
+    #[test]
+    fn try_new_rejects_intervals() {
+        use crate::IntervalUnit;
+
+        let dtype = Dt::Interval(IntervalUnit::YearMonth);
+        assert_eq!(
+            DatetimeArray::<i32>::try_new(vec64![1], None, dtype.clone()).unwrap_err(),
+            MinarrowError::IncompatibleTypeError {
+                from: "Dt",
+                to: "DatetimeArray",
+                message: Some(format!("{dtype} cannot be stored as 32-bit values")),
+            }
+        );
     }
 }
 
