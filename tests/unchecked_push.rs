@@ -59,13 +59,13 @@ where
 }
 
 /// The first null adds a null mask that covers the rows already in the array.
-fn check_push_null_adds_mask<A>(array: A, value: A::LogicalType)
+fn check_push_null_adds_mask<A>(new: impl Fn() -> A, value: A::LogicalType)
 where
     A: MaskedArray + Clone + Debug + PartialEq,
     A::LogicalType: Clone,
 {
     for rows in 0..ROWS {
-        let mut array = array.clone();
+        let mut array = new();
         for _ in 0..rows {
             array.push(value.clone());
         }
@@ -98,13 +98,13 @@ macro_rules! unchecked_push_tests {
             #[test]
             fn push_null_unchecked() {
                 check_push_null($new(true), $value);
-                check_push_null_adds_mask($new(false), $value);
+                check_push_null_adds_mask(|| $new(false), $value);
             }
 
             #[test]
             fn push_null_unchecked_through_arc() {
                 check_push_null(Arc::new($new(true)), $value);
-                check_push_null_adds_mask(Arc::new($new(false)), $value);
+                check_push_null_adds_mask(|| Arc::new($new(false)), $value);
             }
         }
     };

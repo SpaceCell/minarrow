@@ -461,7 +461,8 @@ impl<T: Integer> CategoricalArray<T> {
              of the categorical integer. Consider a CategoricalArray<T> with a \
              greater `T` capacity.",
         );
-        self.data.push(code);
+        // SAFETY: the caller ensures that the data has capacity for `idx`.
+        unsafe { self.data.push_unchecked(code) };
         // An absent mask means all values are valid, so only touch an existing mask.
         if let Some(mask) = &mut self.null_mask {
             // SAFETY: the caller ensures that the null mask has space for `idx`.

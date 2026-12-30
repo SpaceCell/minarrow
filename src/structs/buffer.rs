@@ -78,6 +78,7 @@
 //! interfaces for smooth interoperability.
 
 use std::fmt::{Display, Formatter};
+use std::hint::unreachable_unchecked;
 use std::ops::{Deref, DerefMut, RangeBounds};
 use std::{fmt, mem};
 
@@ -509,6 +510,27 @@ impl<T> Buffer<T> {
     #[inline]
     pub fn push(&mut self, v: T) {
         self.make_owned_mut().push(v);
+    }
+
+    /// Appends an element without checking the storage type or the capacity.
+    ///
+    /// # Safety
+    /// The buffer must be owned, with capacity for at least one more element.
+    #[inline(always)]
+    pub(crate) unsafe fn push_unchecked(&mut self, v: T) {
+        match &mut self.storage {
+            Storage::Owned(vec) => {
+                let len = vec.len();
+                debug_assert!(len < vec.capacity());
+                // SAFETY: the caller ensures that there is capacity for one more element.
+                unsafe {
+                    vec.as_mut_ptr().add(len).write(v);
+                    vec.set_len(len + 1);
+                }
+            }
+            // SAFETY: the caller ensures that the buffer is owned.
+            _ => unsafe { unreachable_unchecked() },
+        }
     }
 
     #[inline]
