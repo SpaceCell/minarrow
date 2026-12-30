@@ -38,8 +38,6 @@ pub mod simd;
 pub mod std;
 pub mod string;
 pub mod string_ops;
-#[cfg(all(feature = "broadcast", feature = "value_type", feature = "views"))]
-pub mod types;
 
 // Shared tests for SIMD and Std
 
@@ -342,29 +340,6 @@ mod tests {
 
         let out = apply_int_i64(&lhs, &rhs, ArithmeticOperator::Remainder, None).unwrap();
         assert_int(&out, &[-1, 1, -1], None);
-    }
-
-    #[cfg(feature = "scalar_type")]
-    #[test]
-    fn scalar_divide_is_true_division() {
-        use crate::Scalar;
-        use crate::kernels::routing::arithmetic::scalar_arithmetic;
-
-        let out = scalar_arithmetic(
-            Scalar::Int64(-7),
-            Scalar::Int64(2),
-            ArithmeticOperator::Divide,
-        )
-        .unwrap();
-        assert_eq!(out, Scalar::Float64(-3.5));
-
-        let out = scalar_arithmetic(
-            Scalar::UInt32(7),
-            Scalar::UInt32(2),
-            ArithmeticOperator::Divide,
-        )
-        .unwrap();
-        assert_eq!(out, Scalar::Float64(3.5));
     }
 
     macro_rules! float_kernel_suite {

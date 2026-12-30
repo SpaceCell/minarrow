@@ -265,7 +265,6 @@ Additional types:
 | `default_categorical_8` | 8-bit default categorical width, with Categorical8 and Categorical32 both available |
 | `extended_categorical` | Adds Categorical16 and Categorical64 dictionary index widths |
 | `scalar_type` | Unified `Scalar` for aggregation results |
-| `value_type` | Catch-all `Value` enum for unified typing |
 | `matrix` | 2D matrix with BLAS/LAPACK-compatible layout |
 | `cube` | Stacks tables along an extra axis |
 | `ndarray` | N-dimensional array for bridging into ML & AI, with a chunked version and native DLPack interchange |
@@ -287,7 +286,6 @@ Extras:
 
 | Feature | Description |
 |---------|-------------|
-| `broadcast` | Typed arithmetic broadcasting |
 | `str_arithmetic` | String arithmetic kernels for outlandish concatenation |
 | `hash` | Hash and Eq for `Scalar` |
 | `size` | Byte size estimation |

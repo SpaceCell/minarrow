@@ -20,7 +20,7 @@
 
 use crate::traits::shape::Shape;
 
-/// Recursively-describable dimensional rank for any `Value`.
+/// Recursively-describable dimensional rank for any Minarrow type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShapeDim {
     /// Rank-0 - must always be `1`

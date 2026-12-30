@@ -1383,16 +1383,6 @@ mod tests {
         assert_eq!(round_tripped.n_rows(), original.n_rows());
     }
 
-    /// A `Value` containing a `Table` converts to a single-table cube.
-    #[test]
-    fn value_holding_a_table_converts_to_a_cube() {
-        let value = crate::Value::from(build_test_table("sheet", &[1, 2], &[true, false]));
-        let cube = Cube::try_from(value).unwrap();
-
-        assert_eq!(cube.n_tables(), 1);
-        assert_eq!(cube.resolve("sheet"), Some(0));
-    }
-
     #[test]
     fn try_new_matches_new() {
         use crate::{fa_i64, fa_str32};

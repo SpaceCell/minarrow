@@ -33,8 +33,6 @@ mod field;
 mod matrix;
 #[cfg(feature = "ndarray")]
 mod ndarray;
-#[cfg(feature = "embed")]
-mod pyliquid;
 mod table;
 #[cfg(feature = "ndarray")]
 mod xarray;
@@ -61,19 +59,9 @@ pub use field::{PyField, PySchema};
 pub use matrix::PyMatrix;
 #[cfg(feature = "ndarray")]
 pub use ndarray::{PyNdArray, PyNdArrayInner};
-#[cfg(feature = "embed")]
-pub use pyliquid::{PyInput, PyLiquid};
 pub use table::{build_table, PyTableInner};
 #[cfg(feature = "ndarray")]
 pub use xarray::{PyXArray, PyXArrayInner};
-
-/// Registers the `minarrow` module in the embedded interpreter's inittab so
-/// `import minarrow` resolves. Kept here in the crate root, where the
-/// `#[pymodule]` function and its generated definition are in scope.
-#[cfg(feature = "embed")]
-pub(crate) fn append_minarrow_to_inittab() {
-    pyo3::append_to_inittab!(minarrow_py);
-}
 
 /// Native minarrow data objects for Python.
 #[pymodule]

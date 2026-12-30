@@ -74,7 +74,7 @@ pub(crate) fn preview_rows(f: &Formatter<'_>, n_rows: usize) -> Vec<usize> {
 }
 
 /// Formats a nested value for indentation, preserving the parent's alternate flag.
-#[cfg(any(feature = "value_type", feature = "chunked", feature = "views"))]
+#[cfg(any(feature = "chunked", feature = "views"))]
 pub(crate) fn nested_text(f: &Formatter<'_>, value: &(impl Display + ?Sized)) -> String {
     if f.alternate() {
         format!("{value:#}")
@@ -1103,27 +1103,6 @@ mod tests {
             let full = format!("{fa:#}");
             assert_eq!(full.matches("1970-01-01").count(), N);
             assert!(!full.contains("..."));
-        }
-
-        #[cfg(feature = "value_type")]
-        #[test]
-        fn test_value() {
-            use crate::Value;
-            let v = Value::from(table());
-            assert_head_tail(&format!("{v}"));
-            assert_full(&format!("{v:#}"));
-
-            let boxed = Value::BoxValue(Box::new(Value::from(table())));
-            assert_head_tail(&format!("{boxed}"));
-            assert_full(&format!("{boxed:#}"));
-
-            let tuple = Value::Tuple2(Arc::new((Value::from(table()), Value::from(table()))));
-            assert_head_tail(&format!("{tuple}"));
-            assert_full(&format!("{tuple:#}"));
-
-            let vec = Value::VecValue(Arc::new(vec![Value::from(table())]));
-            assert_head_tail(&format!("{vec}"));
-            assert_full(&format!("{vec:#}"));
         }
 
         #[cfg(feature = "views")]

@@ -17,7 +17,7 @@
 //!
 //! Run with:
 //!     cargo run --example print \
-//!         --features value_type,views,chunked,scalar_type,matrix,ndarray,xarray,cube,select
+//!         --features views,chunked,scalar_type,matrix,ndarray,xarray,cube,select
 //! ---------------------------------------------------------
 
 fn main() {
@@ -40,8 +40,6 @@ fn main() {
     xarray_section();
     #[cfg(feature = "cube")]
     cube_section();
-    #[cfg(feature = "value_type")]
-    value_section();
 }
 
 fn arrays_section() {
@@ -306,38 +304,4 @@ fn cube_section() {
         fa_bool!("flag", true, false, true, false)
     );
     Cube::from_table(&source, "id", "grouped").unwrap().print();
-}
-
-#[cfg(feature = "value_type")]
-fn value_section() {
-    use std::sync::Arc;
-
-    use minarrow::{Print, Value, fa_i64, tbl};
-
-    println!("\n===== Value =====\n");
-    let table = tbl!("px", fa_i64!("qty", 1, 2, 3));
-    Value::Table(Arc::new(table.clone())).print();
-
-    println!("\n----- Value::Tuple2 -----\n");
-    Value::Tuple2(Arc::new((
-        Value::Table(Arc::new(table.clone())),
-        Value::Table(Arc::new(table.clone())),
-    )))
-    .print();
-
-    println!("\n----- Value::VecValue -----\n");
-    Value::VecValue(Arc::new(vec![
-        Value::Table(Arc::new(table.clone())),
-        Value::Table(Arc::new(table)),
-    ]))
-    .print();
-
-    #[cfg(feature = "matrix")]
-    {
-        use minarrow::{Matrix, mat};
-
-        println!("\n----- Value::Matrix -----\n");
-        let matrix: Matrix = mat![[1.0, 2.0], [3.0, 4.0]];
-        Value::Matrix(Arc::new(matrix)).print();
-    }
 }

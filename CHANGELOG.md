@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Dictionary string arithmetic with nulls returns the correct row count
 
 ## Breaking
+* As part of repository cleanup to restore compilation times, improve maintainability and ensure the repo remains focused (i.e., removing experimental layers that are not really appropriate for the generalised Arrow spec), `Value` and broadcasting have been removed from Minarrow. If this causes you and/or your organisation any particular issues, please file an issue or reach out directly.
 * `SharedBuffer` can no longer be iterated by value, as it included a memory copy due to the ownership lifecycle. Consider `&buffer` which iterates by reference instead.
 * `all_ne` now correctly returns `true` only when every bit differs, as documented
 * Added a length check to `Bitmask::new`. This panics when the length is larger than the buffer. `try_new` variants can avoid this using `Result` if preferred.

@@ -37,7 +37,7 @@ pyo3 = { version = "0.29", features = ["abi3-py39"] }
 thiserror = "2"
 
 [features]
-default = ["datetime", "large_string", "matrix", "scalar_type", "value_type", "cube", "arrow_interop", "ndarray", "decimal"]
+default = ["datetime", "large_string", "matrix", "scalar_type", "cube", "arrow_interop", "ndarray", "decimal"]
 extension-module = ["pyo3/extension-module"]
 arrow_interop = ["dep:minarrow-pyo3"]
 simd = ["minarrow/simd"]
@@ -55,16 +55,11 @@ ndarray = [
     "minarrow-pyo3/ndarray",
 ]
 
-# Embeds a CPython interpreter so Rust can drive Python through `PyLiquid`.
-# Links libpython - use the default non `extension-module` link mode and
-# it should not be combined with `extension-module`.
-embed = ["arrow_interop", "scalar_type", "value_type", "simd"]
 decimal = ["minarrow/decimal", "minarrow-pyo3?/decimal"]
 datetime = ["minarrow/datetime", "minarrow-pyo3?/datetime"]
 extended_numeric_types = ["minarrow/extended_numeric_types", "minarrow-pyo3?/extended_numeric_types"]
 large_string = ["minarrow/large_string"]
 scalar_type = ["minarrow/scalar_type"]
-value_type = ["minarrow/value_type"]
 # Dense column-major f64 buffer for the routines that hand memory to LAPACK.
 matrix = ["minarrow/matrix"]
 cube = ["minarrow/cube"]
@@ -78,31 +73,6 @@ extended_categorical = [
     "minarrow/extended_categorical",
     "minarrow-pyo3?/extended_categorical",
 ]
-
-[[example]]
-name = "pyliquid_lifetime"
-path = "examples/pyliquid_lifetime.rs"
-required-features = ["embed"]
-
-[[example]]
-name = "pyliquid_ecosystem"
-path = "examples/pyliquid_ecosystem.rs"
-required-features = ["embed"]
-
-[[example]]
-name = "roundtrip_ml"
-path = "examples/roundtrip_ml.rs"
-required-features = ["embed"]
-
-[[example]]
-name = "roundtrip_tensor"
-path = "examples/roundtrip_tensor.rs"
-required-features = ["embed", "ndarray"]
-
-[[example]]
-name = "roundtrip_to_python"
-path = "examples/roundtrip_to_python.rs"
-required-features = ["embed"]
 
 [build-dependencies]
 pyo3-build-config = { version = "0.29", features = ["resolve-config"] }
