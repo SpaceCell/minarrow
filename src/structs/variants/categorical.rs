@@ -510,7 +510,7 @@ impl<T: Integer> CategoricalArray<T> {
 
         self.data.as_mut_slice()[idx] = code;
 
-        // An absent mask means all values are valid, so only touch an existing mask.
+        // Absent masks mean all values are valid, so only touch an existing one.
         if let Some(mask) = &mut self.null_mask {
             mask.set(idx, true);
         }
