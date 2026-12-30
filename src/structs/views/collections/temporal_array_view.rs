@@ -97,9 +97,9 @@ impl TemporalArrayV {
     /// Creates a new `TemporalArrayView` with the given offset and length.
     pub fn new(array: TemporalArray, offset: usize, len: usize) -> Self {
         assert!(
-            offset + len <= array.len(),
+            offset.checked_add(len).is_some_and(|end| end <= array.len()),
             "TemporalArrayView: window out of bounds (offset + len = {}, array.len = {})",
-            offset + len,
+            offset.saturating_add(len),
             array.len()
         );
         Self {
@@ -133,9 +133,9 @@ impl TemporalArrayV {
     /// Creates a new `TemporalArrayView` with a precomputed null count.
     pub fn new_nc(array: TemporalArray, offset: usize, len: usize, null_count: usize) -> Self {
         assert!(
-            offset + len <= array.len(),
+            offset.checked_add(len).is_some_and(|end| end <= array.len()),
             "TemporalArrayView: window out of bounds (offset + len = {}, array.len = {})",
-            offset + len,
+            offset.saturating_add(len),
             array.len()
         );
         let lock = OnceLock::new();
@@ -186,7 +186,7 @@ impl TemporalArrayV {
     #[inline]
     pub fn slice(&self, offset: usize, len: usize) -> Self {
         assert!(
-            offset + len <= self.len,
+            offset.checked_add(len).is_some_and(|end| end <= self.len),
             "TemporalArrayView::slice: out of bounds"
         );
         Self {

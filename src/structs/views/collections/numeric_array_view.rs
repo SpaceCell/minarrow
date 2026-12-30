@@ -89,9 +89,9 @@ impl NumericArrayV {
     /// Creates a new `NumericArrayView` with the given offset and length.
     pub fn new(array: NumericArray, offset: usize, len: usize) -> Self {
         assert!(
-            offset + len <= array.len(),
+            offset.checked_add(len).is_some_and(|end| end <= array.len()),
             "NumericArrayView: window out of bounds (offset + len = {}, array.len = {})",
-            offset + len,
+            offset.saturating_add(len),
             array.len()
         );
         Self {
@@ -125,9 +125,9 @@ impl NumericArrayV {
     /// Creates a new `NumericArrayView` with a precomputed null count.
     pub fn new_nc(array: NumericArray, offset: usize, len: usize, null_count: usize) -> Self {
         assert!(
-            offset + len <= array.len(),
+            offset.checked_add(len).is_some_and(|end| end <= array.len()),
             "NumericArrayView: window out of bounds (offset + len = {}, array.len = {})",
-            offset + len,
+            offset.saturating_add(len),
             array.len()
         );
         let lock = OnceLock::new();
@@ -229,7 +229,7 @@ impl NumericArrayV {
     #[inline]
     pub fn slice(&self, offset: usize, len: usize) -> Self {
         assert!(
-            offset + len <= self.len,
+            offset.checked_add(len).is_some_and(|end| end <= self.len),
             "NumericArrayView::slice: out of bounds"
         );
         Self {

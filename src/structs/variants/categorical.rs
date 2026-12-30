@@ -453,7 +453,20 @@ impl<T: Integer> CategoricalArray<T> {
     #[inline(always)]
     pub unsafe fn push_str_unchecked(&mut self, value: &str) {
         let idx = self.data.len();
-        unsafe { self.set_str_unchecked(idx, value) };
+        #[cfg(not(feature = "shared_dict"))]
+        let code: T = add_category(&mut self.unique_values, value);
+        #[cfg(feature = "shared_dict")]
+        let code: T = self.dictionary.add_cat(value).expect(
+            "Dictionary category interning failed: cardinality exceeded capacity \
+             of the categorical integer. Consider a CategoricalArray<T> with a \
+             greater `T` capacity.",
+        );
+        self.data.push(code);
+        // An absent mask means all values are valid, so only touch an existing mask.
+        if let Some(mask) = &mut self.null_mask {
+            // SAFETY: the caller ensures that the null mask has space for `idx`.
+            unsafe { mask.set_unchecked(idx, true) };
+        }
     }
 
     /// Retrieves the value at the given index, or None if null.
@@ -910,7 +923,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
     /// - This method assumes exclusive mutable access and no concurrent modification.
     #[inline]
     unsafe fn push_unchecked(&mut self, value: Self::LogicalType) {
-        self.push_str(&value);
+        unsafe { self.push_str_unchecked(&value) };
     }
 
     /// Returns a logical slice of the categorical array [offset, offset+len)

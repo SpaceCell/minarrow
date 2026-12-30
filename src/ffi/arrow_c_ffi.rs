@@ -3608,7 +3608,7 @@ mod tests {
     use crate::ffi::schema::Schema;
     use crate::{
         Array, BooleanArray, Field, FloatArray, IntegerArray, MaskedArray, StringArray, arr_bool,
-        arr_cat32, arr_f64, arr_i32, arr_str32, vec64,
+        arr_cat32, arr_f64, arr_i32, arr_str32,
     };
 
     // Helper for constructing a one-field schema for the given type

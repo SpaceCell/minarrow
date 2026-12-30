@@ -4820,7 +4820,7 @@ macro_rules! arr_i8 {
     }};
     // Handle empty arrays
     () => {
-        $crate::Array::from_int8($crate::IntegerArray::<i8>::from_vec64(vec64![], None))
+        $crate::Array::from_int8($crate::IntegerArray::<i8>::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -4851,7 +4851,7 @@ macro_rules! arr_i16 {
         $crate::Array::from_int16($crate::IntegerArray::<i16>::from_vec64(temp_vec, None))
     }};
     () => {
-        $crate::Array::from_int16($crate::IntegerArray::<i16>::from_vec64(vec64![], None))
+        $crate::Array::from_int16($crate::IntegerArray::<i16>::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -4885,7 +4885,7 @@ macro_rules! arr_i32 {
         $crate::Array::from_int32($crate::IntegerArray::<i32>::from_vec64(temp_vec, None))
     }};
     () => {
-        $crate::Array::from_int32($crate::IntegerArray::<i32>::from_vec64(vec64![], None))
+        $crate::Array::from_int32($crate::IntegerArray::<i32>::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -4919,7 +4919,7 @@ macro_rules! arr_i64 {
         $crate::Array::from_int64($crate::IntegerArray::<i64>::from_vec64(temp_vec, None))
     }};
     () => {
-        $crate::Array::from_int64($crate::IntegerArray::<i64>::from_vec64(vec64![], None))
+        $crate::Array::from_int64($crate::IntegerArray::<i64>::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -5080,7 +5080,7 @@ macro_rules! arr_u8 {
         $crate::Array::from_uint8($crate::IntegerArray::<u8>::from_vec64(temp_vec, None))
     }};
     () => {
-        $crate::Array::from_uint8($crate::IntegerArray::<u8>::from_vec64(vec64![], None))
+        $crate::Array::from_uint8($crate::IntegerArray::<u8>::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -5115,7 +5115,7 @@ macro_rules! arr_u16 {
         $crate::Array::from_uint16($crate::IntegerArray::<u16>::from_vec64(temp_vec, None))
     }};
     () => {
-        $crate::Array::from_uint16($crate::IntegerArray::<u16>::from_vec64(vec64![], None))
+        $crate::Array::from_uint16($crate::IntegerArray::<u16>::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -5149,7 +5149,7 @@ macro_rules! arr_u32 {
         $crate::Array::from_uint32($crate::IntegerArray::<u32>::from_vec64(temp_vec, None))
     }};
     () => {
-        $crate::Array::from_uint32($crate::IntegerArray::<u32>::from_vec64(vec64![], None))
+        $crate::Array::from_uint32($crate::IntegerArray::<u32>::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -5183,7 +5183,7 @@ macro_rules! arr_u64 {
         $crate::Array::from_uint64($crate::IntegerArray::<u64>::from_vec64(temp_vec, None))
     }};
     () => {
-        $crate::Array::from_uint64($crate::IntegerArray::<u64>::from_vec64(vec64![], None))
+        $crate::Array::from_uint64($crate::IntegerArray::<u64>::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -5219,7 +5219,7 @@ macro_rules! arr_f32 {
         $crate::Array::from_float32($crate::FloatArray::<f32>::from_vec64(temp_vec, None))
     }};
     () => {
-        $crate::Array::from_float32($crate::FloatArray::<f32>::from_vec64(vec64![], None))
+        $crate::Array::from_float32($crate::FloatArray::<f32>::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -5252,7 +5252,7 @@ macro_rules! arr_f64 {
         $crate::Array::from_float64($crate::FloatArray::<f64>::from_vec64(temp_vec, None))
     }};
     () => {
-        $crate::Array::from_float64($crate::FloatArray::<f64>::from_vec64(vec64![], None))
+        $crate::Array::from_float64($crate::FloatArray::<f64>::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -5371,7 +5371,7 @@ macro_rules! arr_bool {
         $crate::Array::from_bool($crate::BooleanArray::from_vec64(temp_vec, None))
     }};
     () => {
-        $crate::Array::from_bool($crate::BooleanArray::from_vec64(vec64![], None))
+        $crate::Array::from_bool($crate::BooleanArray::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -5407,7 +5407,7 @@ macro_rules! arr_str32 {
         $crate::Array::from_string32($crate::StringArray::<u32>::from_vec64(temp_vec, None))
     }};
     () => {
-        $crate::Array::from_string32($crate::StringArray::<u32>::from_vec64(vec64![], None))
+        $crate::Array::from_string32($crate::StringArray::<u32>::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -5442,7 +5442,7 @@ macro_rules! arr_str64 {
         $crate::Array::from_string64($crate::StringArray::<u64>::from_vec64(temp_vec, None))
     }};
     () => {
-        $crate::Array::from_string64($crate::StringArray::<u64>::from_vec64(vec64![], None))
+        $crate::Array::from_string64($crate::StringArray::<u64>::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -5479,7 +5479,7 @@ macro_rules! arr_cat8 {
         $crate::Array::from_categorical8($crate::CategoricalArray::<u8>::from_vec64(temp_vec, None))
     }};
     () => {
-        $crate::Array::from_categorical8($crate::CategoricalArray::<u8>::from_vec64(vec64![], None))
+        $crate::Array::from_categorical8($crate::CategoricalArray::<u8>::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -5514,7 +5514,7 @@ macro_rules! arr_cat16 {
         $crate::Array::from_categorical16($crate::CategoricalArray::<u16>::from_vec64(temp_vec, None))
     }};
     () => {
-        $crate::Array::from_categorical16($crate::CategoricalArray::<u16>::from_vec64(vec64![], None))
+        $crate::Array::from_categorical16($crate::CategoricalArray::<u16>::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -5548,7 +5548,7 @@ macro_rules! arr_cat32 {
         $crate::Array::from_categorical32($crate::CategoricalArray::<u32>::from_vec64(temp_vec, None))
     }};
     () => {
-        $crate::Array::from_categorical32($crate::CategoricalArray::<u32>::from_vec64(vec64![], None))
+        $crate::Array::from_categorical32($crate::CategoricalArray::<u32>::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -5583,7 +5583,7 @@ macro_rules! arr_cat64 {
         $crate::Array::from_categorical64($crate::CategoricalArray::<u64>::from_vec64(temp_vec, None))
     }};
     () => {
-        $crate::Array::from_categorical64($crate::CategoricalArray::<u64>::from_vec64(vec64![], None))
+        $crate::Array::from_categorical64($crate::CategoricalArray::<u64>::from_vec64($crate::Vec64::new(), None))
     };
 }
 
@@ -5909,7 +5909,7 @@ macro_rules! arr_str32_opt {
     }};
     () => {{
         use $crate::vec64;
-        let temp_vec = vec64![];
+        let temp_vec: $crate::Vec64<Option<&str>> = vec64![];
         let (vals, mask) = $crate::enums::array::extract_string_option_values64_owned(temp_vec);
         $crate::Array::from_string32($crate::StringArray::<u32>::from_vec64_owned(vals, mask))
     }};
@@ -5930,7 +5930,7 @@ macro_rules! arr_str64_opt {
     }};
     () => {{
         use $crate::vec64;
-        let temp_vec = vec64![];
+        let temp_vec: $crate::Vec64<Option<&str>> = vec64![];
         let (vals, mask) = $crate::enums::array::extract_string_option_values64_owned(temp_vec);
         $crate::Array::from_string64($crate::StringArray::<u64>::from_vec64_owned(vals, mask))
     }};
