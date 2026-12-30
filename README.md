@@ -319,7 +319,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
 ## License
 
-Copyright © 2025–2026 Peter Garfield Bower.
+Copyright © 2025–2027 Peter G. Bower. All Rights Reserved.
 
 Released under the Apache 2.0 License. See [LICENSE](LICENSE) for details.
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 # Serve the minarrow docs site on the local network at http://<host>:8002
 set -euo pipefail
 cd "$(dirname "$0")"

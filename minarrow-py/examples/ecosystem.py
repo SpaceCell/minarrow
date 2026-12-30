@@ -1,3 +1,4 @@
+# Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 """minarrow ecosystem interop
 
 Shows the to_<runtime> / from_<runtime> bridges to the wider Arrow ecosystem.

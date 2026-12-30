@@ -1,3 +1,4 @@
+// Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 // Makes the right-hand table of contents collapsible at the top category level.
 // Each top-level entry that has nested entries starts collapsed and toggles open
 // on click. Re-runs on every instant-navigation page load.

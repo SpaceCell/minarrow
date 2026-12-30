@@ -1,3 +1,4 @@
+# Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 """Exhaustive tests for the native minarrow-py Table surface and indexing.
 
 Run after `maturin develop`:

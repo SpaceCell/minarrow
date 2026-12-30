@@ -1,3 +1,4 @@
+// Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 //! # `XArray`
 //!
 //! A labelled N-dimensional array with named axes and optional coordinates.

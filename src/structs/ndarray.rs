@@ -1,3 +1,4 @@
+// Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 //! # `NdArray`
 //!
 //! An N-dimensional container for contiguous `f32` or `f64` data.

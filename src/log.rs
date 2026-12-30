@@ -1,3 +1,4 @@
+// Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 // Conditional logging support: uses log crate when enabled, eprintln fallback when disabled.
 
 #[cfg(feature = "log")]

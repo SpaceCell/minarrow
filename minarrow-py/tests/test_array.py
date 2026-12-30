@@ -1,3 +1,4 @@
+# Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 """Exhaustive tests for the native minarrow-py Array surface.
 
 Run after `maturin develop`:
