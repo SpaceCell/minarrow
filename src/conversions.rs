@@ -822,19 +822,32 @@ macro_rules! cat_to_cat_narrow {
             type Error = MinarrowError;
             fn try_from(src: &CategoricalArray<$src>) -> Result<Self, Self::Error> {
                 let mut data = Vec64::with_capacity(src.data.len());
-                for &v in &src.data {
-                    data.push(<$dst>::try_from(v).map_err(|_| MinarrowError::Overflow {
-                        value: v.to_string(),
-                        target: stringify!($dst),
-                    })?);
+                for (i, &v) in src.data.iter().enumerate() {
+                    data.push(match <$dst>::try_from(v) {
+                        Ok(code) => code,
+                        // Null rows may contain codes that do not fit, which are replaced with 0.
+                        Err(_) if src.null_mask.as_ref().is_some_and(|mask| !mask.get(i)) => 0,
+                        Err(_) => {
+                            return Err(MinarrowError::Overflow {
+                                value: v.to_string(),
+                                target: stringify!($dst),
+                            });
+                        }
+                    });
                 }
                 let values: Vec<String> = src.unique_values().to_vec();
+                #[cfg(feature = "shared_dict")]
+                let dictionary = $crate::Dictionary::<$dst>::default();
+                #[cfg(feature = "shared_dict")]
+                for value in &values {
+                    dictionary.add_cat(value)?;
+                }
                 Ok(CategoricalArray {
                     data: data.into(),
                     #[cfg(not(feature = "shared_dict"))]
                     unique_values: $crate::Vec64::from(values),
                     #[cfg(feature = "shared_dict")]
-                    dictionary: $crate::Dictionary::<$dst>::from(values),
+                    dictionary,
                     null_mask: src.null_mask.clone(),
                 })
             }
@@ -1953,6 +1966,8 @@ impl From<Scalar> for Array {
 mod tests {
     use super::*;
     use crate::vec64;
+    #[cfg(feature = "default_categorical_8")]
+    use crate::{MaskedArray, arr_cat32};
 
     #[cfg(feature = "default_categorical_8")]
     type Code = u8;
@@ -2040,6 +2055,52 @@ mod tests {
         let strings = StringArray::<u32>::from_slice(&["a", "b", "c"]);
         let result = CategoricalArray::<Code>::try_from((&strings, 2, 2));
         assert!(matches!(result, Err(MinarrowError::IndexError(_))));
+    }
+
+    #[cfg(feature = "default_categorical_8")]
+    #[test]
+    fn categorical_narrowing_accepts_null_rows_with_codes_that_do_not_fit() {
+        let mut src = Arc::unwrap_or_clone(arr_cat32!("c", "d").str().cat32());
+        let narrowed = CategoricalArray::<u8>::try_from(&src).unwrap();
+        assert_eq!(narrowed.data.as_slice(), &[0, 1]);
+        assert!(narrowed.null_mask.is_none());
+
+        // The second row is null, with code 9999.
+        src.set_null(1);
+        src.data.as_mut_slice()[1] = 9999;
+        let narrowed = CategoricalArray::<u8>::try_from(&src).unwrap();
+        assert_eq!(narrowed.data.as_slice(), &[0, 0]);
+        assert_eq!(narrowed.get_str(0), Some("c"));
+        assert_eq!(narrowed.get_str(1), None);
+    }
+
+    #[cfg(feature = "default_categorical_8")]
+    #[test]
+    fn categorical_narrowing_rejects_valid_rows_with_codes_that_do_not_fit() {
+        let mut src = Arc::unwrap_or_clone(arr_cat32!("c", "d", "e").str().cat32());
+        src.data.as_mut_slice()[1] = 9999;
+        let overflow = MinarrowError::Overflow { value: "9999".to_string(), target: "u8" };
+        assert_eq!(CategoricalArray::<u8>::try_from(&src).unwrap_err(), overflow);
+
+        // The null in the third row does not affect the valid second row.
+        src.set_null(2);
+        assert_eq!(CategoricalArray::<u8>::try_from(&src).unwrap_err(), overflow);
+    }
+
+    #[cfg(all(feature = "default_categorical_8", feature = "shared_dict"))]
+    #[test]
+    fn categorical_narrowing_rejects_a_dictionary_larger_than_the_target_width() {
+        let labels: Vec<String> = (0..257).map(|i| i.to_string()).collect();
+        let labels: Vec64<&str> = labels.iter().map(String::as_str).collect();
+        let mut src = Arc::unwrap_or_clone(arr_cat32!(labels).str().cat32());
+
+        // Code 256 is the only one that does not fit, and its row is null.
+        src.set_null(256);
+        src.data.as_mut_slice()[256] = 256;
+        assert_eq!(
+            CategoricalArray::<u8>::try_from(&src).unwrap_err(),
+            MinarrowError::DictionaryOverflow
+        );
     }
 }
 

@@ -1658,8 +1658,12 @@ impl<T: Integer> Concatenate for CategoricalArray<T> {
                     let code = self.dictionary.add_cat(other_value)?;
                     remap.push(code);
                 }
+                // Null rows may contain codes outside the dictionary, which are clamped
+                // to a placeholder entry at the end of the map.
+                remap.push(T::from_usize(0));
+                let last = remap.len() - 1;
                 for &other_code in other.data.iter() {
-                    let mapped = remap[other_code.to_usize()];
+                    let mapped = remap[other_code.to_usize().min(last)];
                     self.data.push(mapped);
                 }
             }
@@ -1678,8 +1682,12 @@ impl<T: Integer> Concatenate for CategoricalArray<T> {
             for other_value in other.unique_values.iter() {
                 remap.push(add_category(&mut self.unique_values, other_value));
             }
+            // Null rows may contain codes outside the dictionary, which are clamped
+            // to a placeholder entry at the end of the map.
+            remap.push(T::from_usize(0));
+            let last = remap.len() - 1;
             for &other_code in other.data.iter() {
-                let mapped = remap[other_code.to_usize()];
+                let mapped = remap[other_code.to_usize().min(last)];
                 self.data.push(mapped);
             }
         }
@@ -2252,6 +2260,77 @@ mod tests {
         assert_eq!(result.get_str(6), Some("beta"));
         assert_eq!(result.get_str(7), Some("gamma"));
         assert_eq!(result.get_str(8), Some("alpha"));
+    }
+
+    #[test]
+    fn concat_accepts_null_rows_with_codes_outside_the_dictionary() {
+        // The second row is null, with code 9999 against a dictionary of two entries.
+        let mut other = Arc::unwrap_or_clone(arr_cat32!("c", "d").str().cat32());
+        other.set_null(1);
+        other.data.as_mut_slice()[1] = 9999;
+
+        let arr = Arc::unwrap_or_clone(arr_cat32!("a", "b").str().cat32());
+        let result = arr.concat(other).unwrap();
+
+        assert_eq!(result.len(), 4);
+        assert_eq!(result.null_count(), 1);
+        assert_eq!(
+            result.iter_opt().collect::<Vec<_>>(),
+            [Some("a"), Some("b"), Some("c"), None]
+        );
+    }
+
+    #[test]
+    fn concat_without_a_null_mask_remaps_every_code() {
+        let arr = Arc::unwrap_or_clone(arr_cat32!("a", "b").str().cat32());
+        let other = Arc::unwrap_or_clone(arr_cat32!("c", "a", "c").str().cat32());
+        let result = arr.concat(other).unwrap();
+
+        assert_eq!(result.indices(), &[0, 1, 2, 0, 2]);
+        assert_eq!(result.unique_values(), &["a", "b", "c"]);
+        assert!(result.null_mask.is_none());
+    }
+
+    #[test]
+    fn concat_maps_valid_codes_outside_the_dictionary_to_code_zero() {
+        // `from_parts` accepts code 9999 on a valid row.
+        let other = CategoricalArray::<u32>::from_parts(
+            vec64![1u32, 9999],
+            vec64!["c".to_string(), "d".to_string()],
+            None,
+        );
+
+        let arr = Arc::unwrap_or_clone(arr_cat32!("a", "b").str().cat32());
+        let result = arr.concat(other).unwrap();
+
+        assert_eq!(result.indices(), &[0, 1, 3, 0]);
+        assert_eq!(result.unique_values(), &["a", "b", "c", "d"]);
+        assert!(result.null_mask.is_none());
+    }
+
+    #[cfg(feature = "chunked")]
+    #[test]
+    fn consolidate_accepts_null_rows_with_codes_outside_the_dictionary() {
+        use crate::traits::consolidate::Consolidate;
+
+        let first = arr_cat32!("a", "b").str().cat32();
+        let mut second = Arc::unwrap_or_clone(arr_cat32!("c", "d").str().cat32());
+
+        let result = vec![(first.as_ref(), 0, 2), (&second, 0, 2)].consolidate();
+        assert_eq!(
+            result.iter_opt().collect::<Vec<_>>(),
+            [Some("a"), Some("b"), Some("c"), Some("d")]
+        );
+        assert!(result.null_mask.is_none());
+
+        second.set_null(1);
+        second.data.as_mut_slice()[1] = 9999;
+        let result = vec![(first.as_ref(), 0, 2), (&second, 0, 2)].consolidate();
+        assert_eq!(
+            result.iter_opt().collect::<Vec<_>>(),
+            [Some("a"), Some("b"), Some("c"), None]
+        );
+        assert_eq!(result.null_count(), 1);
     }
 
     #[test]
