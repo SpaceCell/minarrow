@@ -64,6 +64,7 @@ use crate::traits::concatenate::Concatenate;
 use crate::traits::print::{MAX_PREVIEW, preview_len};
 use crate::traits::shape::Shape;
 use crate::traits::type_unions::Integer;
+use crate::utils::try_validate_null_mask_len;
 use crate::ffi::arrow_dtype::ArrowType;
 use crate::{Bitmask, Buffer, Length, MaskedArray, Offset, impl_arc_masked_array, impl_array_ref_deref};
 use vec64::Vec64;
@@ -142,6 +143,27 @@ impl<T: Integer> DecimalArray<T> {
             precision,
             scale,
         }
+    }
+
+    /// Constructs an array from existing data and null mask with the given
+    /// precision and scale, returning an error when the null mask does not fit the data.
+    ///
+    /// # Errors
+    /// Returns `MinarrowError::ShapeError` if the null mask length differs from the data length.
+    pub fn try_new(
+        data: impl Into<Buffer<T>>,
+        null_mask: Option<Bitmask>,
+        precision: u8,
+        scale: i8,
+    ) -> Result<Self, MinarrowError> {
+        let data: Buffer<T> = data.into();
+        try_validate_null_mask_len(data.len(), &null_mask)?;
+        Ok(Self {
+            data,
+            null_mask,
+            precision,
+            scale,
+        })
     }
 
     /// Constructs an array with reserved capacity and optional null mask.
@@ -2702,5 +2724,32 @@ mod tests {
         assert_eq!(arr.rescale(5).unwrap().len(), 0);
         assert_eq!(arr.to_dec64().len(), 0);
         assert_eq!(arr.to_dec128().len(), 0);
+    }
+
+    #[test]
+    fn try_new_matches_new() {
+        use crate::{Array, arr_dec64};
+
+        let values = vec64![12345i64, -67890];
+        let arr = DecimalArray::<i64>::try_new(values.clone(), None, 10, 2).unwrap();
+        assert_eq!(arr, DecimalArray::new(values, None, 10, 2));
+        assert_eq!(Array::from_decimal64(arr), arr_dec64!(&[12345, -67890], 10, 2));
+
+        let values = vec64![12345i64, 0];
+        let mask = Bitmask::from_bools(&[true, false]);
+        let arr = DecimalArray::<i64>::try_new(values.clone(), Some(mask.clone()), 10, 2).unwrap();
+        assert_eq!(arr, DecimalArray::new(values, Some(mask.clone()), 10, 2));
+        assert_eq!(Array::from_decimal64(arr), arr_dec64!(&[12345, 0], 10, 2; mask));
+    }
+
+    #[test]
+    fn try_new_rejects_a_null_mask_of_another_length() {
+        let mask = Bitmask::from_bools(&[true, false, true]);
+        assert_eq!(
+            DecimalArray::<i64>::try_new(vec64![12345i64, -67890], Some(mask), 10, 2).unwrap_err(),
+            MinarrowError::ShapeError {
+                message: "null mask length 3 does not match data length 2".to_string(),
+            }
+        );
     }
 }

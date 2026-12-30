@@ -31,6 +31,7 @@
 use std::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use std::ops::{BitAnd, BitOr, Deref, DerefMut, Index, Not};
 
+use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 use crate::kernels::bitmask::dispatch::iter_window_bits;
 #[cfg(feature = "lbuffer")]
@@ -90,6 +91,23 @@ impl Bitmask {
         let bits = mask.bits.lbuffer_view().and_then(|view| view.mask_bits()).unwrap_or(bits);
         assert!(len <= bits, "Bitmask::new: len ({len}) > bits in the buffer ({bits})");
         mask
+    }
+
+    /// Constructs a bitmask, returning an error when `len` does not fit the buffer.
+    ///
+    /// # Errors
+    /// Returns `MinarrowError::IndexError` if `len` exceeds the number of bits in the buffer.
+    pub fn try_new(data: impl Into<Buffer<u8>>, len: usize) -> Result<Self, MinarrowError> {
+        let mask = Self { bits: data.into(), len };
+        let bits = mask.bits.len() * 8;
+        #[cfg(feature = "lbuffer")]
+        let bits = mask.bits.lbuffer_view().and_then(|view| view.mask_bits()).unwrap_or(bits);
+        if len > bits {
+            return Err(MinarrowError::IndexError(format!(
+                "bitmask length {len} exceeds the {bits} bits in the buffer"
+            )));
+        }
+        Ok(mask)
     }
 
     /// Ensures all unused bits above self.len are zeroed, per Arrow spec.
@@ -1374,6 +1392,7 @@ impl Shape for Bitmask {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vec64;
 
     #[test]
     fn window_bytes_place_the_window_at_bit_zero() {
@@ -1950,6 +1969,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn try_new_matches_new() {
+        let bits = vec64![0b0000_0101u8, 0b0000_0010];
+        let mask = Bitmask::try_new(bits.clone(), 10).unwrap();
+        assert_eq!(mask, Bitmask::new(bits.clone(), 10));
+        assert_eq!(mask.len(), 10);
+        assert_eq!(mask.count_ones(), 3);
+        // The length can be equal to the bits in the buffer
+        assert_eq!(Bitmask::try_new(bits.clone(), 16).unwrap(), Bitmask::new(bits, 16));
+        assert_eq!(Bitmask::try_new(vec64![], 0).unwrap(), Bitmask::default());
+    }
+
+    #[test]
+    fn try_new_rejects_a_length_past_the_buffer() {
+        assert_eq!(
+            Bitmask::try_new(vec64![0u8, 0], 17).unwrap_err(),
+            MinarrowError::IndexError(
+                "bitmask length 17 exceeds the 16 bits in the buffer".to_string()
+            )
+        );
     }
 }
 

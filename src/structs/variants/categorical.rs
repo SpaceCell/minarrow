@@ -51,7 +51,7 @@ use crate::traits::concatenate::Concatenate;
 use crate::traits::shape::Shape;
 use crate::traits::print::preview_len;
 use crate::traits::type_unions::Integer;
-use crate::utils::validate_null_mask_len;
+use crate::utils::{try_validate_null_mask_len, validate_null_mask_len};
 use crate::{
     Bitmask, Buffer, Length, MaskedArray, Offset, StringArray, impl_arc_masked_array,
     impl_array_ref_deref,
@@ -159,6 +159,46 @@ impl<T: Integer> CategoricalArray<T> {
             dictionary: Dictionary::from(unique_values),
             null_mask,
         }
+    }
+
+    /// Constructs a CategoricalArray, returning an error on invalid input.
+    ///
+    /// # Errors
+    /// - `MinarrowError::ShapeError` if the null mask length differs from the data length.
+    /// - `MinarrowError::IndexError` if a non-null code is out of bounds for `unique_values`.
+    /// - `MinarrowError::DictionaryOverflow` if `unique_values` exceeds the capacity of the
+    ///   shared dictionary.
+    pub fn try_new(
+        data: impl Into<Buffer<T>>,
+        unique_values: Vec64<String>,
+        null_mask: Option<Bitmask>,
+    ) -> Result<Self, MinarrowError> {
+        let data: Buffer<T> = data.into();
+        try_validate_null_mask_len(data.len(), &null_mask)?;
+        for (i, code) in data.iter().enumerate() {
+            let is_valid = null_mask.as_ref().map_or(true, |m| m.get(i));
+            if is_valid && !code.to_usize().is_some_and(|idx| idx < unique_values.len()) {
+                return Err(MinarrowError::IndexError(format!(
+                    "code {code:?} at position {i} is out of bounds for {} unique values",
+                    unique_values.len()
+                )));
+            }
+        }
+
+        #[cfg(feature = "shared_dict")]
+        let dictionary = Dictionary::default();
+        #[cfg(feature = "shared_dict")]
+        for value in &unique_values {
+            dictionary.add_cat(value)?;
+        }
+        Ok(Self {
+            data,
+            #[cfg(not(feature = "shared_dict"))]
+            unique_values,
+            #[cfg(feature = "shared_dict")]
+            dictionary,
+            null_mask,
+        })
     }
 
     /// Constructs a `CategoricalArray` that joins an existing dictionary's
@@ -2256,6 +2296,77 @@ mod tests {
         assert_eq!(arr.get_str(0), Some("b"));
         assert_eq!(arr.get_str(1), Some("b"));
         assert_eq!(arr.get_str(2), Some("c"));
+    }
+
+    #[test]
+    fn try_new_matches_new() {
+        use crate::{Array, arr_cat32, arr_cat32_opt};
+
+        let unique = vec64!["a".to_string(), "b".to_string()];
+        let codes = vec64![0u32, 1, 0];
+        let arr = CategoricalArray::try_new(codes.clone(), unique.clone(), None).unwrap();
+        assert_eq!(arr, CategoricalArray::new(codes, unique.clone(), None));
+        assert_eq!(Array::from_categorical32(arr), arr_cat32!["a", "b", "a"]);
+
+        let codes = vec64![0u32, 0, 1];
+        let mask = Some(bm(&[true, false, true]));
+        let arr = CategoricalArray::try_new(codes.clone(), unique.clone(), mask.clone()).unwrap();
+        assert_eq!(arr, CategoricalArray::new(codes, unique, mask));
+        assert_eq!(
+            Array::from_categorical32(arr),
+            arr_cat32_opt![Some("a"), None::<&str>, Some("b")]
+        );
+    }
+
+    #[test]
+    fn try_new_accepts_any_code_in_null_slots() {
+        let unique = vec64!["a".to_string()];
+        let mask = Some(bm(&[true, false]));
+        let arr = CategoricalArray::try_new(vec64![0u32, 9], unique.clone(), mask.clone()).unwrap();
+        assert_eq!(arr, CategoricalArray::new(vec64![0u32, 9], unique, mask));
+        assert_eq!(arr.get_str(1), None);
+    }
+
+    #[test]
+    fn try_new_rejects_a_null_mask_of_another_length() {
+        assert_eq!(
+            CategoricalArray::try_new(
+                vec64![0u32, 0],
+                vec64!["a".to_string()],
+                Some(bm(&[true])),
+            )
+            .unwrap_err(),
+            MinarrowError::ShapeError {
+                message: "null mask length 1 does not match data length 2".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn try_new_rejects_codes_outside_the_dictionary() {
+        let unique = vec64!["a".to_string(), "b".to_string()];
+        assert_eq!(
+            CategoricalArray::try_new(vec64![0u32, 2], unique.clone(), None).unwrap_err(),
+            MinarrowError::IndexError(
+                "code 2 at position 1 is out of bounds for 2 unique values".to_string()
+            )
+        );
+        assert_eq!(
+            CategoricalArray::try_new(vec64![-1i32], unique, None).unwrap_err(),
+            MinarrowError::IndexError(
+                "code -1 at position 0 is out of bounds for 2 unique values".to_string()
+            )
+        );
+    }
+
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn try_new_rejects_more_unique_values_than_the_dictionary_holds() {
+        let unique: Vec64<String> = (0..257).map(|i| i.to_string()).collect();
+        assert_eq!(
+            CategoricalArray::try_new(vec64![0u8], unique, None).unwrap_err(),
+            MinarrowError::DictionaryOverflow
+        );
     }
 }
 

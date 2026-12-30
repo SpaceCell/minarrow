@@ -24,9 +24,7 @@ use std::collections::HashSet;
 use std::simd::{Mask, MaskElement};
 use std::{fmt::Display, sync::Arc};
 
-use crate::enums::error::KernelError;
-#[cfg(feature = "chunked")]
-use crate::enums::error::MinarrowError;
+use crate::enums::error::{KernelError, MinarrowError};
 #[cfg(feature = "chunked")]
 use crate::structs::field_array::create_field_for_array;
 use crate::traits::masked_array::MaskedArray;
@@ -51,6 +49,31 @@ pub fn validate_null_mask_len(data_len: usize, null_mask: &Option<Bitmask>) {
             data_len
         );
     }
+}
+
+/// Checks that the null mask length matches the data length, returning an error when it differs.
+///
+/// # Errors
+/// Returns `MinarrowError::ShapeError` if the lengths differ.
+pub(crate) fn try_validate_null_mask_len(
+    data_len: usize,
+    null_mask: &Option<Bitmask>,
+) -> Result<(), MinarrowError> {
+    if let Some(mask) = null_mask {
+        #[cfg(feature = "lbuffer")]
+        if mask.is_lbuffer_backed() {
+            return Ok(());
+        }
+        if mask.len() != data_len {
+            return Err(MinarrowError::ShapeError {
+                message: format!(
+                    "null mask length {} does not match data length {data_len}",
+                    mask.len()
+                ),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Parses a string into a timestamp in milliseconds since the Unix epoch.

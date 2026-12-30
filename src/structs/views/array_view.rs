@@ -135,6 +135,29 @@ impl ArrayV {
         }
     }
 
+    /// Construct a windowed view of `array[offset..offset+len)`, returning an error when
+    /// the window is out of bounds.
+    ///
+    /// Any window over `Array::Null` is valid.
+    ///
+    /// # Errors
+    /// Returns `MinarrowError::IndexError` if the window exceeds the array.
+    pub fn try_new(array: Array, offset: usize, len: usize) -> Result<Self, MinarrowError> {
+        let array_len = array.len();
+        let in_bounds = offset.checked_add(len).is_some_and(|end| end <= array_len);
+        if !in_bounds && !matches!(array, Array::Null) {
+            return Err(MinarrowError::IndexError(format!(
+                "view window (offset {offset}, len {len}) exceeds array length {array_len}"
+            )));
+        }
+        Ok(Self {
+            array,
+            offset,
+            len,
+            null_count: OnceLock::new(),
+        })
+    }
+
     /// Construct a windowed view, supplying a precomputed null count.
     #[inline]
     pub fn new_nc(array: Array, offset: usize, len: usize, null_count: usize) -> Self {
@@ -2854,5 +2877,37 @@ mod tests {
         assert!(s.data.is_shared());
         assert_eq!(s.data.as_slice(), &(16..27).map(|i| i * 10).collect::<Vec<_>>()[..]);
         assert!(first.cols[0].array.adjacent_window(&second.cols[0].array).is_some());
+    }
+
+    #[test]
+    fn try_new_matches_new() {
+        use crate::arr_i32_opt;
+
+        let array = arr_i32_opt![Some(1), None::<i32>, Some(3)];
+        let view = ArrayV::try_new(array.clone(), 1, 2).unwrap();
+        assert_eq!(view, ArrayV::new(array.clone(), 1, 2));
+        assert_eq!(view.len(), 2);
+        // An empty window at the end of the array is valid
+        assert_eq!(ArrayV::try_new(array.clone(), 3, 0).unwrap(), ArrayV::new(array.clone(), 3, 0));
+    }
+
+    #[test]
+    fn try_new_rejects_windows_out_of_bounds() {
+        use crate::arr_i32_opt;
+
+        let array = arr_i32_opt![Some(1), None::<i32>, Some(3)];
+        for (offset, len) in [(2, 2), (4, 0), (0, 4), (usize::MAX, 1), (1, usize::MAX)] {
+            assert_eq!(
+                ArrayV::try_new(array.clone(), offset, len).unwrap_err(),
+                MinarrowError::IndexError(format!(
+                    "view window (offset {offset}, len {len}) exceeds array length 3"
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn try_new_accepts_any_window_over_null_arrays() {
+        assert_eq!(ArrayV::try_new(Array::Null, 2, 5).unwrap(), ArrayV::new(Array::Null, 2, 5));
     }
 }

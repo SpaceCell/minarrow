@@ -49,6 +49,7 @@ use std::ops::Index;
 
 #[cfg(feature = "views")]
 use crate::ArrayV;
+use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 use crate::kernels::bitmask::dispatch::iter_window_bits;
 use crate::traits::print::{MAX_PREVIEW, preview_len};
@@ -108,6 +109,25 @@ impl<'a> BitmaskV<'a> {
             offset,
             len,
         }
+    }
+
+    /// Construct a view over `bitmask[offset..offset+len)`, returning an error when the
+    /// window is out of bounds.
+    ///
+    /// # Errors
+    /// Returns `MinarrowError::IndexError` if the window exceeds the bitmask.
+    pub fn try_new(bitmask: &'a Bitmask, offset: usize, len: usize) -> Result<Self, MinarrowError> {
+        let bm_len = bitmask.len();
+        if !offset.checked_add(len).is_some_and(|end| end <= bm_len) {
+            return Err(MinarrowError::IndexError(format!(
+                "view window (offset {offset}, len {len}) exceeds bitmask length {bm_len}"
+            )));
+        }
+        Ok(Self {
+            bitmask,
+            offset,
+            len,
+        })
     }
 
     /// Returns the length (number of bits) in the view.
@@ -586,5 +606,30 @@ mod tests {
             view.iter_cleared().collect::<Vec<_>>(),
             (0..120).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn try_new_matches_new() {
+
+        let mask = Bitmask::from_bools(&[true, false, true]);
+        let view = BitmaskV::try_new(&mask, 1, 2).unwrap();
+        assert_eq!(view, BitmaskV::new(&mask, 1, 2));
+        assert_eq!(view.len(), 2);
+        // An empty window at the end of the bitmask is valid
+        assert_eq!(BitmaskV::try_new(&mask, 3, 0).unwrap(), BitmaskV::new(&mask, 3, 0));
+    }
+
+    #[test]
+    fn try_new_rejects_windows_out_of_bounds() {
+
+        let mask = Bitmask::from_bools(&[true, false, true]);
+        for (offset, len) in [(2, 2), (4, 0), (0, 4), (usize::MAX, 1), (1, usize::MAX)] {
+            assert_eq!(
+                BitmaskV::try_new(&mask, offset, len).unwrap_err(),
+                MinarrowError::IndexError(format!(
+                    "view window (offset {offset}, len {len}) exceeds bitmask length 3"
+                ))
+            );
+        }
     }
 }

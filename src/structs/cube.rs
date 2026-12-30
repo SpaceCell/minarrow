@@ -129,6 +129,27 @@ impl Cube {
         cube
     }
 
+    /// Constructs a Cube in the same way as [`new`](Self::new), returning an error when an
+    /// index column is missing.
+    ///
+    /// # Errors
+    /// Returns `MinarrowError::ShapeError` if `cols` is provided and does not contain every
+    /// column in `third_dim_index`.
+    pub fn try_new(
+        name: impl Into<String>,
+        cols: Option<Vec<FieldArray>>,
+        third_dim_index: Option<Vec<String>>,
+    ) -> Result<Self, MinarrowError> {
+        let mut cube = Self::new(name, cols, None);
+        if let Some(col) = third_dim_index.iter().flatten().find(|col| !cube.has_col(col)) {
+            return Err(MinarrowError::ShapeError {
+                message: format!("index column '{col}' not found in cube '{}'", cube.name),
+            });
+        }
+        cube.third_dim_index = third_dim_index;
+        Ok(cube)
+    }
+
     /// Constructs a Cube from a pre-built tables vec. Builds the resolver
     /// automatically from table names.
     ///
@@ -1370,5 +1391,33 @@ mod tests {
 
         assert_eq!(cube.n_tables(), 1);
         assert_eq!(cube.resolve("sheet"), Some(0));
+    }
+
+    #[test]
+    fn try_new_matches_new() {
+        use crate::{fa_i64, fa_str32};
+
+        let cols = vec![fa_i64!("id", 1, 2), fa_str32!("name", "a", "b")];
+        let index = Some(vec!["id".to_string(), "name".to_string()]);
+        let cube = Cube::try_new("cube", Some(cols.clone()), index.clone()).unwrap();
+        assert_eq!(cube, Cube::new("cube", Some(cols), index.clone()));
+        // Index columns are not checked without tables
+        assert_eq!(
+            Cube::try_new("cube", None, index.clone()).unwrap(),
+            Cube::new("cube", None, index)
+        );
+    }
+
+    #[test]
+    fn try_new_rejects_missing_index_columns() {
+        use crate::fa_i64;
+
+        let index = Some(vec!["id".to_string(), "date".to_string()]);
+        assert_eq!(
+            Cube::try_new("cube", Some(vec![fa_i64!("id", 1, 2)]), index).unwrap_err(),
+            MinarrowError::ShapeError {
+                message: "index column 'date' not found in cube 'cube'".to_string(),
+            }
+        );
     }
 }

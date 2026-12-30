@@ -236,6 +236,7 @@ impl<T: Float> Concatenate for FloatArray<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::enums::error::MinarrowError;
     use crate::traits::masked_array::MaskedArray;
     use crate::vec64;
 
@@ -475,6 +476,39 @@ mod tests {
         assert_eq!(result.get(3), Some(4.0));
         assert_eq!(result.get(4), None);
         assert_eq!(result.null_count(), 2);
+    }
+
+    #[test]
+    fn try_new_matches_new() {
+        use crate::{Array, arr_f64, arr_f64_opt};
+
+        let values = vec64![1.5, 2.5, 3.5];
+        let arr = FloatArray::<f64>::try_new(values.clone(), None).unwrap();
+        assert_eq!(arr, FloatArray::new(values, None));
+        assert_eq!(Array::from_float64(arr), arr_f64![1.5, 2.5, 3.5]);
+
+        // The null slot has the default value, as in the macro
+        let values = vec64![1.5, 0.0, 3.5];
+        let mask = Some(Bitmask::from_bools(&[true, false, true]));
+        let arr = FloatArray::<f64>::try_new(values.clone(), mask.clone()).unwrap();
+        assert_eq!(arr, FloatArray::new(values, mask));
+        assert_eq!(Array::from_float64(arr), arr_f64_opt![Some(1.5), None::<f64>, Some(3.5)]);
+    }
+
+    #[test]
+    fn try_new_rejects_a_null_mask_of_another_length() {
+        for bools in [&[true, false][..], &[true, false, true, true]] {
+            assert_eq!(
+                FloatArray::<f64>::try_new(vec64![1.5, 2.5, 3.5], Some(Bitmask::from_bools(bools)))
+                    .unwrap_err(),
+                MinarrowError::ShapeError {
+                    message: format!(
+                        "null mask length {} does not match data length 3",
+                        bools.len()
+                    ),
+                }
+            );
+        }
     }
 }
 
