@@ -14,7 +14,7 @@
 
 //! # Shape Trait Module
 //!
-//! Unified way to describe the dimensionality “shape” of any `Value`.  
+//! Unified way to describe the dimensionality “shape” of any Minarrow type.  
 //!
 //! Shapes recursively support scalars, arrays, tables,
 //! tuples, chunked data, and arbitrary nested collections,

@@ -130,8 +130,6 @@ pub mod enums {
     #[cfg(feature = "scalar_type")]
     pub mod scalar;
     pub mod time_units;
-    #[cfg(feature = "value_type")]
-    pub mod value;
     pub mod collections {
         pub mod numeric_array;
         #[cfg(feature = "datetime")]
@@ -147,12 +145,8 @@ pub mod kernels {
     pub mod arithmetic;
     pub mod bitmask;
     pub mod bitwise;
-    #[cfg(feature = "broadcast")]
-    pub mod broadcast;
     #[cfg(feature = "datetime_ops")]
     pub mod datetime;
-    #[cfg(feature = "views")]
-    pub mod routing;
     pub mod string;
 }
 
@@ -250,7 +244,6 @@ pub mod traits {
     pub mod concatenate;
     #[cfg(feature = "chunked")]
     pub mod consolidate;
-    pub mod custom_value;
     #[cfg(feature = "datetime_ops")]
     pub mod datetime_ops;
     pub mod masked_array;
@@ -287,8 +280,6 @@ pub use enums::collections::text_array::TextArray;
 pub use enums::scalar::Scalar;
 #[cfg(feature = "datetime")]
 pub use enums::time_units::{IntervalUnit, TimePeriod, TimeUnit};
-#[cfg(feature = "value_type")]
-pub use enums::value::Value;
 
 #[cfg(feature = "arena")]
 pub use structs::arena::{AAMaker, Arena, ArenaRegion};

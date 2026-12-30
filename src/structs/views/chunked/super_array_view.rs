@@ -550,54 +550,6 @@ mod tests {
         assert!(!joined.check_type_uniformity());
     }
 
-    /// Array views convert to a single slice with their window intact.
-    #[cfg(feature = "value_type")]
-    #[test]
-    fn test_array_view_value_becomes_one_slice() {
-        use crate::{Value, arr_i32};
-
-        let window = ArrayV::new(arr_i32![1, 2, 3, 4], 1, 2);
-        let view = SuperArrayV::try_from(Value::ArrayView(Arc::new(window))).unwrap();
-        assert_eq!(view.n_slices(), 1);
-        assert_eq!(view.len, 2);
-        assert_eq!(view.slices[0].offset, 1);
-        assert!(view.field.is_none());
-    }
-
-    /// Chunked values with a field convert to a table whose column takes the
-    /// field's name.
-    #[cfg(feature = "value_type")]
-    #[test]
-    fn test_super_array_view_value_with_a_field_names_its_table_column() {
-        use crate::{Table, Value};
-
-        let view = SuperArrayV::from(SuperArray::from_field_array_chunks(vec![
-            fa("amount", &[1, 2]),
-            fa("amount", &[3]),
-        ]));
-        let table = Table::try_from(Value::SuperArrayView(Arc::new(view))).unwrap();
-        assert_eq!(table.n_rows, 3);
-        assert_eq!(table.cols[0].field.name, "amount");
-    }
-
-    /// One-column table views convert to a single slice with their window
-    /// and field, sharing the table's buffers.
-    #[cfg(feature = "value_type")]
-    #[test]
-    fn test_one_column_table_view_value_becomes_one_slice() {
-        use crate::{Table, TableV, Value};
-
-        let table = Table::new("t".to_string(), Some(vec![fa("x", &[1, 2, 3, 4])]));
-        let buffer = table.cols[0].array.data_ptr_and_byte_len();
-        let window = TableV::from_table(table, 1, 2);
-        let view = SuperArrayV::try_from(Value::TableView(Arc::new(window))).unwrap();
-        assert_eq!(view.n_slices(), 1);
-        assert_eq!(view.len, 2);
-        assert_eq!(view.slices[0].offset, 1);
-        assert_eq!(view.slices[0].array.data_ptr_and_byte_len(), buffer);
-        assert_eq!(view.field.as_ref().map(|f| f.name.as_str()), Some("x"));
-    }
-
     /// Mixed SuperArrays without a Field become views without a Field,
     /// through both the conversion and `SuperArray::slice`.
     #[cfg(feature = "allow_mixed_array_batches")]

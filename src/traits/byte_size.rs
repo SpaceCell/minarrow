@@ -876,17 +876,12 @@ impl ByteSize for SuperTable {
     }
 }
 
-// Value Enum Implementation
+// Scalar Implementation
 
-#[cfg(feature = "value_type")]
-use crate::Value;
-
-#[cfg(feature = "value_type")]
 #[cfg(feature = "scalar_type")]
 use crate::Scalar;
 
 /// ByteSize for Scalar (when scalar_type feature is enabled)
-#[cfg(feature = "value_type")]
 #[cfg(feature = "scalar_type")]
 impl ByteSize for Scalar {
     #[inline]
@@ -938,153 +933,6 @@ impl ByteSize for Scalar {
             Scalar::Decimal64(_, _, _) => size_of::<i64>(),
             #[cfg(feature = "decimal")]
             Scalar::Decimal128(_, _, _) => size_of::<i128>(),
-        }
-    }
-}
-
-/// ByteSize for Value enum - delegates to inner types
-#[cfg(feature = "value_type")]
-impl ByteSize for Value {
-    fn est_bytes(&self) -> usize {
-        match self {
-            #[cfg(feature = "scalar_type")]
-            Value::Scalar(s) => s.est_bytes(),
-            Value::Array(arr) => arr.est_bytes(),
-            #[cfg(feature = "views")]
-            Value::ArrayView(av) => av.est_bytes(),
-            Value::Table(tbl) => tbl.est_bytes(),
-            #[cfg(feature = "views")]
-            Value::TableView(tv) => tv.est_bytes(),
-            #[cfg(feature = "chunked")]
-            Value::SuperArray(sa) => sa.est_bytes(),
-            #[cfg(all(feature = "chunked", feature = "views"))]
-            Value::SuperArrayView(sav) => sav.est_bytes(),
-            #[cfg(feature = "chunked")]
-            Value::SuperTable(st) => st.est_bytes(),
-            #[cfg(all(feature = "chunked", feature = "views"))]
-            Value::SuperTableView(stv) => stv.est_bytes(),
-            Value::FieldArray(fa) => fa.est_bytes(),
-            #[cfg(feature = "matrix")]
-            Value::Matrix(m) => m.est_bytes(),
-            #[cfg(all(feature = "matrix", feature = "views"))]
-            Value::MatrixView(mv) => mv.est_bytes(),
-            #[cfg(feature = "ndarray")]
-            Value::NdArray(nd) => nd.est_bytes(),
-            #[cfg(all(feature = "ndarray", feature = "views"))]
-            Value::NdArrayView(v) => v.est_bytes(),
-            #[cfg(all(feature = "ndarray", feature = "chunked"))]
-            Value::SuperNdArray(snd) => snd.est_bytes(),
-            #[cfg(all(feature = "ndarray", feature = "chunked", feature = "views"))]
-            Value::SuperNdArrayView(sv) => sv.est_bytes(),
-            #[cfg(feature = "xarray")]
-            Value::XArray(xa) => xa.est_bytes(),
-            #[cfg(feature = "cube")]
-            Value::Cube(c) => c.est_bytes(),
-            Value::VecValue(vec) => {
-                // Recursively sum all contained values
-                vec.iter().map(|v| v.est_bytes()).sum::<usize>()
-                    + vec.capacity() * size_of::<Value>() // Vec capacity overhead
-            }
-            Value::BoxValue(boxed) => boxed.est_bytes(),
-            Value::ArcValue(arc) => arc.est_bytes(),
-            Value::Tuple2(tuple) => tuple.0.est_bytes() + tuple.1.est_bytes(),
-            Value::Tuple3(tuple) => tuple.0.est_bytes() + tuple.1.est_bytes() + tuple.2.est_bytes(),
-            Value::Tuple4(tuple) => {
-                tuple.0.est_bytes()
-                    + tuple.1.est_bytes()
-                    + tuple.2.est_bytes()
-                    + tuple.3.est_bytes()
-            }
-            Value::Tuple5(tuple) => {
-                tuple.0.est_bytes()
-                    + tuple.1.est_bytes()
-                    + tuple.2.est_bytes()
-                    + tuple.3.est_bytes()
-                    + tuple.4.est_bytes()
-            }
-            Value::Tuple6(tuple) => {
-                tuple.0.est_bytes()
-                    + tuple.1.est_bytes()
-                    + tuple.2.est_bytes()
-                    + tuple.3.est_bytes()
-                    + tuple.4.est_bytes()
-                    + tuple.5.est_bytes()
-            }
-            Value::Custom(_) => {
-                // Cannot introspect custom types, return minimal estimate
-                size_of::<std::sync::Arc<dyn crate::traits::custom_value::CustomValue>>()
-            }
-        }
-    }
-
-    /// Each variant delegates to its inner type. `Custom` does not define
-    /// logical byte accounting and panics with `unimplemented!` when called.
-    fn logical_bytes(&self) -> usize {
-        match self {
-            #[cfg(feature = "scalar_type")]
-            Value::Scalar(s) => s.logical_bytes(),
-            Value::Array(arr) => arr.logical_bytes(),
-            #[cfg(feature = "views")]
-            Value::ArrayView(av) => av.logical_bytes(),
-            Value::Table(tbl) => tbl.logical_bytes(),
-            #[cfg(feature = "views")]
-            Value::TableView(tv) => tv.logical_bytes(),
-            #[cfg(feature = "chunked")]
-            Value::SuperArray(sa) => sa.logical_bytes(),
-            #[cfg(all(feature = "chunked", feature = "views"))]
-            Value::SuperArrayView(sav) => sav.logical_bytes(),
-            #[cfg(feature = "chunked")]
-            Value::SuperTable(st) => st.logical_bytes(),
-            #[cfg(all(feature = "chunked", feature = "views"))]
-            Value::SuperTableView(stv) => stv.logical_bytes(),
-            Value::FieldArray(fa) => fa.logical_bytes(),
-            #[cfg(feature = "matrix")]
-            Value::Matrix(m) => m.logical_bytes(),
-            #[cfg(all(feature = "matrix", feature = "views"))]
-            Value::MatrixView(mv) => mv.logical_bytes(),
-            #[cfg(feature = "ndarray")]
-            Value::NdArray(nd) => nd.logical_bytes(),
-            #[cfg(all(feature = "ndarray", feature = "views"))]
-            Value::NdArrayView(v) => v.logical_bytes(),
-            #[cfg(all(feature = "ndarray", feature = "chunked"))]
-            Value::SuperNdArray(snd) => snd.logical_bytes(),
-            #[cfg(all(feature = "ndarray", feature = "chunked", feature = "views"))]
-            Value::SuperNdArrayView(sv) => sv.logical_bytes(),
-            #[cfg(feature = "xarray")]
-            Value::XArray(xa) => xa.logical_bytes(),
-            #[cfg(feature = "cube")]
-            Value::Cube(c) => c.logical_bytes(),
-            Value::VecValue(vec) => vec.iter().map(|v| v.logical_bytes()).sum::<usize>(),
-            Value::BoxValue(boxed) => boxed.logical_bytes(),
-            Value::ArcValue(arc) => arc.logical_bytes(),
-            Value::Tuple2(tuple) => tuple.0.logical_bytes() + tuple.1.logical_bytes(),
-            Value::Tuple3(tuple) => {
-                tuple.0.logical_bytes() + tuple.1.logical_bytes() + tuple.2.logical_bytes()
-            }
-            Value::Tuple4(tuple) => {
-                tuple.0.logical_bytes()
-                    + tuple.1.logical_bytes()
-                    + tuple.2.logical_bytes()
-                    + tuple.3.logical_bytes()
-            }
-            Value::Tuple5(tuple) => {
-                tuple.0.logical_bytes()
-                    + tuple.1.logical_bytes()
-                    + tuple.2.logical_bytes()
-                    + tuple.3.logical_bytes()
-                    + tuple.4.logical_bytes()
-            }
-            Value::Tuple6(tuple) => {
-                tuple.0.logical_bytes()
-                    + tuple.1.logical_bytes()
-                    + tuple.2.logical_bytes()
-                    + tuple.3.logical_bytes()
-                    + tuple.4.logical_bytes()
-                    + tuple.5.logical_bytes()
-            }
-            Value::Custom(_) => {
-                unimplemented!("CustomValue does not define logical byte accounting")
-            }
         }
     }
 }
@@ -1195,14 +1043,6 @@ mod tests {
         assert_eq!(view.logical_bytes(), 4 * 3 * size_of::<f64>());
     }
 
-    #[cfg(all(feature = "matrix", feature = "value_type"))]
-    #[test]
-    fn matrix_value_delegates_to_matrix() {
-        let m = Matrix::new(5, 2, None::<&str>);
-        let expected = m.logical_bytes();
-        assert_eq!(Value::from(m).logical_bytes(), expected);
-    }
-
     #[cfg(feature = "ndarray")]
     #[test]
     fn ndarray_excludes_stride_padding() {
@@ -1256,7 +1096,7 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "value_type", feature = "scalar_type"))]
+    #[cfg(feature = "scalar_type")]
     #[test]
     fn scalar_reports_element_width() {
         assert_eq!(Scalar::Int64(7).logical_bytes(), 8);

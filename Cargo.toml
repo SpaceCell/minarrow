@@ -116,12 +116,6 @@ cube = ["views", "select", "hash"]
 # It is a pain that Rust can't just get the value when it's wrapped in such cases, but this is an inherent type safety limitation.
 scalar_type = []
 
-# Adds a unified value enum, that can be used for engine-level orchestration or any situation
-# where a catch-all, unified encompassing type is required to satisfy the compiler.
-# It includes roundtrip `From` and `TryFrom` for each inner type so that signatures do
-# not need to couple to it directly. Recommend leaving off if you don't need it.
-value_type = []
-
 # `ChunkedArray` and `ChunkedTable` objects that support iterating
 # over multiple inner objects of the same type, for memory-mapped streaming etc.
 chunked = []
@@ -292,9 +286,6 @@ fast_dict = [
     "dep:parking_lot",
 ]
 
-# Adds typed arithmetic broadcasting for add, sub, mult, div, rem.
-broadcast = []
-
 # Adds Hash and Eq implementations for Scalar, and hash_element_at for Array.
 # Floats use to_bits() so NaN == NaN under this convention.
 hash = ["scalar_type"]
@@ -348,38 +339,6 @@ max_combination_size = 2
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
-
-# Arithmetic example
-[[example]]
-name = "arithmetic"
-path = "examples/arithmetic.rs"
-required-features = ["broadcast", "value_type"]
-
-# Broadcasting examples
-[[example]]
-name = "test_broadcasting"
-path = "examples/broadcasting/test_broadcasting.rs"
-required-features = ["broadcast", "value_type"]
-
-[[example]]
-name = "test_scalar_arithmetic"
-path = "examples/broadcasting/test_scalar_arithmetic.rs"
-required-features = ["broadcast", "value_type", "scalar_type"]
-
-[[example]]
-name = "test_string_broadcasting"
-path = "examples/broadcasting/test_string_broadcasting.rs"
-required-features = ["broadcast", "value_type"]
-
-[[example]]
-name = "test_value_ops"
-path = "examples/broadcasting/test_value_ops.rs"
-required-features = ["broadcast", "value_type"]
-
-[[example]]
-name = "test_value_macros"
-path = "examples/broadcasting/test_value_macros.rs"
-required-features = ["broadcast", "value_type"]
 
 # N-dimensional examples
 [[example]]
