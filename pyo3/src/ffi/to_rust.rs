@@ -191,11 +191,9 @@ fn import_capsule_record_batch_stream(
         s
     };
 
-    // Write to a new heap allocation for import_record_batch_stream
-    let stream_box = Box::new(moved_stream);
-    let raw_ptr = Box::into_raw(stream_box);
-
-    let (batches, metadata) = unsafe { import_record_batch_stream_with_metadata(raw_ptr) };
+    let mut stream = moved_stream;
+    // SAFETY: `stream` is initialised above and outlives the call, which releases its contents.
+    let (batches, metadata) = unsafe { import_record_batch_stream_with_metadata(&mut stream) };
     Ok((batches, metadata))
 }
 
@@ -232,10 +230,9 @@ fn import_capsule_array_stream(
         s
     };
 
-    let stream_box = Box::new(moved_stream);
-    let raw_ptr = Box::into_raw(stream_box);
-
-    let result = unsafe { minarrow::ffi::arrow_c_ffi::import_array_stream(raw_ptr) };
+    let mut stream = moved_stream;
+    // SAFETY: `stream` is initialised above and outlives the call, which releases its contents.
+    let result = unsafe { minarrow::ffi::arrow_c_ffi::import_array_stream(&mut stream) };
     Ok(result)
 }
 
@@ -315,11 +312,11 @@ pub fn array_to_rust(obj: &Bound<PyAny>) -> PyMinarrowResult<FieldArray> {
 
 /// Legacy import path using `_export_to_c` pointer integers.
 fn array_to_rust_c(obj: &Bound<PyAny>) -> PyMinarrowResult<FieldArray> {
-    let array = Box::new(ArrowArray::empty());
-    let schema = Box::new(ArrowSchema::empty());
+    let mut array = Box::new(ArrowArray::empty());
+    let mut schema = Box::new(ArrowSchema::empty());
 
-    let array_ptr = Box::into_raw(array);
-    let schema_ptr = Box::into_raw(schema);
+    let array_ptr: *mut ArrowArray = &mut *array;
+    let schema_ptr: *mut ArrowSchema = &mut *schema;
 
     obj.call_method1(
         "_export_to_c",
@@ -327,10 +324,8 @@ fn array_to_rust_c(obj: &Bound<PyAny>) -> PyMinarrowResult<FieldArray> {
     )
     .map_err(|e| PyMinarrowError::PyArrow(format!("Failed to export PyArrow array: {}", e)))?;
 
-    let array_box = unsafe { Box::from_raw(array_ptr) };
-    let schema_box = unsafe { Box::from_raw(schema_ptr) };
-
-    let (array, field) = unsafe { import_from_c_owned(array_box, schema_box) };
+    // SAFETY: `_export_to_c` succeeded, which initialises both structs.
+    let (array, field) = unsafe { import_from_c_owned(array, schema) };
     Ok(FieldArray::new(field, (*array).clone()))
 }
 

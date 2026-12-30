@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+- Arrow stream imports free the stream struct once the import completes.
+- Imports that use `_export_to_c` free their structs when the export raises an error.
 
 ## [0.20.0] - 2026-12-20
 - Versions aligned with minarrow 0.20.0.
