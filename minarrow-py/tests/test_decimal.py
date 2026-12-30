@@ -1,3 +1,4 @@
+# Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 """Tests for decimal array support in minarrow-py.
 
 Run after `maturin develop`:

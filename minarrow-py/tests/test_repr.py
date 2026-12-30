@@ -1,3 +1,4 @@
+# Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 """Repr surface: a consistent single summary plus a values preview.
 
 Run after `maturin develop`:

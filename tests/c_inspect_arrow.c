@@ -1,3 +1,4 @@
+// Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 /*
  * Arrow C Data Interface integration tests
  *.

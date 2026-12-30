@@ -1,3 +1,4 @@
+# Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 """Tests for the native minarrow-py NdArray surface and its DLPack bridges.
 
 Run after `maturin develop`:

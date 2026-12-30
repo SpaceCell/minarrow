@@ -1,3 +1,4 @@
+// Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 //! Unit tests for `delete_range` across minarrow's array types, the
 //! dispatch enums, `Bitmask`, `FieldArray` and `Table`.
 //!

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 """PyCapsule Exchange Demo
 
 Shows how the Arrow PyCapsule Interface lets Python consume data produced

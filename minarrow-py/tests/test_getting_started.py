@@ -1,3 +1,4 @@
+# Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 """Tests for the getting-started surface, including the chunked containers and a
 metadata-carrying schema attached to a ChunkedTable.
 

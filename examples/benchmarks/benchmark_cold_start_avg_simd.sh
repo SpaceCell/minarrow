@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 
 # This file benchmarks averaged one-shot
 # cold startup performance for hotloop_benchmark_simd

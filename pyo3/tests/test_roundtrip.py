@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 """Test roundtrip conversions between PyArrow and MinArrow.
 These test Python -> Rust -> Python.
 """

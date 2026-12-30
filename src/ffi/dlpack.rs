@@ -1,3 +1,4 @@
+// Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 //! # **DLPack FFI** - *Tensor interchange with Python and other runtimes*
 //!
 //! Implements the [DLPack](https://github.com/dmlc/dlpack) tensor interchange

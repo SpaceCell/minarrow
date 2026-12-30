@@ -1,3 +1,4 @@
+// Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 //! # **NdArrayV** - *Zero-copy view into an NdArray*
 //!
 //! Holds a clone of the parent `NdArray`, kept alive through the array's
