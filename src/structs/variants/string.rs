@@ -95,7 +95,7 @@ use vec64::Vec64;
 /// Minarrow intentionally breaks from the Arrow specification at rest by using unsigned
 /// rather than signed integers for string offsets. The Arrow documentation cites Java and
 /// JVM compatibility as a reason to prefer signed integers. In Minarrow, this would mean a
-/// type juggling penalty when converting between categorical and string types.
+/// cognitive type juggling penalty when converting between categorical and string types.
 ///
 /// Instead, given `u32` and `i32` have the same bit representation between 0 and `i32::MAX`,
 /// and `u64` and `i64` between 0 and `i64::MAX`, Minarrow reinterprets the bits at the FFI
