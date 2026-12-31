@@ -594,6 +594,12 @@ macro_rules! impl_masked_array {
                 let start_len = self.len();
                 // Extend the length to accommodate new elements
                 self.data.resize(start_len + values.len(), Default::default());
+                // Extend the null mask to cover the new rows, as `set_unchecked` does not extend it.
+                if let Some(mask) = &mut self.null_mask
+                    && mask.len() < start_len + values.len()
+                {
+                    mask.resize(start_len + values.len(), true);
+                }
                 // Now use unchecked operations since we have proper length
                 for (i, value) in values.iter().enumerate() {
                     unsafe { self.set_unchecked(start_len + i, *value) };
@@ -607,6 +613,12 @@ macro_rules! impl_masked_array {
                 self.data.reserve(slice.len());
                 // Extend the length to accommodate new elements
                 self.data.resize(start_len + slice.len(), Default::default());
+                // Extend the null mask to cover the new rows, as `set_unchecked` does not extend it.
+                if let Some(mask) = &mut self.null_mask
+                    && mask.len() < start_len + slice.len()
+                {
+                    mask.resize(start_len + slice.len(), true);
+                }
                 // Now use unchecked operations since we have proper length
                 for (i, value) in slice.iter().enumerate() {
                     unsafe { self.set_unchecked(start_len + i, *value) };
