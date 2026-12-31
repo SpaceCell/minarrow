@@ -30,8 +30,8 @@
 //! - Slicing yields another borrowed view; buffers are not cloned.
 //!
 //! ## Threading
-//! - Not thread-safe: uses `Cell` to cache the window’s null count.
-//! - For parallel use, create per-thread views via [`slice`](TemporalArrayV::slice).
+//! - Thread-safe for sharing across threads (uses `AtomicUsize` for null count caching).
+//! - Safe to share via `Arc` for parallel processing.
 //!
 //! ## Interop
 //! - Convert to an owned `TemporalArray` of the window with
@@ -43,10 +43,12 @@
 //! - `len` is the logical element count of this view.
 
 use std::fmt::{self, Debug, Display, Formatter};
-use std::sync::OnceLock;
+use std::mem::offset_of;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
+use crate::structs::views::array_view::UNCACHED_NC;
 use crate::traits::concatenate::Concatenate;
 use crate::traits::print::{MAX_PREVIEW, preview_len};
 use crate::traits::shape::Shape;
@@ -74,9 +76,9 @@ use crate::{Array, ArrayV, BitmaskV, MaskedArray, TemporalArray, TimeUnit};
 /// - `null_count`: cached `Option<usize>` for this window (internal).
 ///
 /// ## Notes
-/// - Not thread-safe due to `Cell`. Create per-thread views with [`slice`](Self::slice).
+/// - Thread-safe for sharing across threads (uses `AtomicUsize` for null count caching).
 /// - Use [`to_temporal_array`](Self::to_temporal_array) to materialise the window.
-#[derive(Clone, PartialEq)]
+#[repr(C)]
 pub struct TemporalArrayV {
     /// The **outer array** that this view is derived from - we retain a reference to it.
     /// Importantly, this is the ***full array*** - not the *view*, and thus should not be
@@ -87,10 +89,44 @@ pub struct TemporalArrayV {
     /// The length of the array view
     len: usize,
     /// How many nulls are in the TemporalArrayView
-    /// At construction, this is None, unless constructed via new_nc. When one uses '.null_count()',
+    /// At construction, this is `UNCACHED_NC`, unless constructed via new_nc. When one uses '.null_count()',
     /// the first time it will calculate it (quickly) using Bitmask popcount, and then from that
     /// point onwards the null count is a cached value.
-    null_count: OnceLock<usize>,
+    null_count: AtomicUsize,
+}
+
+// C reads the view by field position, which these checks hold in place.
+const _: () = {
+    // The alignment of the array pads the end of the view.
+    assert!(
+        size_of::<TemporalArrayV>()
+            == (size_of::<TemporalArray>() + 3 * size_of::<usize>()).next_multiple_of(align_of::<TemporalArray>())
+    );
+    assert!(offset_of!(TemporalArrayV, array) == 0);
+    assert!(offset_of!(TemporalArrayV, offset) == size_of::<TemporalArray>());
+    assert!(offset_of!(TemporalArrayV, len) == size_of::<TemporalArray>() + size_of::<usize>());
+    assert!(offset_of!(TemporalArrayV, null_count) == size_of::<TemporalArray>() + 2 * size_of::<usize>());
+};
+
+impl Clone for TemporalArrayV {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self {
+            array: self.array.clone(),
+            offset: self.offset,
+            len: self.len,
+            null_count: AtomicUsize::new(self.null_count.load(Ordering::Relaxed)),
+        }
+    }
+}
+
+/// Compares the backing array, offset and length. The cached null count is not
+/// part of equality.
+impl PartialEq for TemporalArrayV {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.array == other.array && self.offset == other.offset && self.len == other.len
+    }
 }
 
 impl TemporalArrayV {
@@ -106,7 +142,7 @@ impl TemporalArrayV {
             array,
             offset,
             len,
-            null_count: OnceLock::new(),
+            null_count: AtomicUsize::new(UNCACHED_NC),
         }
     }
 
@@ -126,7 +162,7 @@ impl TemporalArrayV {
             array,
             offset,
             len,
-            null_count: OnceLock::new(),
+            null_count: AtomicUsize::new(UNCACHED_NC),
         })
     }
 
@@ -138,13 +174,11 @@ impl TemporalArrayV {
             offset.saturating_add(len),
             array.len()
         );
-        let lock = OnceLock::new();
-        let _ = lock.set(null_count); // Pre-initialize with the provided count
         Self {
             array,
             offset,
             len,
-            null_count: lock,
+            null_count: AtomicUsize::new(null_count), // Pre-initialize with the provided count
         }
     }
 
@@ -193,7 +227,7 @@ impl TemporalArrayV {
             array: self.array.clone(),
             offset: self.offset + offset,
             len,
-            null_count: OnceLock::new(),
+            null_count: AtomicUsize::new(UNCACHED_NC),
         }
     }
 
@@ -258,12 +292,24 @@ impl TemporalArrayV {
     /// Returns the number of nulls in the view.
     #[inline]
     pub fn null_count(&self) -> usize {
-        *self
-            .null_count
-            .get_or_init(|| match self.array.null_mask() {
-                Some(mask) => mask.view(self.offset, self.len).count_zeros(),
-                None => 0,
-            })
+        let cached = self.null_count.load(Ordering::Relaxed);
+        if cached != UNCACHED_NC {
+            return cached;
+        }
+        let count = match self.array.null_mask() {
+            Some(mask) => mask.view(self.offset, self.len).count_zeros(),
+            None => 0,
+        };
+        // Return the cached value when another thread has set one in the meantime.
+        match self.null_count.compare_exchange(
+            UNCACHED_NC,
+            count,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => count,
+            Err(cached) => cached,
+        }
     }
 
     /// Returns true when the windowed view holds at least one null.
@@ -287,7 +333,10 @@ impl TemporalArrayV {
     /// Sets the cached null count for the view.
     #[inline]
     pub fn set_null_count(&self, count: usize) -> Result<(), usize> {
-        self.null_count.set(count).map_err(|_| count)
+        self.null_count
+            .compare_exchange(UNCACHED_NC, count, Ordering::Relaxed, Ordering::Relaxed)
+            .map(|_| ())
+            .map_err(|_| count)
     }
 }
 
@@ -298,7 +347,7 @@ impl From<TemporalArray> for TemporalArrayV {
             array,
             offset: 0,
             len,
-            null_count: OnceLock::new(),
+            null_count: AtomicUsize::new(UNCACHED_NC),
         }
     }
 }
@@ -312,7 +361,7 @@ impl From<Array> for TemporalArrayV {
                     array: arr,
                     offset: 0,
                     len,
-                    null_count: OnceLock::new(),
+                    null_count: AtomicUsize::new(UNCACHED_NC),
                 }
             }
             _ => panic!("Array is not a TemporalArray"),
@@ -329,7 +378,7 @@ impl From<ArrayV> for TemporalArrayV {
                 array: inner,
                 offset,
                 len,
-                null_count: OnceLock::new(),
+                null_count: AtomicUsize::new(UNCACHED_NC),
             },
             _ => panic!("From<ArrayView>: expected TemporalArray variant"),
         }
@@ -338,11 +387,15 @@ impl From<ArrayV> for TemporalArrayV {
 
 impl Debug for TemporalArrayV {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let cached_null_count = match self.null_count.load(Ordering::Relaxed) {
+            UNCACHED_NC => None,
+            count => Some(count),
+        };
         f.debug_struct("TemporalArrayView")
             .field("offset", &self.offset)
             .field("len", &self.len)
             .field("array", &self.array)
-            .field("cached_null_count", &self.null_count.get())
+            .field("cached_null_count", &cached_null_count)
             .finish()
     }
 }
@@ -782,7 +835,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::{Bitmask, Dt, DatetimeArray, TemporalArray};
+    use crate::{Bitmask, Dt, DatetimeArray, TemporalArray, arr_dt64_opt};
 
     #[test]
     fn test_temporal_array_view_basic_indexing_and_slice() {
@@ -970,5 +1023,54 @@ mod tests {
                 ))
             );
         }
+    }
+
+    #[test]
+    fn identical_windows_compare_equal_whatever_their_cached_null_count() {
+        let array = arr_dt64_opt![Dt::Date64; Some(1), None::<i64>, Some(3), Some(4)].dt();
+        let counted = TemporalArrayV::new(array.clone(), 1, 3);
+        let uncounted = TemporalArrayV::new(array.clone(), 1, 3);
+
+        // Only one window has computed its null count
+        assert_eq!(counted.null_count(), 1);
+        assert_eq!(uncounted.null_count.load(Ordering::Relaxed), UNCACHED_NC);
+        assert_eq!(counted, uncounted);
+        assert_eq!(uncounted, counted);
+
+        // Different windows over the same array are not equal
+        assert_ne!(counted, TemporalArrayV::new(array.clone(), 0, 3));
+        assert_ne!(counted, TemporalArrayV::new(array, 1, 2));
+    }
+
+    #[test]
+    fn null_count_is_cached_once() {
+        let array = arr_dt64_opt![Dt::Date64; Some(1), None::<i64>, Some(3), Some(4)].dt();
+
+        // The first count is cached and can't be replaced
+        let view = TemporalArrayV::new(array.clone(), 1, 3);
+        assert_eq!(view.null_count(), 1);
+        assert_eq!(view.null_count.load(Ordering::Relaxed), 1);
+        assert_eq!(view.set_null_count(2), Err(2));
+        assert_eq!(view.null_count(), 1);
+
+        // A count that is set first is returned without counting
+        let view = TemporalArrayV::new(array, 1, 3);
+        assert_eq!(view.set_null_count(99), Ok(()));
+        assert_eq!(view.null_count(), 99);
+        assert_eq!(view.set_null_count(1), Err(1));
+    }
+
+    #[test]
+    fn clones_keep_the_cached_null_count() {
+        let view = TemporalArrayV::new(arr_dt64_opt![Dt::Date64; Some(1), None::<i64>, Some(3), Some(4)].dt(), 1, 3);
+        assert_eq!(view.clone().null_count.load(Ordering::Relaxed), UNCACHED_NC);
+        assert!(format!("{view:?}").contains("cached_null_count: None"));
+
+        view.set_null_count(99).unwrap();
+        assert_eq!(view.clone().null_count(), 99);
+        assert!(format!("{view:?}").contains("cached_null_count: Some(99)"));
+
+        // Slices cover different rows and start uncounted
+        assert_eq!(view.slice(0, 3).null_count(), 1);
     }
 }

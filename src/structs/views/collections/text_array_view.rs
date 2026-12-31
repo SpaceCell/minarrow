@@ -28,8 +28,8 @@
 //! - Creating a view does **not** allocate; slicing is zero-copy.
 //!
 //! ## Threading
-//! - Not thread-safe due to `Cell` for cached null counts.
-//! - For multi-threaded code, create per-thread clones via [`slice`](TextArrayV::slice).
+//! - Thread-safe for sharing across threads (uses `AtomicUsize` for null count caching).
+//! - Safe to share via `Arc` for parallel processing.
 //!
 //! ## Interop
 //! - Convert back to a full `TextArray` via [`to_text_array`](TextArrayV::to_text_array).
@@ -40,10 +40,12 @@
 //! - `len` is the logical number of text elements in the view.
 
 use std::fmt::{self, Debug, Display, Formatter};
-use std::sync::OnceLock;
+use std::mem::offset_of;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
+use crate::structs::views::array_view::UNCACHED_NC;
 use crate::traits::concatenate::Concatenate;
 use crate::traits::print::{MAX_PREVIEW, preview_len};
 use crate::traits::shape::Shape;
@@ -68,10 +70,10 @@ use crate::{Array, ArrayV, BitmaskV, StringArray, TextArray};
 /// - `null_count`: cached `Option<usize>` of nulls for this range.
 ///
 /// ## Notes
-/// - `TextArrayV` is not thread-safe due to its use of `Cell` for caching the null count.
+/// - Thread-safe for sharing across threads (uses `AtomicUsize` for null count caching).
 /// - Use [`slice`](Self::slice) to derive smaller views from this one.
 /// - Use [`to_text_array`](Self::to_text_array) to materialise the data.
-#[derive(Clone, PartialEq)]
+#[repr(C)]
 pub struct TextArrayV {
     /// The **outer array** that this view is derived from - we retain a reference to it.
     /// Importantly, this is the ***full array*** - not the *view*, and thus should not be
@@ -82,10 +84,44 @@ pub struct TextArrayV {
     /// The length of the array view
     len: usize,
     /// How many nulls are in the TextArrayView
-    /// At construction, this is None, unless constructed via new_nc. When one uses '.null_count()',
+    /// At construction, this is `UNCACHED_NC`, unless constructed via new_nc. When one uses '.null_count()',
     /// the first time it will calculate it (quickly) using Bitmask popcount, and then from that
     /// point onwards the null count is a cached value.
-    null_count: OnceLock<usize>,
+    null_count: AtomicUsize,
+}
+
+// C reads the view by field position, which these checks hold in place.
+const _: () = {
+    // The alignment of the array pads the end of the view.
+    assert!(
+        size_of::<TextArrayV>()
+            == (size_of::<TextArray>() + 3 * size_of::<usize>()).next_multiple_of(align_of::<TextArray>())
+    );
+    assert!(offset_of!(TextArrayV, array) == 0);
+    assert!(offset_of!(TextArrayV, offset) == size_of::<TextArray>());
+    assert!(offset_of!(TextArrayV, len) == size_of::<TextArray>() + size_of::<usize>());
+    assert!(offset_of!(TextArrayV, null_count) == size_of::<TextArray>() + 2 * size_of::<usize>());
+};
+
+impl Clone for TextArrayV {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self {
+            array: self.array.clone(),
+            offset: self.offset,
+            len: self.len,
+            null_count: AtomicUsize::new(self.null_count.load(Ordering::Relaxed)),
+        }
+    }
+}
+
+/// Compares the backing array, offset and length. The cached null count is not
+/// part of equality.
+impl PartialEq for TextArrayV {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.array == other.array && self.offset == other.offset && self.len == other.len
+    }
 }
 
 impl TextArrayV {
@@ -101,7 +137,7 @@ impl TextArrayV {
             array,
             offset,
             len,
-            null_count: OnceLock::new(),
+            null_count: AtomicUsize::new(UNCACHED_NC),
         }
     }
 
@@ -121,7 +157,7 @@ impl TextArrayV {
             array,
             offset,
             len,
-            null_count: OnceLock::new(),
+            null_count: AtomicUsize::new(UNCACHED_NC),
         })
     }
 
@@ -133,13 +169,11 @@ impl TextArrayV {
             offset.saturating_add(len),
             array.len()
         );
-        let lock = OnceLock::new();
-        let _ = lock.set(null_count); // Pre-initialise with the provided count
         Self {
             array,
             offset,
             len,
-            null_count: lock,
+            null_count: AtomicUsize::new(null_count), // Pre-initialise with the provided count
         }
     }
 
@@ -182,7 +216,7 @@ impl TextArrayV {
             array: self.array.clone(),
             offset: self.offset + offset,
             len,
-            null_count: OnceLock::new(),
+            null_count: AtomicUsize::new(UNCACHED_NC),
         }
     }
 
@@ -238,12 +272,24 @@ impl TextArrayV {
     /// Caches it after the first calculation.
     #[inline]
     pub fn null_count(&self) -> usize {
-        *self
-            .null_count
-            .get_or_init(|| match self.array.null_mask() {
-                Some(mask) => mask.view(self.offset, self.len).count_zeros(),
-                None => 0,
-            })
+        let cached = self.null_count.load(Ordering::Relaxed);
+        if cached != UNCACHED_NC {
+            return cached;
+        }
+        let count = match self.array.null_mask() {
+            Some(mask) => mask.view(self.offset, self.len).count_zeros(),
+            None => 0,
+        };
+        // Return the cached value when another thread has set one in the meantime.
+        match self.null_count.compare_exchange(
+            UNCACHED_NC,
+            count,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => count,
+            Err(cached) => cached,
+        }
     }
 
     /// Returns true when the windowed view holds at least one null.
@@ -270,7 +316,10 @@ impl TextArrayV {
     /// This is thread-safe and can only succeed once per TextArrayV instance.
     #[inline]
     pub fn set_null_count(&self, count: usize) -> Result<(), usize> {
-        self.null_count.set(count).map_err(|_| count)
+        self.null_count
+            .compare_exchange(UNCACHED_NC, count, Ordering::Relaxed, Ordering::Relaxed)
+            .map(|_| ())
+            .map_err(|_| count)
     }
 }
 
@@ -281,7 +330,7 @@ impl From<TextArray> for TextArrayV {
             array,
             offset: 0,
             len,
-            null_count: OnceLock::new(),
+            null_count: AtomicUsize::new(UNCACHED_NC),
         }
     }
 }
@@ -295,7 +344,7 @@ impl From<Array> for TextArrayV {
                     array: arr,
                     offset: 0,
                     len,
-                    null_count: OnceLock::new(),
+                    null_count: AtomicUsize::new(UNCACHED_NC),
                 }
             }
             _ => panic!("Array is not a TextArray"),
@@ -311,7 +360,7 @@ impl From<ArrayV> for TextArrayV {
                 array: inner,
                 offset,
                 len,
-                null_count: OnceLock::new(),
+                null_count: AtomicUsize::new(UNCACHED_NC),
             },
             _ => panic!("From<ArrayView>: expected TextArray variant"),
         }
@@ -351,11 +400,15 @@ impl<'a> From<&'a [&'a str]> for TextArrayV {
 
 impl Debug for TextArrayV {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let cached_null_count = match self.null_count.load(Ordering::Relaxed) {
+            UNCACHED_NC => None,
+            count => Some(count),
+        };
         f.debug_struct("TextArrayView")
             .field("offset", &self.offset)
             .field("len", &self.len)
             .field("array", &self.array)
-            .field("cached_null_count", &self.null_count.get())
+            .field("cached_null_count", &cached_null_count)
             .finish()
     }
 }
@@ -431,7 +484,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::{Bitmask, StringArray, TextArray};
+    use crate::{Bitmask, StringArray, TextArray, arr_str32_opt};
 
     #[test]
     fn test_text_array_view_basic_indexing_and_slice() {
@@ -596,5 +649,54 @@ mod tests {
                 ))
             );
         }
+    }
+
+    #[test]
+    fn identical_windows_compare_equal_whatever_their_cached_null_count() {
+        let array = arr_str32_opt![Some("a"), None::<&str>, Some("c"), Some("d")].str();
+        let counted = TextArrayV::new(array.clone(), 1, 3);
+        let uncounted = TextArrayV::new(array.clone(), 1, 3);
+
+        // Only one window has computed its null count
+        assert_eq!(counted.null_count(), 1);
+        assert_eq!(uncounted.null_count.load(Ordering::Relaxed), UNCACHED_NC);
+        assert_eq!(counted, uncounted);
+        assert_eq!(uncounted, counted);
+
+        // Different windows over the same array are not equal
+        assert_ne!(counted, TextArrayV::new(array.clone(), 0, 3));
+        assert_ne!(counted, TextArrayV::new(array, 1, 2));
+    }
+
+    #[test]
+    fn null_count_is_cached_once() {
+        let array = arr_str32_opt![Some("a"), None::<&str>, Some("c"), Some("d")].str();
+
+        // The first count is cached and can't be replaced
+        let view = TextArrayV::new(array.clone(), 1, 3);
+        assert_eq!(view.null_count(), 1);
+        assert_eq!(view.null_count.load(Ordering::Relaxed), 1);
+        assert_eq!(view.set_null_count(2), Err(2));
+        assert_eq!(view.null_count(), 1);
+
+        // A count that is set first is returned without counting
+        let view = TextArrayV::new(array, 1, 3);
+        assert_eq!(view.set_null_count(99), Ok(()));
+        assert_eq!(view.null_count(), 99);
+        assert_eq!(view.set_null_count(1), Err(1));
+    }
+
+    #[test]
+    fn clones_keep_the_cached_null_count() {
+        let view = TextArrayV::new(arr_str32_opt![Some("a"), None::<&str>, Some("c"), Some("d")].str(), 1, 3);
+        assert_eq!(view.clone().null_count.load(Ordering::Relaxed), UNCACHED_NC);
+        assert!(format!("{view:?}").contains("cached_null_count: None"));
+
+        view.set_null_count(99).unwrap();
+        assert_eq!(view.clone().null_count(), 99);
+        assert!(format!("{view:?}").contains("cached_null_count: Some(99)"));
+
+        // Slices cover different rows and start uncounted
+        assert_eq!(view.slice(0, 3).null_count(), 1);
     }
 }
