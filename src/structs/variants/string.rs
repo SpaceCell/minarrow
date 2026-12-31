@@ -1232,13 +1232,16 @@ impl<T: Integer> MaskedArray for StringArray<T> {
         }
 
         // Split at byte boundary for the given string index
-        let split_byte_offset = self.offsets[index].to_usize();
+        let split_offset = self.offsets[index];
+        let split_byte_offset = split_offset.to_usize();
 
         // Split the data buffer
         let after_data = self.data.split_off(split_byte_offset);
 
         // Split offsets
         let mut after_offsets = self.offsets.split_off(index);
+        // The split offset ends the first half and starts the second, therefore both keep a copy
+        self.offsets.push(split_offset);
 
         // Adjust after_offsets to start from 0
         let base_offset = after_offsets[0];
@@ -2162,6 +2165,28 @@ mod tests {
             let mut arr = arr_str32!["p", "q"];
             arr.insert_rows(1, &Array::from_string32(other)).unwrap();
             assert_eq!(arr, arr_str32!["p", "a", "bc", "q"]);
+        }
+    }
+
+    #[test]
+    fn split_keeps_every_string() {
+        use crate::{Array, arr_str32_opt};
+
+        // A null on each side of the split
+        let arr = arr_str32_opt!(Some("p"), None::<&str>, Some("qr"), None::<&str>, Some("s"));
+        let (left, right) = arr.str().split(3).unwrap();
+        assert_eq!(left.str32().null_mask.as_ref().unwrap().len(), 3);
+        assert_eq!(Array::TextArray(left), arr_str32_opt!(Some("p"), None::<&str>, Some("qr")));
+        assert_eq!(Array::TextArray(right), arr_str32_opt!(None::<&str>, Some("s")));
+
+        // Unused bytes before the first string and after the last
+        let data = Vec64::from_slice(b"XXpqrsYY");
+        let arr = StringArray::new(data, None, vec64![2u32, 3, 5, 6]);
+        for index in [1, 2] {
+            let (left, right) = arr.clone().split(index).unwrap();
+            assert_eq!(left.len(), index);
+            let strings: Vec<&str> = left.iter_str().chain(right.iter_str()).collect();
+            assert_eq!(strings, ["p", "qr", "s"]);
         }
     }
 
