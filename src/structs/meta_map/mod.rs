@@ -32,9 +32,9 @@
 //!
 //! ## Layout guarantee
 //! Nodes store up to 11 entries, and every node except the root stores at least 5. All
-//! leaves are at the same depth, which is the `height` of the map. These rules are part
-//! of the layout, together with the field positions. Two programs can then modify the
-//! same map, provided that they share an allocator. Changing either is a breaking change
+//! leaves are at the same depth, which is the `height` of the map. These rules are fixed
+//! along with the field positions, which allows separately compiled programs to modify
+//! the same map when they share an allocator. Changing any of them is a breaking change
 //! to the layout.
 //!
 //! ## Origin

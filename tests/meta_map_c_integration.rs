@@ -1,4 +1,4 @@
-// Copyright 2025 Peter Garfield Bower
+// Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -63,7 +63,7 @@ mod meta_map_c_integration {
         ok == 1
     }
 
-    /// Builds a map and its expected entries, inserting in descending key order.
+    /// Creates a map, along with the entries that C should read from it.
     fn sample(n: usize) -> (MetaMap, Vec<(String, String)>) {
         let expected: Vec<(String, String)> =
             (0..n).map(|i| (format!("key_{i:05}"), format!("東京 {i}"))).collect();
@@ -76,16 +76,16 @@ mod meta_map_c_integration {
 
     #[test]
     fn c_reads_entries_in_key_order() {
-        // From a single leaf to a tree of 4 levels
+        // Cover an empty map, a single node and deeper trees
         for n in [0, 1, 11, 12, 100, 2_000] {
             let (map, mut expected) = sample(n);
 
-            // The borrow from Rust stays in use across the C call.
+            // Keep a Rust borrow in use across the C call.
             let borrowed = map.iter();
             assert!(c_reads(&map, &expected), "{n} entries");
             assert_eq!(borrowed.count(), n);
 
-            // Different text in the last entry
+            // Check that C detects a difference
             if let Some(last) = expected.last_mut() {
                 last.1.push('x');
                 assert!(!c_reads(&map, &expected), "{n} entries");

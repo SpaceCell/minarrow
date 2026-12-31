@@ -12,12 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `MetaMap` against `BTreeMap<String, String>` with 1, 10 and 100 entries.
+//! Compares `MetaMap` with `BTreeMap<String, String>` for the lookups and edits that
+//! metadata relies on.
 //!
-//! Each run applies the operation to every key, in shuffled order, on a batch of
-//! maps. The two map types alternate between runs. Reported times are the median and
-//! fastest run, in nanoseconds per key. Preparing the maps and text, and dropping the
-//! maps afterwards, is not included.
+//! The timings cover the map operations, and exclude preparing the text and dropping
+//! the maps.
 //!
 //! # Running
 //!
@@ -41,7 +40,7 @@ fn xorshift(state: &mut u64) -> u64 {
     *state
 }
 
-/// Returns `n` shuffled entries with keys that share a prefix, as metadata keys often do.
+/// Generates metadata entries in shuffled order.
 fn entries(n: usize) -> Vec<(String, String)> {
     let mut state = 0x9E37_79B9_7F4A_7C15;
     let mut out: Vec<(String, String)> =
@@ -52,7 +51,7 @@ fn entries(n: usize) -> Vec<(String, String)> {
     out
 }
 
-/// Times one run of each operation, in nanoseconds per key.
+/// Times each operation on a map type, in nanoseconds per key.
 macro_rules! run_operations {
     ($map:ty, $entries:expr) => {{
         let entries: &[(String, String)] = $entries;

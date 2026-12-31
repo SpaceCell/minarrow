@@ -1,4 +1,4 @@
-// Copyright 2025 Peter Garfield Bower
+// Copyright 2025-2027 Peter G. Bower. All Rights Reserved.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Tests that `MetaMap` frees every allocation, and that empty maps and conversions
-//! do not allocate for the text.
+//! Tests for the memory that `MetaMap` allocates and frees.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -26,7 +25,7 @@ thread_local! {
     static LIVE_BYTES: Cell<isize> = const { Cell::new(0) };
 }
 
-/// Counts the allocations and live bytes of each thread.
+/// Allocator that tracks memory use per thread, as tests run in parallel.
 struct Counting;
 
 // SAFETY: Every call is passed on to `System` unchanged.
@@ -46,7 +45,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-/// Checks that everything `f` allocates is freed with the layout it was allocated with.
+/// Checks that `f` does not leak memory.
 fn assert_frees_all(f: impl FnOnce()) {
     let before = LIVE_BYTES.get();
     f();
@@ -93,7 +92,7 @@ fn clear_frees_all() {
             }
             assert!(LIVE_BYTES.get() > before);
 
-            // Everything is freed by `clear`, before the map itself is dropped.
+            // Memory is freed on `clear`, rather than when the map is dropped.
             map.clear();
             assert_eq!(LIVE_BYTES.get(), before);
         }
@@ -106,7 +105,7 @@ fn removal_and_replacement_free_all() {
     for step in [1, 7, 997] {
         assert_frees_all(|| {
             let mut map = ascending(1_000);
-            // `step` and 1,000 share no factors, therefore every key is visited once.
+            // Vary the order of removal, without repeating a key.
             for i in 0..1_000 {
                 let key = format!("key_{:05}", i * step % 1_000);
                 assert!(map.insert(key.as_str(), "replaced").is_some());
@@ -123,7 +122,7 @@ fn conversion_does_not_copy_text() {
         let source: BTreeMap<String, String> =
             (0..1_000).map(|i| (format!("key_{i:05}"), format!("value_{i}"))).collect();
 
-        // Copying the text would need 2,000 allocations.
+        // Only the nodes are allocated, as the text is moved.
         let before = ALLOCATIONS.get();
         let map = MetaMap::from(source);
         let back = BTreeMap::from(map);

@@ -1796,8 +1796,8 @@ mod tests {
     use super::*;
 
     impl<'a> NodeRef<marker::Immut<'a>, marker::LeafOrInternal> {
-        /// Checks the back pointers and minimum lengths of every node, and returns the
-        /// number of entries. Navigation relies on both.
+        /// Checks the parent links and length of every node, and returns the number of
+        /// entries.
         pub(in super::super) fn check_nodes(self, min_len: usize) -> usize {
             assert!(self.len() >= min_len, "node len {} < {}", self.len(), min_len);
             assert!(self.len() <= CAPACITY);

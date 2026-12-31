@@ -49,6 +49,9 @@ pub(super) const MIN_LEN: usize = node::MIN_LEN_AFTER_SPLIT;
 // - Keys must appear in ascending order (according to the key's type).
 // - Every non-leaf node contains at least 1 element (has at least 2 children).
 // - Every non-root node contains at least MIN_LEN elements.
+//
+// An empty map is represented either by the absence of a root node or by a
+// root node that is an empty leaf.
 
 /// # MetaMap
 ///
@@ -144,7 +147,7 @@ impl MetaMap {
         self.insert_utf8(key.into(), value.into())
     }
 
-    // Compiled once, rather than for each combination of `String` and `&str`.
+    // Separate from `insert` to avoid compiling the insertion code for every type of text.
     fn insert_utf8(&mut self, key: Utf8, value: Utf8) -> Option<String> {
         match self.entry(key) {
             Occupied(mut entry) => Some(String::from(entry.insert(value))),
@@ -485,12 +488,12 @@ mod tests {
     use std::collections::hash_map::DefaultHasher;
     use std::thread;
 
-    // Smallest number of ascending inserts that gives a tree of 2 and 3 levels.
+    // Entries needed for the tree to grow a level, when keys are inserted in order.
     const MIN_INSERTS_HEIGHT_1: usize = node::CAPACITY + 1;
     const MIN_INSERTS_HEIGHT_2: usize = 89;
 
     impl MetaMap {
-        /// Panics if the tree is corrupted or the keys are not in ascending order.
+        /// Checks that the tree is valid and its keys are in order.
         fn check(&self) {
             if let Some(root) = self.root_node() {
                 assert!(root.ascend().is_err());
@@ -536,8 +539,7 @@ mod tests {
         hasher.finish()
     }
 
-    /// Applies the same random operations to both maps. `insert_percent` sets the
-    /// balance between inserts and removals.
+    /// Applies the same random inserts and removals to both maps, and compares the results.
     fn random_operations(
         map: &mut MetaMap,
         expected: &mut BTreeMap<String, String>,
@@ -626,7 +628,7 @@ mod tests {
                 assert!(map.is_empty());
                 assert_eq!(map.height, 0);
 
-                // Usable again once emptied
+                // The emptied map can still be used
                 assert_eq!(map.insert("unit", "AUD"), None);
                 assert_eq!(map.get("unit"), Some("AUD"));
             }
@@ -641,7 +643,7 @@ mod tests {
         assert_eq!(map.get("unit"), Some("AUD"));
         assert_eq!(map.len(), 1);
 
-        // Replaces values in internal nodes and leaves
+        // Replace values throughout a larger tree
         let mut map = ascending(500);
         for i in 0..500 {
             assert_eq!(map.insert(key(i), "new"), Some(i.to_string()));
@@ -664,7 +666,7 @@ mod tests {
         assert!(MetaMap::from(BTreeMap::new()).root.is_none());
         assert_eq!(map, MetaMap::new());
 
-        // A map that was emptied keeps its node, which is not copied by a clone
+        // An emptied map keeps its root node, but its clone does not allocate
         map.insert("unit", "AUD");
         map.remove("unit");
         assert!(map.root.is_some());
@@ -687,7 +689,7 @@ mod tests {
             assert_eq!(map, MetaMap::new());
             assert_eq!(map.get(&key(0)), None);
 
-            // Usable again once cleared
+            // The cleared map can still be used
             for i in 0..n {
                 assert_eq!(map.insert(key(i), i.to_string()), None);
             }
@@ -731,7 +733,7 @@ mod tests {
 
     #[test]
     fn test_meta_map_equality_and_hash() {
-        // Equal contents compare equal regardless of the shape of the tree
+        // Equality depends on the entries, and not on how the tree was built
         let map = ascending(200);
         let mut other = MetaMap::new();
         for i in (0..400).rev() {
