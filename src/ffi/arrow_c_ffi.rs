@@ -1693,7 +1693,7 @@ unsafe fn import_categorical(
     ) -> Buffer<T> {
         let typed_base = codes_ptr as *const T;
         let typed_start = unsafe { typed_base.add(offset) };
-        // Arrow allows nulls in a dictionary, while Minarrow stores nulls in the null mask only
+        // Arrow allows nulls in a dictionary, while Minarrow stores them in the null mask only
         if let Some(dict_mask) = dict_mask {
             let codes = unsafe { slice::from_raw_parts(typed_start, len) };
             for (row, code) in codes.iter().enumerate() {
