@@ -416,7 +416,7 @@ pub enum Dt {
     Date64 = 1,
     Time32(TimeUnit) = 2,
     Time64(TimeUnit) = 3,
-    // We skip 4 here, which was set aside for a 32-bit duration type.
+    // Leave 4 unassigned, as it was set aside for a 32-bit duration type.
     Duration64(TimeUnit) = 5,
     Timestamp(TimeUnit, Option<Utf8>) = 6,
     Interval(IntervalUnit) = 7,

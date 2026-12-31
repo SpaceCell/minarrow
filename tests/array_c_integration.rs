@@ -36,8 +36,7 @@ mod array_c_integration {
     #[cfg(feature = "extended_numeric_types")]
     use minarrow::{arr_i8, arr_i16, arr_u8, arr_u16, vec64};
 
-    // Rust warns that C cannot read the arrays inside. We can ignore this, because these
-    // tests only read the variant numbers.
+    // Allow arrays that C cannot read, as these tests only read the variant numbers.
     #[allow(improper_ctypes)]
     #[link(name = "cinspect_array", kind = "static")]
     unsafe extern "C" {

@@ -127,8 +127,7 @@ pub enum Scalar {
     Interval = 19,
 }
 
-// Scalars are often stored in bulk, for example as group keys. This check catches any
-// variant that would make every one of them larger.
+// Keep `Scalar` small, as programs often store it in bulk, for example as group keys.
 #[cfg(all(feature = "scalar_type", target_pointer_width = "64"))]
 const _: () = assert!(size_of::<Scalar>() == 32);
 

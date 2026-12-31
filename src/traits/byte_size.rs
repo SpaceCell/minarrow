@@ -1115,7 +1115,7 @@ mod tests {
         #[cfg(feature = "decimal")]
         assert_eq!(Scalar::Decimal128(1.into(), 38, 0).est_bytes(), 0);
 
-        // Spare capacity is still memory in use, and needs to show up in the estimate.
+        // Include spare capacity in the estimate, as it is still allocated memory.
         let mut text = String::with_capacity(64);
         text.push_str("abc");
         let cap = text.capacity();

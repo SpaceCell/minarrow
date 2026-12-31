@@ -18,11 +18,11 @@
 
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 
-/// A 128-bit integer that aligns to 8 bytes.
+/// Stores a 128-bit integer with 8-byte alignment.
 ///
-/// An `i128` aligns to 16 bytes on most platforms, which would increase the size of
-/// every `Scalar`, including those that store small values. `I128` avoids this, and
-/// otherwise compares, hashes and prints like an `i128`.
+/// This keeps `Scalar` small, as the 16-byte alignment that `i128` has on most platforms
+/// would increase the size of every `Scalar`. Comparison, hashing and printing match
+/// those of `i128`.
 ///
 /// Convert from an `i128` with `into()`, and read the value back through `get()`.
 #[repr(C, packed(8))]
