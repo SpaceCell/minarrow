@@ -119,6 +119,12 @@ pub struct StringArray<T> {
     pub null_mask: Option<Bitmask>,
 }
 
+// Confirm at compile time that the array occupies three 64-byte cache lines on
+// 64-bit platforms.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<StringArray<u32>>() == 192);
+const _: () = assert!(align_of::<StringArray<u32>>() == 64);
+
 impl<T: Integer> StringArray<T> {
     /// Constructs a new, empty array.
     ///

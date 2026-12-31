@@ -16,12 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Added `Utf8`, which holds the same text as a `String` with a fixed C layout, and converts to and from `String` without copying. Whilst this looks painful on paper, ergonomically it provides penalty free access to `&str` and `String` (via ownership) outside of its storage on the actual object.
 * `ArrayV`, `NumericArrayV`, `TextArrayV`, `TemporalArrayV`, `BooleanArrayV` and `BitmaskV` now have a fixed C field order. The views that cache a null count store it as an atomic number, which is interpreted as `-1` from C until it is counted. This change also reduces the size of `BooleanArrayV` from 40 to 32 bytes.
 * `IntegerArray` and `DecimalArray` now have a fixed C layout, consistent with the other array types. Their size and alignment are unchanged.
+* `Buffer` now has a fixed C layout, with the pointer and length of its elements in the same position for owned and shared memory. The sizes of `Buffer`, `Bitmask` and the array types are unchanged.
 
 ## Optimisations
 * `Bitmask::window_bytes` performance enhancements leveraging adjacency.
 
 ## Bugfixes
 * `SharedBuffer::into_vec` and `into_vec64` now return only the sliced bytes
+* Empty shared buffers are now aligned for every element type. Previously, reading an empty `Buffer<i32>` over shared memory could abort in debug builds.
 * `FieldArray::refresh_null_count`, and with it `FieldArray::with_array_mut` and the concatenation methods, marks a non-nullable field nullable once its array holds nulls. Arrays that gain nulls through `with_array_mut` now keep their null masks when written to Arrow IPC or Parquet.
 * `Table::new` and `Table::n_rows` ignore `Array::Null` columns when counting rows.
 * `ArrayV::new` and `ArrayV::new_nc` now accept any window over `Array::Null`.

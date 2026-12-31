@@ -421,3 +421,7 @@ harness = false
 name = "array_views"
 harness = false
 required-features = ["views"]
+
+[[bench]]
+name = "buffer"
+harness = false

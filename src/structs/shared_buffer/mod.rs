@@ -89,8 +89,11 @@ pub struct SharedBuffer {
 impl SharedBuffer {
     /// Constructs a new, empty `SharedBuffer`
     pub const fn new() -> Self {
-        const EMPTY: &[u8] = &[];
-        Self::from_static(EMPTY)
+        // Aligned to 64 bytes, as typed buffers require an aligned pointer when empty.
+        #[repr(align(64))]
+        struct Empty([u8; 0]);
+        const EMPTY: &Empty = &Empty([]);
+        Self::from_static(&EMPTY.0)
     }
 
     /// Constructs a `SharedBuffer` from a static slice
@@ -640,6 +643,16 @@ mod tests {
             assert!(!dropped.load(AtomicOrdering::SeqCst));
             assert_eq!(convert(slice), [2, 3]);
             assert!(dropped.load(AtomicOrdering::SeqCst));
+        }
+    }
+
+    #[test]
+    fn empty_buffers_are_aligned() {
+        let buffer = SharedBuffer::from_vec(vec![1, 2, 3]);
+        for empty in [SharedBuffer::new(), SharedBuffer::default(), buffer.slice(1..1)] {
+            assert!(empty.is_empty());
+            assert_eq!(empty.as_ptr() as usize % 64, 0);
+            assert_eq!(empty.clone().as_ptr(), empty.as_ptr());
         }
     }
 
