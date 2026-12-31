@@ -1207,12 +1207,8 @@ mod tests {
             field_array("flag", Array::from_bool(bool_arr)),
         ];
         let table = Table::new("single".to_string(), Some(cols.clone()));
-        let cube = Cube {
-            tables: vec![Arc::new(table)].into(),
-            name: "test".to_string(),
-            third_dim_index: Some(vec!["timestamp".to_string()]),
-            resolver: HashMap::from([("single".to_string(), 0)]),
-        };
+        let index = Some(vec!["timestamp".to_string()]);
+        let cube = Cube::from_tables(vec![table], "test".to_string(), index);
         assert_eq!(cube.n_tables(), 1);
         assert_eq!(cube.n_cols(), 2);
         assert_eq!(cube.name, "test");
