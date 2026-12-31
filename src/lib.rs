@@ -219,6 +219,7 @@ pub mod structs {
     pub mod ndarray;
     pub mod shared_buffer;
     pub mod table;
+    pub mod utf8;
     #[cfg(feature = "xarray")]
     pub mod xarray;
 }
@@ -334,6 +335,7 @@ pub use structs::ndarray::NdArray;
 pub use structs::xarray::XArray;
 pub use structs::shared_buffer::SharedBuffer;
 pub use structs::table::Table;
+pub use structs::utf8::Utf8;
 pub use structs::variants::boolean::BooleanArray;
 pub use structs::variants::categorical::CategoricalArray;
 #[cfg(feature = "datetime")]
