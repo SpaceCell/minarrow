@@ -798,21 +798,41 @@ impl<T: Clone> Buffer<T> {
     /// Splits the buffer at the given index, returning a new Buffer containing elements [at, len).
     ///
     /// After calling this, self will contain elements [0, at) and the returned buffer contains [at, len).
-    /// Both buffers maintain Vec64 storage.
+    ///
+    /// Owned buffers copy the elements of the second half into a new `Vec64`. Shared
+    /// buffers split into two windows over the same allocation, and borrowed mutable
+    /// windows split into two that do not overlap, both without a copy. The second
+    /// window may not start on a 64-byte boundary.
     ///
     /// # Panics
-    /// Panics if `at > len` or if the buffer is Shared (e.g., memory mapped).
+    /// Panics if `at > len`.
     #[inline]
     pub fn split_off(&mut self, at: usize) -> Self {
+        assert!(
+            at <= self.len(),
+            "Buffer::split_off: index {} exceeds length {}",
+            at, self.len()
+        );
         match &mut self.storage {
             Storage::Owned(vec) => Self {
                 storage: Storage::Owned(vec.split_off(at)),
             },
-            Storage::Shared { .. } => {
-                panic!("split_off is not supported on Shared buffers")
+            Storage::Shared { owner, offset, len } => {
+                let after = Storage::Shared {
+                    owner: owner.clone(),
+                    offset: *offset + at,
+                    len: *len - at,
+                };
+                *len = at;
+                Self { storage: after }
             }
-            Storage::UnsafeMut { .. } => {
-                panic!("split_off is not supported on UnsafeMut buffer windows")
+            Storage::UnsafeMut { ptr, len } => {
+                // SAFETY: `at` is within the window, therefore the second half stays inside
+                // the memory that the caller of `from_unsafe_mut` guarantees. The first half
+                // ends at `at`, which keeps the two windows from overlapping.
+                let after = unsafe { Self::from_unsafe_mut(ptr.add(at), *len - at) };
+                *len = at;
+                after
             }
         }
     }
@@ -1162,6 +1182,50 @@ mod tests {
         buf.truncate(3);
         assert_eq!(buf.len(), 3);
         assert_eq!(&buf[..], &[1, 2, 3]);
+    }
+
+    #[test]
+    fn test_split_off_shared() {
+        let shared = Buffer::from(vec64![1, 2, 3, 4, 5]).into_shared();
+        let mut left = shared.clone();
+        let mut middle = left.split_off(1);
+        // `middle` starts part way through the allocation
+        let right = middle.split_off(3);
+
+        assert_eq!(left, vec64![1]);
+        assert_eq!(middle, vec64![2, 3, 4]);
+        assert_eq!(right, vec64![5]);
+        assert_eq!(left.as_ptr(), shared.as_ptr());
+        assert!(std::ptr::eq(&middle[0], &shared[1]));
+        assert!(std::ptr::eq(&right[0], &shared[4]));
+        assert_eq!(shared, vec64![1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn test_split_off_unsafe_mut() {
+        let mut data = vec64![1, 2, 3, 4, 5];
+        // SAFETY: `data` outlives both windows, and is next read after their last use.
+        let mut left = unsafe { Buffer::from_unsafe_mut(data.as_mut_ptr(), 5) };
+        let mut right = left.split_off(2);
+        assert_eq!(right, vec64![3, 4, 5]);
+
+        left.as_mut_slice().fill(0);
+        right.as_mut_slice().fill(9);
+        assert_eq!(data, vec64![0, 0, 9, 9, 9]);
+    }
+
+    #[test]
+    fn test_split_off_checks_the_index() {
+        let mut data = vec64![1, 2, 3];
+        let owned = Buffer::from(data.clone());
+        // SAFETY: `data` outlives the window, and nothing else uses it.
+        let borrowed = unsafe { Buffer::from_unsafe_mut(data.as_mut_ptr(), 3) };
+        for mut buf in [owned.clone(), owned.into_shared(), borrowed] {
+            assert!(buf.split_off(3).is_empty());
+            assert_eq!(buf, vec64![1, 2, 3]);
+            let split = std::panic::AssertUnwindSafe(|| buf.split_off(4));
+            assert!(std::panic::catch_unwind(split).is_err());
+        }
     }
 
     #[test]

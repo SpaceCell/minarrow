@@ -2188,6 +2188,22 @@ mod tests {
     }
 
     #[test]
+    fn rechunked_shared_null_masks_merge() {
+        use crate::arr_i32_opt;
+        use crate::kernels::bitmask::merge_bitmasks_to_new;
+
+        // Row 520 is on a byte boundary of the mask, but not on a 64-byte boundary
+        let rows = (0..1024).map(|i| (i % 3 != 0).then_some(i));
+        let array = arr_i32_opt!(rows.collect::<Vec64<_>>());
+        let mut chunks = SuperArray::from_arrays(vec![array.clone().into_shared()]);
+        chunks.rechunk(RechunkStrategy::Count(520)).unwrap();
+
+        let mask = chunks.chunks()[1].null_mask().unwrap();
+        let merged = merge_bitmasks_to_new(Some((mask, 0, 504)), Some((mask, 0, 504)));
+        assert_eq!(merged.as_ref(), array.slice_clone(520, 504).null_mask());
+    }
+
+    #[test]
     fn test_rechunk_uniform_zero_error() {
         let mut ca = SuperArray::from_chunks(vec![fa_i32!("a", 1, 2, 3)]);
 
