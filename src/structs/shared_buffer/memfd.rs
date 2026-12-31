@@ -108,7 +108,9 @@ impl MemfdBuffer {
         }
 
         // Allocate extra space for alignment (worst case: 63 bytes of padding)
-        let total_size = size + 64;
+        let total_size = size
+            .checked_add(64)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "size + 64 overflows"))?;
 
         let c_name = CString::new(name).map_err(|e| {
             io::Error::new(io::ErrorKind::InvalidInput, format!("Invalid name: {}", e))
@@ -436,6 +438,7 @@ mod tests {
     use std::fs::read_link;
 
     use super::*;
+    use crate::Buffer;
 
     #[test]
     fn test_create_memfd() {
@@ -536,6 +539,22 @@ mod tests {
         // Both should have the same fd
         assert_eq!(shared.memfd_fd(), Some(expected_fd));
         assert_eq!(cloned.memfd_fd(), Some(expected_fd));
+    }
+
+    #[test]
+    fn test_sizes_that_overflow_return_an_error() {
+        // The size in bytes wraps to 8.
+        let len = usize::MAX / 8 + 2;
+        let err = Buffer::<i64>::from_memfd("test_overflow", len).err().unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+
+        let memfd = MemfdBuffer::new("test_overflow", 1024).unwrap();
+        let err =
+            Buffer::<i64>::from_memfd_remote(std::process::id(), memfd.fd(), len).err().unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+
+        let err = MemfdBuffer::new("test_overflow", usize::MAX - 10).err().unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     }
 
     #[test]
