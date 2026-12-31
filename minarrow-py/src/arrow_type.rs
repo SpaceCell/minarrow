@@ -203,6 +203,21 @@ macro_rules! define_py_arrow_type {
         );
     };
 
+    // Optional text is converted inside the `Option`, as `Dt` stores it as `Utf8`.
+    (@build
+        [DateTime :: $name:ident { $unit:ident : $unit_ty:ty, $text:ident : Option<String> }, $($rest:tt)*]
+        [$($variant:tt)*] [$($into_py:tt)*] [$($from_py:tt)*]
+    ) => {
+        define_py_arrow_type!(
+            @build [$($rest)*]
+            [$($variant)* $name { $unit: $unit_ty, $text: Option<String> },]
+            [$($into_py)* ArrowType::DateTime(Dt::$name($unit, $text)) =>
+                PyArrowType::$name { $unit: $unit.into(), $text: $text.map(Into::into) },]
+            [$($from_py)* PyArrowType::$name { $unit, $text } =>
+                ArrowType::DateTime(Dt::$name($unit.into(), $text.map(Into::into))),]
+        );
+    };
+
     (@build
         [DateTime :: $name:ident { $($field:ident : $ty:ty),+ }, $($rest:tt)*]
         [$($variant:tt)*] [$($into_py:tt)*] [$($from_py:tt)*]

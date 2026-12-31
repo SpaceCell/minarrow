@@ -1219,7 +1219,7 @@ fn test_timestamp_roundtrip(py: Python<'_>) -> Result<(), String> {
 
 fn test_timestamp_tz_roundtrip(py: Python<'_>) -> Result<(), String> {
     use minarrow::{DatetimeArray, TimeUnit};
-    let utc = Dt::Timestamp(TimeUnit::Microseconds, Some("UTC".to_string()));
+    let utc = Dt::Timestamp(TimeUnit::Microseconds, Some("UTC".into()));
     let arr = DatetimeArray::<i64>::from_slice(&[1_000_000, 2_000_000], utc.clone());
     let array = Array::from_datetime_i64(arr);
     let field = Field::new("ts", ArrowType::DateTime(utc), false, None);
