@@ -338,8 +338,8 @@ pub fn int_masked_body_simd<T, const LANES: usize>(
     // Limit chunks to the whole words of the masks.
     let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
     let mut i = 0;
-    // From 64 rows, runs the whole mask words first for the operations that are
-    // valid on every input. The loops below continue from the row that it reaches.
+    // Run whole mask words first for operations that are valid on every input, as
+    // reading the masks once per 64 rows is faster than once per SIMD chunk.
     if n >= 64 {
         let whole = n.min(mask.len()).min(out_mask.len()) / 64 * 64;
         let (rhs, out) = (&rhs[..whole], &mut out[..whole]);
@@ -526,8 +526,8 @@ pub fn float_masked_body_f32_simd<const LANES: usize>(
     // Limit chunks to the whole words of the masks.
     let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
     let mut start = 0;
-    // From 64 rows, runs the whole mask words first for the operations that are
-    // valid on every input. The loops below continue from the row that it reaches.
+    // Run whole mask words first for operations that are valid on every input, as
+    // reading the masks once per 64 rows is faster than once per SIMD chunk.
     if n >= 64 {
         let whole = n.min(mask.len()).min(out_mask.len()) / 64 * 64;
         let (rhs, out) = (&rhs[..whole], &mut out[..whole]);
@@ -623,8 +623,8 @@ pub fn float_masked_body_f64_simd<const LANES: usize>(
     // Limit chunks to the whole words of the masks.
     let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
     let mut start = 0;
-    // From 64 rows, runs the whole mask words first for the operations that are
-    // valid on every input. The loops below continue from the row that it reaches.
+    // Run whole mask words first for operations that are valid on every input, as
+    // reading the masks once per 64 rows is faster than once per SIMD chunk.
     if n >= 64 {
         let whole = n.min(mask.len()).min(out_mask.len()) / 64 * 64;
         let (rhs, out) = (&rhs[..whole], &mut out[..whole]);
@@ -798,8 +798,8 @@ pub fn fma_masked_body_f32_simd<const LANES: usize>(
 
     // Limit chunks to the whole words of the masks.
     let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
-    // From 64 rows on hardware with FMA, runs the whole mask words first. The loops
-    // below continue from the row that it reaches.
+    // Run whole mask words first on hardware with FMA, as reading the masks once
+    // per 64 rows is faster than once per SIMD chunk.
     if cfg!(target_feature = "fma") && n >= 64 {
         let whole = n.min(mask.len()).min(out_mask.len()) / 64 * 64;
         let (rhs, acc, out) = (&rhs[..whole], &acc[..whole], &mut out[..whole]);
@@ -867,8 +867,8 @@ pub fn fma_masked_body_f64_simd<const LANES: usize>(
 
     // Limit chunks to the whole words of the masks.
     let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
-    // From 64 rows on hardware with FMA, runs the whole mask words first. The loops
-    // below continue from the row that it reaches.
+    // Run whole mask words first on hardware with FMA, as reading the masks once
+    // per 64 rows is faster than once per SIMD chunk.
     if cfg!(target_feature = "fma") && n >= 64 {
         let whole = n.min(mask.len()).min(out_mask.len()) / 64 * 64;
         let (rhs, acc, out) = (&rhs[..whole], &acc[..whole], &mut out[..whole]);

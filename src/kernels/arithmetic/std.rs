@@ -117,11 +117,10 @@ pub fn int_dense_body_std<T: PrimInt + ToPrimitive + WrappingAdd + WrappingSub +
 /// Runs a masked operation over the whole 64-bit words of the masks, and returns
 /// the number of rows processed.
 ///
-/// Every row is computed, and null rows are then replaced with zero. The operation
-/// must therefore be valid on every input. The caller processes the remaining rows.
+/// Null rows are computed as well and then set to zero, therefore `op` must be valid
+/// on every input. Callers process the remaining rows.
 ///
-/// The function is not inlined, which keeps the row loops of the calling kernels
-/// small for short inputs.
+/// Not inlined, to keep the row loops of the calling kernels small for short inputs.
 #[inline(never)]
 pub(crate) fn masked_words<T: Copy + Zero>(
     lhs: &[T],
@@ -154,7 +153,9 @@ pub(crate) fn masked_words<T: Copy + Zero>(
 }
 
 /// Runs a masked multiply-add over the whole 64-bit words of the masks, and returns
-/// the number of rows processed. Behaves as [`masked_words`] with a third input.
+/// the number of rows processed.
+///
+/// Null rows and the remaining rows are handled as in [`masked_words`].
 #[inline(never)]
 pub(crate) fn fma_masked_words<T: Copy + Zero>(
     lhs: &[T],
@@ -234,8 +235,8 @@ pub fn int_masked_body_std<T: PrimInt + ToPrimitive + WrappingAdd + WrappingSub 
             }
         }};
     }
-    // Runs the whole mask words first for operations that are valid on every
-    // input, then the remaining rows. Short inputs only run the row loop.
+    // Run whole mask words first for operations that are valid on every input, as
+    // reading the masks once per 64 rows is faster than once per row.
     macro_rules! run_words {
         (|$x:ident, $y:ident| $scalar:expr) => {{
             let start = if n < 64 {
@@ -346,8 +347,8 @@ pub fn float_masked_body_std<T: Float>(
             }
         }};
     }
-    // Runs the whole mask words first for operations that are valid on every
-    // input, then the remaining rows. Short inputs only run the row loop.
+    // Run whole mask words first for operations that are valid on every input, as
+    // reading the masks once per 64 rows is faster than once per row.
     macro_rules! run_words {
         (|$x:ident, $y:ident| $scalar:expr) => {{
             let start = if n < 64 {
