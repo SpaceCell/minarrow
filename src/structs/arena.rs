@@ -101,6 +101,8 @@ use crate::ffi::arrow_dtype::Dt;
 use crate::ffi::arrow_dtype::{ArrowType, CategoricalIndexType};
 use crate::structs::shared_buffer::SharedBuffer;
 use crate::utils::align64;
+#[cfg(feature = "chunked")]
+use crate::ArrayVT;
 use crate::{Bitmask, Buffer};
 use vec64::Vec64;
 
@@ -434,6 +436,31 @@ impl Arena {
             data: data_region,
             mask: mask_region,
         }
+    }
+
+    /// Write multiple bit windows into a single contiguous region.
+    ///
+    /// Each window is `(bitmask, offset, len)`. Windows without a bitmask
+    /// contribute set bits, which marks the rows of an array without a null
+    /// mask as non-null.
+    #[cfg(feature = "chunked")]
+    fn write_bit_windows<'a>(
+        &mut self,
+        windows: impl Iterator<Item = (Option<&'a Bitmask>, usize, usize)>,
+        total_bits: usize,
+    ) -> ArenaRegion {
+        let total_bytes = (total_bits + 7) / 8;
+        let region = self.reserve_slice::<u8>(total_bytes);
+        let mut bits = Bitmask::new(Vec64::<u8>::with_capacity(total_bytes), 0);
+        for (src, offset, len) in windows {
+            match src {
+                Some(src) => bits.extend_from_bitmask_range(src, offset, len),
+                None => bits.resize(bits.len() + len, true),
+            }
+        }
+        self.region_as_mut_slice::<u8>(&region)
+            .copy_from_slice(bits.bits.as_slice());
+        region
     }
 
     /// Calculate total arena bytes needed for a set of regions.
@@ -1342,23 +1369,60 @@ pub(crate) fn consolidate_tables_arena(
     tables: &[&crate::structs::table::Table],
     name: String,
 ) -> crate::structs::table::Table {
-    use crate::structs::table::Table;
-
     assert!(!tables.is_empty(), "consolidate called on empty table set");
 
-    let n_cols = tables[0].cols.len();
     let n_rows: usize = tables.iter().map(|t| t.n_rows).sum();
-    let mask_bytes = (n_rows + 7) / 8;
-
     let schema: Vec<Arc<crate::Field>> = tables[0].cols.iter().map(|c| c.field.clone()).collect();
+    let window = |col_idx: usize, table_idx: usize| {
+        let table = tables[table_idx];
+        (&table.cols[col_idx].array, 0, table.n_rows)
+    };
+
+    #[allow(unused_mut)]
+    let mut table = consolidate_windows_arena(&schema, tables.len(), window, n_rows, name);
+    // Carry the first table's schema-level metadata
+    #[cfg(feature = "table_metadata")]
+    {
+        table.metadata = tables[0].metadata.clone();
+    }
+    table
+}
+
+/// Consolidate the array windows of each column into one table using a single
+/// arena allocation.
+///
+/// Serves whole tables and table views through the same write path, where a
+/// whole array is the window from zero to its length.
+///
+/// - `window` returns the window of a column, given the index of the column in
+///   `schema` and the index of the table or slice.
+/// - `n_windows` is the number of tables or slices.
+/// - `n_rows` is the total length of the windows in each column.
+///
+/// Category codes are written unchanged, and the output keeps the dictionary of
+/// the column's first window. Under `shared_dict`, callers merge differing
+/// dictionaries beforehand.
+///
+/// # Panics
+/// Panics if the windows of a column are of different types.
+#[cfg(feature = "chunked")]
+pub(crate) fn consolidate_windows_arena<'a>(
+    schema: &[Arc<crate::Field>],
+    n_windows: usize,
+    window: impl Fn(usize, usize) -> ArrayVT<'a>,
+    n_rows: usize,
+    name: String,
+) -> crate::structs::table::Table {
+    use crate::structs::table::Table;
+
+    let mask_bytes = (n_rows + 7) / 8;
 
     // --- Step 1: Calculate total arena capacity ---
     let mut total_bytes = 0usize;
-    for col_idx in 0..n_cols {
-        let first = &tables[0].cols[col_idx].array;
-        let has_nulls = tables
-            .iter()
-            .any(|t| t.cols[col_idx].array.null_mask().is_some());
+    for col_idx in 0..schema.len() {
+        let windows = || (0..n_windows).map(|i| window(col_idx, i));
+        let (first, _, _) = window(col_idx, 0);
+        let has_nulls = windows().any(|(array, _, _)| array.null_mask().is_some());
 
         match first {
             Array::NumericArray(num) => {
@@ -1390,12 +1454,10 @@ pub(crate) fn consolidate_tables_arena(
             Array::TextArray(text) => match text {
                 TextArray::String32(_) => {
                     total_bytes += align64((n_rows + 1) * 4);
-                    let data_bytes: usize = tables
-                        .iter()
-                        .map(|t| {
-                            if let Array::TextArray(TextArray::String32(a)) = &t.cols[col_idx].array
-                            {
-                                a.data.len()
+                    let data_bytes: usize = windows()
+                        .map(|(array, offset, len)| {
+                            if let Array::TextArray(TextArray::String32(a)) = array {
+                                (a.offsets[offset + len] - a.offsets[offset]) as usize
                             } else {
                                 0
                             }
@@ -1406,12 +1468,10 @@ pub(crate) fn consolidate_tables_arena(
                 #[cfg(feature = "large_string")]
                 TextArray::String64(_) => {
                     total_bytes += align64((n_rows + 1) * 8);
-                    let data_bytes: usize = tables
-                        .iter()
-                        .map(|t| {
-                            if let Array::TextArray(TextArray::String64(a)) = &t.cols[col_idx].array
-                            {
-                                a.data.len()
+                    let data_bytes: usize = windows()
+                        .map(|(array, offset, len)| {
+                            if let Array::TextArray(TextArray::String64(a)) = array {
+                                (a.offsets[offset + len] - a.offsets[offset]) as usize
                             } else {
                                 0
                             }
@@ -1458,31 +1518,27 @@ pub(crate) fn consolidate_tables_arena(
 
     // --- Step 2: Allocate arena and write all data ---
     let mut arena = Arena::with_capacity(total_bytes);
-    let mut regions: Vec<AAMaker> = Vec::with_capacity(n_cols);
+    let mut regions: Vec<AAMaker> = Vec::with_capacity(schema.len());
 
-    for col_idx in 0..n_cols {
-        let first = &tables[0].cols[col_idx].array;
-        let has_nulls = tables
-            .iter()
-            .any(|t| t.cols[col_idx].array.null_mask().is_some());
+    for col_idx in 0..schema.len() {
+        let windows = || (0..n_windows).map(|i| window(col_idx, i));
+        let (first, _, _) = window(col_idx, 0);
+        let has_nulls = windows().any(|(array, _, _)| array.null_mask().is_some());
 
-        let aa = match first {
+        let mut aa = match first {
             Array::NumericArray(num) => {
                 macro_rules! write_numeric {
                     ($variant:ident, $ty:ty) => {{
-                        let slices: Vec<_> = tables
-                            .iter()
-                            .map(|t| {
-                                if let Array::NumericArray(NumericArray::$variant(a)) =
-                                    &t.cols[col_idx].array
-                                {
-                                    (a.data.as_slice() as &[$ty], a.null_mask.as_ref())
+                        let slices: Vec<_> = windows()
+                            .map(|(array, offset, len)| {
+                                if let Array::NumericArray(NumericArray::$variant(a)) = array {
+                                    (&a.data.as_slice()[offset..offset + len], None)
                                 } else {
                                     unreachable!()
                                 }
                             })
                             .collect();
-                        arena.write_slices::<$ty>(&slices, n_rows, has_nulls)
+                        arena.write_slices::<$ty>(&slices, n_rows, false)
                     }};
                 }
                 match num {
@@ -1515,58 +1571,57 @@ pub(crate) fn consolidate_tables_arena(
 
             Array::TextArray(text) => match text {
                 TextArray::String32(_) => {
-                    let slices: Vec<_> = tables
-                        .iter()
-                        .map(|t| {
-                            if let Array::TextArray(TextArray::String32(a)) = &t.cols[col_idx].array
-                            {
+                    let slices: Vec<_> = windows()
+                        .map(|(array, offset, len)| {
+                            if let Array::TextArray(TextArray::String32(a)) = array {
                                 (
-                                    a.offsets.as_slice() as &[u32],
+                                    &a.offsets.as_slice()[offset..=offset + len],
                                     a.data.as_slice() as &[u8],
-                                    a.null_mask.as_ref(),
+                                    None,
                                 )
                             } else {
                                 unreachable!()
                             }
                         })
                         .collect();
-                    let total_data: usize = slices.iter().map(|(_, d, _)| d.len()).sum();
-                    arena.write_string_slices(&slices, n_rows, total_data, has_nulls)
+                    let total_data: usize = slices
+                        .iter()
+                        .map(|(o, _, _)| (o[o.len() - 1] - o[0]) as usize)
+                        .sum();
+                    arena.write_string_slices(&slices, n_rows, total_data, false)
                 }
                 #[cfg(feature = "large_string")]
                 TextArray::String64(_) => {
-                    let slices: Vec<_> = tables
-                        .iter()
-                        .map(|t| {
-                            if let Array::TextArray(TextArray::String64(a)) = &t.cols[col_idx].array
-                            {
+                    let slices: Vec<_> = windows()
+                        .map(|(array, offset, len)| {
+                            if let Array::TextArray(TextArray::String64(a)) = array {
                                 (
-                                    a.offsets.as_slice() as &[u64],
+                                    &a.offsets.as_slice()[offset..=offset + len],
                                     a.data.as_slice() as &[u8],
-                                    a.null_mask.as_ref(),
+                                    None,
                                 )
                             } else {
                                 unreachable!()
                             }
                         })
                         .collect();
-                    let total_data: usize = slices.iter().map(|(_, d, _)| d.len()).sum();
-                    arena.write_string_slices(&slices, n_rows, total_data, has_nulls)
+                    let total_data: usize = slices
+                        .iter()
+                        .map(|(o, _, _)| (o[o.len() - 1] - o[0]) as usize)
+                        .sum();
+                    arena.write_string_slices(&slices, n_rows, total_data, false)
                 }
                 TextArray::Categorical32(_) => {
-                    let slices: Vec<_> = tables
-                        .iter()
-                        .map(|t| {
-                            if let Array::TextArray(TextArray::Categorical32(a)) =
-                                &t.cols[col_idx].array
-                            {
-                                (a.data.as_slice() as &[u32], a.null_mask.as_ref())
+                    let slices: Vec<_> = windows()
+                        .map(|(array, offset, len)| {
+                            if let Array::TextArray(TextArray::Categorical32(a)) = array {
+                                (&a.data.as_slice()[offset..offset + len], None)
                             } else {
                                 unreachable!()
                             }
                         })
                         .collect();
-                    let aa = arena.write_slices::<u32>(&slices, n_rows, has_nulls);
+                    let aa = arena.write_slices::<u32>(&slices, n_rows, false);
                     let AAMaker::Primitive { data, mask } = aa else {
                         unreachable!()
                     };
@@ -1575,11 +1630,11 @@ pub(crate) fn consolidate_tables_arena(
                     let region = AAMaker::SharedCategorical {
                         indices: data,
                         mask,
-                        source: Array::clone(&tables[0].cols[col_idx].array),
+                        source: Array::clone(first),
                     };
                     #[cfg(not(feature = "shared_dict"))]
                     let region = {
-                        let Array::TextArray(TextArray::Categorical32(a)) = &tables[0].cols[col_idx].array else {
+                        let Array::TextArray(TextArray::Categorical32(a)) = first else {
                             unreachable!()
                         };
                         AAMaker::Categorical {
@@ -1592,19 +1647,16 @@ pub(crate) fn consolidate_tables_arena(
                 }
                 #[cfg(feature = "default_categorical_8")]
                 TextArray::Categorical8(_) => {
-                    let slices: Vec<_> = tables
-                        .iter()
-                        .map(|t| {
-                            if let Array::TextArray(TextArray::Categorical8(a)) =
-                                &t.cols[col_idx].array
-                            {
-                                (a.data.as_slice() as &[u8], a.null_mask.as_ref())
+                    let slices: Vec<_> = windows()
+                        .map(|(array, offset, len)| {
+                            if let Array::TextArray(TextArray::Categorical8(a)) = array {
+                                (&a.data.as_slice()[offset..offset + len], None)
                             } else {
                                 unreachable!()
                             }
                         })
                         .collect();
-                    let aa = arena.write_slices::<u8>(&slices, n_rows, has_nulls);
+                    let aa = arena.write_slices::<u8>(&slices, n_rows, false);
                     let AAMaker::Primitive { data, mask } = aa else {
                         unreachable!()
                     };
@@ -1613,11 +1665,11 @@ pub(crate) fn consolidate_tables_arena(
                     let region = AAMaker::SharedCategorical {
                         indices: data,
                         mask,
-                        source: Array::clone(&tables[0].cols[col_idx].array),
+                        source: Array::clone(first),
                     };
                     #[cfg(not(feature = "shared_dict"))]
                     let region = {
-                        let Array::TextArray(TextArray::Categorical8(a)) = &tables[0].cols[col_idx].array else {
+                        let Array::TextArray(TextArray::Categorical8(a)) = first else {
                             unreachable!()
                         };
                         AAMaker::Categorical {
@@ -1630,19 +1682,16 @@ pub(crate) fn consolidate_tables_arena(
                 }
                 #[cfg(feature = "extended_categorical")]
                 TextArray::Categorical16(_) => {
-                    let slices: Vec<_> = tables
-                        .iter()
-                        .map(|t| {
-                            if let Array::TextArray(TextArray::Categorical16(a)) =
-                                &t.cols[col_idx].array
-                            {
-                                (a.data.as_slice() as &[u16], a.null_mask.as_ref())
+                    let slices: Vec<_> = windows()
+                        .map(|(array, offset, len)| {
+                            if let Array::TextArray(TextArray::Categorical16(a)) = array {
+                                (&a.data.as_slice()[offset..offset + len], None)
                             } else {
                                 unreachable!()
                             }
                         })
                         .collect();
-                    let aa = arena.write_slices::<u16>(&slices, n_rows, has_nulls);
+                    let aa = arena.write_slices::<u16>(&slices, n_rows, false);
                     let AAMaker::Primitive { data, mask } = aa else {
                         unreachable!()
                     };
@@ -1651,11 +1700,11 @@ pub(crate) fn consolidate_tables_arena(
                     let region = AAMaker::SharedCategorical {
                         indices: data,
                         mask,
-                        source: Array::clone(&tables[0].cols[col_idx].array),
+                        source: Array::clone(first),
                     };
                     #[cfg(not(feature = "shared_dict"))]
                     let region = {
-                        let Array::TextArray(TextArray::Categorical16(a)) = &tables[0].cols[col_idx].array else {
+                        let Array::TextArray(TextArray::Categorical16(a)) = first else {
                             unreachable!()
                         };
                         AAMaker::Categorical {
@@ -1668,19 +1717,16 @@ pub(crate) fn consolidate_tables_arena(
                 }
                 #[cfg(feature = "extended_categorical")]
                 TextArray::Categorical64(_) => {
-                    let slices: Vec<_> = tables
-                        .iter()
-                        .map(|t| {
-                            if let Array::TextArray(TextArray::Categorical64(a)) =
-                                &t.cols[col_idx].array
-                            {
-                                (a.data.as_slice() as &[u64], a.null_mask.as_ref())
+                    let slices: Vec<_> = windows()
+                        .map(|(array, offset, len)| {
+                            if let Array::TextArray(TextArray::Categorical64(a)) = array {
+                                (&a.data.as_slice()[offset..offset + len], None)
                             } else {
                                 unreachable!()
                             }
                         })
                         .collect();
-                    let aa = arena.write_slices::<u64>(&slices, n_rows, has_nulls);
+                    let aa = arena.write_slices::<u64>(&slices, n_rows, false);
                     let AAMaker::Primitive { data, mask } = aa else {
                         unreachable!()
                     };
@@ -1689,11 +1735,11 @@ pub(crate) fn consolidate_tables_arena(
                     let region = AAMaker::SharedCategorical {
                         indices: data,
                         mask,
-                        source: Array::clone(&tables[0].cols[col_idx].array),
+                        source: Array::clone(first),
                     };
                     #[cfg(not(feature = "shared_dict"))]
                     let region = {
-                        let Array::TextArray(TextArray::Categorical64(a)) = &tables[0].cols[col_idx].array else {
+                        let Array::TextArray(TextArray::Categorical64(a)) = first else {
                             unreachable!()
                         };
                         AAMaker::Categorical {
@@ -1711,39 +1757,34 @@ pub(crate) fn consolidate_tables_arena(
             },
 
             Array::BooleanArray(_) => {
-                let slices: Vec<_> = tables
-                    .iter()
-                    .map(|t| {
-                        if let Array::BooleanArray(a) = &t.cols[col_idx].array {
-                            (&a.data as &Bitmask, a.null_mask.as_ref())
-                        } else {
-                            unreachable!()
-                        }
-                    })
-                    .collect();
-                arena.write_boolean_slices(&slices, n_rows, has_nulls)
+                let values = windows().map(|(array, offset, len)| {
+                    if let Array::BooleanArray(a) = array {
+                        (Some(&a.data), offset, len)
+                    } else {
+                        unreachable!()
+                    }
+                });
+                AAMaker::Boolean {
+                    data: arena.write_bit_windows(values, n_rows),
+                    mask: None,
+                }
             }
 
             #[cfg(feature = "datetime")]
             Array::TemporalArray(temp) => {
                 macro_rules! write_temporal {
                     ($variant:ident, $ty:ty) => {{
-                        let slices: Vec<_> = tables
-                            .iter()
-                            .map(|t| {
-                                if let Array::TemporalArray(TemporalArray::$variant(a)) =
-                                    &t.cols[col_idx].array
-                                {
-                                    (a.data.as_slice() as &[$ty], a.null_mask.as_ref())
+                        let slices: Vec<_> = windows()
+                            .map(|(array, offset, len)| {
+                                if let Array::TemporalArray(TemporalArray::$variant(a)) = array {
+                                    (&a.data.as_slice()[offset..offset + len], None)
                                 } else {
                                     unreachable!()
                                 }
                             })
                             .collect();
-                        let aa = arena.write_slices::<$ty>(&slices, n_rows, has_nulls);
-                        let dtype = if let Array::TemporalArray(TemporalArray::$variant(a)) =
-                            &tables[0].cols[col_idx].array
-                        {
+                        let aa = arena.write_slices::<$ty>(&slices, n_rows, false);
+                        let dtype = if let Array::TemporalArray(TemporalArray::$variant(a)) = first {
                             a.dtype.clone()
                         } else {
                             unreachable!()
@@ -1771,18 +1812,29 @@ pub(crate) fn consolidate_tables_arena(
             },
         };
 
+        // Null mask windows can start within a byte, and are therefore written
+        // separately from the values.
+        if has_nulls {
+            let null_masks = windows()
+                .map(|(array, offset, len)| (array.null_mask(), offset, len));
+            let region = arena.write_bit_windows(null_masks, n_rows);
+            match &mut aa {
+                AAMaker::Primitive { mask, .. }
+                | AAMaker::String { mask, .. }
+                | AAMaker::Boolean { mask, .. }
+                | AAMaker::Categorical { mask, .. } => *mask = Some(region),
+                #[cfg(feature = "shared_dict")]
+                AAMaker::SharedCategorical { mask, .. } => *mask = Some(region),
+                #[cfg(feature = "datetime")]
+                AAMaker::Temporal { mask, .. } => *mask = Some(region),
+            }
+        }
+
         regions.push(aa);
     }
 
     // --- Step 3: Freeze and reconstruct via Table::from_arena ---
-    #[allow(unused_mut)]
-    let mut table = Table::from_arena(name, &schema, arena, regions, n_rows);
-    // Carry the first table's schema-level metadata
-    #[cfg(feature = "table_metadata")]
-    {
-        table.metadata = tables[0].metadata.clone();
-    }
-    table
+    Table::from_arena(name, schema, arena, regions, n_rows)
 }
 
 #[cfg(test)]
