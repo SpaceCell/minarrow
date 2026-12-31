@@ -26,7 +26,7 @@
 - **Minimal Dependencies**: Small security surface - built from foundations. Only `log`, `num-traits` _(and custom-built `Vec64`)_ in the base build.
 - **Fully typed**: no guessing types or raging at lack of typed access -> Enum dispatch enables strong compiler feedback loop for you and AI. Errors that might slip through a dynamic dispatch boundary into run-time errors are caught at compile-time instead.
 - **Ergonomics**: Convenient dot syntax, composable opt-up abstractions, and flexible signatures via liberal `From` trait implementations. Rust that more or less feels like Python.
-- **Speed**: builds on the `Vec64` crate so data is fast and SIMD compatible. Numeric, bitmask and string SIMD kernels are available through the `simd` feature.
+- **Speed**: builds on the `Vec64` crate so data is fast and SIMD compatible. Out of the box numeric, bitmask and string SIMD kernels to help get you going.
 
 Try it!
 
