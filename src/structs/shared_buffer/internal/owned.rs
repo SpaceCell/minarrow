@@ -24,12 +24,12 @@
 //! Comparable to Tokio's `Bytes` implementation but avoids external dependencies
 //! and ensures 64-byte SIMD alignment support.
 
-use core::slice;
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
-use crate::Vec64;
 use crate::structs::shared_buffer::SharedBuffer;
-use crate::structs::shared_buffer::internal::vtable::Vtable;
+use crate::structs::shared_buffer::internal::vtable::{
+    Vtable, copy_to_vec, copy_to_vec64, no_memfd_fd,
+};
 
 /// Reference-counted wrapper for arbitrary backing storage types.
 ///
@@ -42,12 +42,16 @@ use crate::structs::shared_buffer::internal::vtable::Vtable;
 #[repr(C)]
 pub(crate) struct Owned<T: AsRef<[u8]> + Send + Sync + 'static> {
     pub(crate) ref_cnt: AtomicUsize,
-    pub(crate) drop_fn: unsafe fn(*mut ()),
+    pub(crate) drop_fn: unsafe extern "C-unwind" fn(*mut ()),
     pub(crate) owner: T,
 }
 
 /// Clones owned buffer by incrementing reference count.
-unsafe fn owned_clone(h: &AtomicPtr<()>, p: *const u8, l: usize) -> SharedBuffer {
+unsafe extern "C-unwind" fn owned_clone(
+    h: &AtomicPtr<()>,
+    p: *const u8,
+    l: usize,
+) -> SharedBuffer {
     let raw = h.load(Ordering::Acquire);
     assert!(!raw.is_null());
     // SAFETY: ref_cnt is first field, layout #[repr(C)]
@@ -65,7 +69,7 @@ unsafe fn owned_clone(h: &AtomicPtr<()>, p: *const u8, l: usize) -> SharedBuffer
 ///
 /// Reads the type-erased destructor stored in the `Owned` header
 /// to properly drop the concrete `Owned<T>` and run T's destructor.
-unsafe fn owned_drop(h: &mut AtomicPtr<()>, _p: *const u8, _l: usize) {
+unsafe extern "C-unwind" fn owned_drop(h: &mut AtomicPtr<()>, _p: *const u8, _l: usize) {
     let raw = h.load(Ordering::Acquire);
     if raw.is_null() {
         return;
@@ -77,33 +81,29 @@ unsafe fn owned_drop(h: &mut AtomicPtr<()>, _p: *const u8, _l: usize) {
         // layout is the same for all Owned<T>.
         unsafe {
             let drop_fn_ptr = (raw as *const u8).add(std::mem::size_of::<AtomicUsize>())
-                as *const unsafe fn(*mut ());
+                as *const unsafe extern "C-unwind" fn(*mut ());
             let drop_fn = *drop_fn_ptr;
             drop_fn(raw);
         }
     }
 }
 
+/// Checks if this is the only reference.
+unsafe extern "C-unwind" fn owned_is_unique(h: &AtomicPtr<()>) -> bool {
+    let raw = h.load(Ordering::Acquire);
+    if raw.is_null() {
+        return false;
+    }
+    let ref_cnt = unsafe { &*(raw as *const AtomicUsize) };
+    ref_cnt.load(Ordering::Acquire) == 1
+}
+
 /// Vtable for reference-counted owned buffers (Vec, Vec64, custom containers).
 pub(crate) static OWNED_VT: Vtable = Vtable {
     clone: owned_clone,
     drop: owned_drop,
-    is_unique: |h| {
-        let raw = h.load(Ordering::Acquire);
-        if raw.is_null() {
-            return false;
-        }
-        let ref_cnt = unsafe { &*(raw as *const AtomicUsize) };
-        ref_cnt.load(Ordering::Acquire) == 1
-    },
-    to_vec: |_, p, l| unsafe { slice::from_raw_parts(p, l) }.to_vec(),
-    to_vec64: |_, p, l| {
-        let mut v = Vec64::with_capacity(l);
-        unsafe {
-            v.extend_from_slice(slice::from_raw_parts(p, l));
-        }
-        v
-    },
-    #[cfg(all(target_os = "linux", feature = "memfd"))]
-    memfd_fd: |_| None,
+    is_unique: owned_is_unique,
+    to_vec: copy_to_vec,
+    to_vec64: copy_to_vec64,
+    memfd_fd: no_memfd_fd,
 };

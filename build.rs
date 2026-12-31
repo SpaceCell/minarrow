@@ -55,6 +55,14 @@ fn main() {
     #[cfg(feature = "c_ffi_tests")]
     println!("cargo:rerun-if-changed=tests/c_inspect_buffer.c");
 
+    #[cfg(feature = "c_ffi_tests")]
+    cc::Build::new()
+        .file("tests/c_inspect_shared_buffer.c")
+        .compile("cinspect_shared_buffer");
+
+    #[cfg(feature = "c_ffi_tests")]
+    println!("cargo:rerun-if-changed=tests/c_inspect_shared_buffer.c");
+
     // Target triple features supplied by `cargo` (`--print cfg`)
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let feats = env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default();

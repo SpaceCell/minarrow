@@ -38,7 +38,7 @@ pub(crate) struct PromotableVec<T> {
 
 /// Checks if promotable buffer has exclusive ownership (refcount == 1).
 #[inline]
-pub(crate) fn promo_is_unique<T>(h: &AtomicPtr<()>) -> bool {
+pub(crate) extern "C-unwind" fn promo_is_unique<T>(h: &AtomicPtr<()>) -> bool {
     let raw = h.load(Ordering::Acquire);
     if raw.is_null() {
         true
@@ -55,7 +55,11 @@ pub(crate) fn promo_is_unique<T>(h: &AtomicPtr<()>) -> bool {
 // Vec<u8> promotion functions
 
 /// Clones promotable Vec<u8> buffer, bumping the refcount on the shared header.
-pub(crate) unsafe fn promo_clone(h: &AtomicPtr<()>, ptr: *const u8, len: usize) -> SharedBuffer {
+pub(crate) unsafe extern "C-unwind" fn promo_clone(
+    h: &AtomicPtr<()>,
+    ptr: *const u8,
+    len: usize,
+) -> SharedBuffer {
     let raw = h.load(Ordering::Acquire);
     // SharedBuffer values carrying PROMO_*_VT are always constructed with a
     // non-null header pointer (see `SharedBuffer::from_vec` / `from_vec64`),
@@ -75,7 +79,11 @@ pub(crate) unsafe fn promo_clone(h: &AtomicPtr<()>, ptr: *const u8, len: usize) 
 }
 
 /// Decrements reference count, deallocating if last reference.
-pub(crate) unsafe fn promo_drop(h: &mut AtomicPtr<()>, _p: *const u8, _l: usize) {
+pub(crate) unsafe extern "C-unwind" fn promo_drop(
+    h: &mut AtomicPtr<()>,
+    _p: *const u8,
+    _l: usize,
+) {
     let raw = h.load(Ordering::Acquire);
     if raw.is_null() {
         return;
@@ -89,7 +97,11 @@ pub(crate) unsafe fn promo_drop(h: &mut AtomicPtr<()>, _p: *const u8, _l: usize)
 // Vec64<u8> promotion functions
 
 /// Clones promotable Vec64<u8> buffer, bumping the refcount on the shared header.
-pub(crate) unsafe fn promo64_clone(h: &AtomicPtr<()>, ptr: *const u8, len: usize) -> SharedBuffer {
+pub(crate) unsafe extern "C-unwind" fn promo64_clone(
+    h: &AtomicPtr<()>,
+    ptr: *const u8,
+    len: usize,
+) -> SharedBuffer {
     let raw = h.load(Ordering::Acquire);
     debug_assert!(
         !raw.is_null(),
@@ -106,7 +118,11 @@ pub(crate) unsafe fn promo64_clone(h: &AtomicPtr<()>, ptr: *const u8, len: usize
 }
 
 /// Decrements reference count, deallocating if last reference.
-pub(crate) unsafe fn promo64_drop(h: &mut AtomicPtr<()>, _p: *const u8, _l: usize) {
+pub(crate) unsafe extern "C-unwind" fn promo64_drop(
+    h: &mut AtomicPtr<()>,
+    _p: *const u8,
+    _l: usize,
+) {
     let raw = h.load(Ordering::Acquire);
     if raw.is_null() {
         return;
