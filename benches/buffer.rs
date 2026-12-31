@@ -14,8 +14,7 @@
 
 //! Buffer benchmark.
 //!
-//! Measures appending to a `Buffer`, reading its elements, cloning it and freeing it,
-//! for buffers that own their memory and buffers that share it.
+//! Measures append, read, clone and drop performance for owned and shared buffers.
 //!
 //! # Running
 //!

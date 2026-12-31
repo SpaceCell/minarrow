@@ -25,7 +25,7 @@ mod buffer_c_integration {
 
     use minarrow::{Array, Buffer, IntegerArray, StringArray, arr_i64, arr_str32, vec64};
 
-    // The storage numbers of a `Buffer`.
+    // Storage variant numbers of `Buffer`.
     const OWNED: u8 = 0;
     const SHARED: u8 = 1;
     const UNSAFE_MUT: u8 = 3;
@@ -112,7 +112,7 @@ mod buffer_c_integration {
         assert!(c_reads_integers(&empty, OWNED, &[]));
 
         let mut data = vec64![7i64, 8, 9];
-        // SAFETY: `data` outlives the window, and nothing else uses it until then.
+        // SAFETY: `data` outlives the window, and is not accessed while the window is in use.
         let window = unsafe { Buffer::from_unsafe_mut(data.as_mut_ptr(), 3) };
         assert!(c_reads_integers(&IntegerArray::new(window, None), UNSAFE_MUT, &[7, 8, 9]));
     }

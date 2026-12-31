@@ -137,8 +137,9 @@ pub struct Buffer<T> {
 /// Internal memory ownership tracking store
 /// for `Buffer`
 ///
-/// The pointer and length come first in every variant, which allows C programs to find the
-/// elements in the same position. The variant numbers are part of the layout.
+/// The pointer and length are in the same position for every variant, which allows C programs
+/// to find the elements without checking the type of storage. The variant numbers are part of
+/// the layout.
 ///
 /// Buffers of references cannot be converted to a shorter lifetime, as this would allow
 /// short-lived references to be written to memory that outlives them:
@@ -158,7 +159,7 @@ enum Storage<T> {
         len: usize,      // element count
         owner: SharedBuffer,
     } = 1,
-    // 2 is not in use.
+    // The number 2 is reserved.
     /// Non-owning in-place mutable view over an externally owned window.
     ///
     /// Reads and writes go straight through the raw pointer with no
@@ -184,8 +185,8 @@ const _: () = {
     const fn check(storage: Storage<()>, number: u8, ptr: NonNull<()>, len: usize) {
         let buffer = Buffer { storage };
         let start = std::ptr::from_ref(&buffer).cast::<u8>();
-        // SAFETY: the positions are within `buffer`, and `ptr` is an address without an
-        // allocation, which can be read as a number at compile time.
+        // SAFETY: every read is within `buffer`. `ptr` is dangling and does not refer to an
+        // allocation, which allows it to be read as an integer at compile time.
         unsafe {
             assert!(start.read() == number);
             let expected = std::ptr::from_ref(&ptr).cast::<usize>().read();
@@ -331,8 +332,8 @@ impl<T> Buffer<T> {
     /// buffers that all share the same contiguous allocation.
     ///
     /// # Panics
-    /// Panics if the window extends past the end of the SharedBuffer, or if it contains
-    /// elements and does not start at an address aligned for T.
+    /// Panics if the window extends past the end of the SharedBuffer, or if a non-empty
+    /// window is not aligned for T.
     #[inline]
     pub fn from_shared_column(owner: SharedBuffer, offset: usize, len: usize) -> Self {
         let byte_len = owner.len();
@@ -353,7 +354,8 @@ impl<T> Buffer<T> {
             "from_shared_column: pointer {:p} is not aligned to {} bytes",
             ptr, std::mem::align_of::<T>()
         );
-        // Memory without elements can start at any address, such as `from_static(&[])`.
+        // Empty shared buffers can have an unaligned pointer, for example those from
+        // `from_static(&[])`. Use an aligned empty buffer instead.
         if len == 0 && !ptr.is_aligned() {
             let owner = SharedBuffer::new();
             let ptr = NonNull::from(owner.as_slice()).cast();
@@ -641,7 +643,8 @@ impl<T> Buffer<T> {
 
     /// Copies a shared buffer into an owned `Vec64<T>` and returns it.
     ///
-    /// Separate from `make_owned_mut` to keep `push` on an owned buffer free of function calls.
+    /// This is kept out of line to allow the compiler to inline `make_owned_mut`, which
+    /// `push` calls for every element.
     ///
     /// # Panics
     /// Panics if the buffer is an `UnsafeMut` window.
@@ -744,8 +747,8 @@ impl<T> Buffer<T> {
     ///
     /// - `Owned(Vec64<T>)` is frozen in place via `SharedBuffer::from_vec64_typed`,
     ///   yielding `(shared, 0, len)`.
-    /// - `Shared { ptr, len, owner }` returns the owner unchanged, with the offset of `ptr`
-    ///   from its start.
+    /// - `Shared { ptr, len, owner }` returns the owner unchanged, with the offset of the
+    ///   window from the start of the owner.
     ///
     /// Returned offset and length are in elements of `T`. Used by containers that
     /// need to split a backing buffer into per-column shared views (e.g. `Matrix::to_table`).
@@ -1359,7 +1362,7 @@ mod tests {
         assert_eq!(empty.shared_parts().unwrap().1, 0);
         assert!(empty.adjacent_window(&empty).unwrap().is_empty());
 
-        // The end of a window keeps its position in the allocation
+        // Splitting at the end returns an empty window at that position in the allocation
         let mut buf = Buffer::from(vec64![1i64, 2, 3]).into_shared();
         let end = buf.split_off(3);
         assert!(end.is_empty());
