@@ -117,8 +117,8 @@ impl SuperTable {
     /// Creates a new empty BatchedTable with a specified name.
     pub fn new(name: String) -> Self {
         Self {
-            batches: Vec::new().into(),
-            schema: Vec::new().into(),
+            batches: Default::default(),
+            schema: Default::default(),
             n_rows: 0,
             name,
             #[cfg(feature = "shared_dict")]
@@ -232,13 +232,11 @@ impl SuperTable {
         self.category_managers = vec![None; n_cols];
 
         let batches = std::mem::take(&mut self.batches);
-        let mut rebuilt: Vec<Arc<Table>> = Vec::with_capacity(batches.len());
-        for batch in batches {
-            let mut batch = batch;
+        self.batches.reserve(batches.len());
+        for mut batch in batches {
             self.add_dict_categories(&mut batch);
-            rebuilt.push(batch);
+            self.batches.push(batch);
         }
-        self.batches = rebuilt.into();
     }
 
     /// Route each categorical column in the incoming batch through this
@@ -396,19 +394,15 @@ impl SuperTable {
         // Handle edge cases: prepend or append to a batch without splitting
         if local_index == 0 {
             // Insert before target batch
-            let mut new_batches = Vec::with_capacity(self.batches.len() + other.batches.len());
-            new_batches.extend(self.batches.drain(0..target_idx));
-            new_batches.extend(other.batches.into_iter());
-            new_batches.extend(self.batches.drain(..));
-            self.batches = new_batches.into();
+            let later = self.batches.split_off(target_idx);
+            self.batches.extend(other.batches);
+            self.batches.extend(later);
             self.n_rows += other.n_rows;
         } else if local_index == target_batch_rows {
             // Insert after target batch
-            let mut new_batches = Vec::with_capacity(self.batches.len() + other.batches.len());
-            new_batches.extend(self.batches.drain(0..=target_idx));
-            new_batches.extend(other.batches.into_iter());
-            new_batches.extend(self.batches.drain(..));
-            self.batches = new_batches.into();
+            let later = self.batches.split_off(target_idx + 1);
+            self.batches.extend(other.batches);
+            self.batches.extend(later);
             self.n_rows += other.n_rows;
         } else {
             // Split the target batch at the insertion point
@@ -417,14 +411,11 @@ impl SuperTable {
             let mut split_batches = target_table.split(local_index)?;
 
             // Build new batch list: batches before target + left batch + other's batches + right batch + remaining batches
-            let mut new_batches = Vec::with_capacity(self.batches.len() + other.batches.len() + 2);
-            new_batches.extend(self.batches.drain(0..target_idx));
-            new_batches.extend(split_batches.batches.drain(0..1));
-            new_batches.extend(other.batches.into_iter());
-            new_batches.extend(split_batches.batches.drain(..));
-            new_batches.extend(self.batches.drain(..));
-
-            self.batches = new_batches.into();
+            let later = self.batches.split_off(target_idx);
+            self.batches.extend(split_batches.batches.drain(0..1));
+            self.batches.extend(other.batches);
+            self.batches.extend(split_batches.batches);
+            self.batches.extend(later);
             self.n_rows += other.n_rows;
         }
 
@@ -513,7 +504,7 @@ impl SuperTable {
                 break;
             }
         }
-        SuperTableV { slices: slices.into(), len }
+        SuperTableV::from_slices(slices)
     }
 
     #[cfg(feature = "views")]
@@ -667,7 +658,7 @@ impl SuperTable {
             new_batches.push(Arc::new(final_batch));
         }
 
-        self.batches = new_batches.into();
+        self.batches.extend(new_batches);
         Ok(())
     }
 

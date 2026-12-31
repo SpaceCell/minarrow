@@ -132,7 +132,6 @@ impl SuperTableV {
     pub fn slice(&self, mut offset: usize, mut len: usize) -> Self {
         assert!(offset + len <= self.len, "slice out of bounds");
         let mut slices = Vec::new();
-        let requested_len = len;
         for slice in &self.slices {
             if offset >= slice.len {
                 offset -= slice.len;
@@ -146,10 +145,7 @@ impl SuperTableV {
             }
             offset = 0;
         }
-        SuperTableV {
-            slices: slices.into(),
-            len: requested_len,
-        }
+        SuperTableV::from_slices(slices)
     }
 
     /// Random-access a single row (as a zero-copy TableSlice of length 1).
@@ -354,13 +350,9 @@ impl Concatenate for SuperTableV {
 
         // Concatenate the owned tables
         let concatenated = self_table.concat(other_table)?;
-        let len = concatenated.n_rows;
 
         // Wrap the result in a new view with a single slice
-        Ok(SuperTableV {
-            slices: vec![TableV::from(concatenated)].into(),
-            len,
-        })
+        Ok(SuperTableV::from_slices(vec![TableV::from(concatenated)]))
     }
 }
 
@@ -368,10 +360,7 @@ impl Concatenate for SuperTableV {
 impl From<SuperTable> for SuperTableV {
     fn from(super_table: SuperTable) -> Self {
         if super_table.is_empty() {
-            return SuperTableV {
-                slices: Vec::new().into(),
-                len: 0,
-            };
+            return SuperTableV::from_slices(Vec::new());
         }
         super_table.view(0, super_table.n_rows())
     }

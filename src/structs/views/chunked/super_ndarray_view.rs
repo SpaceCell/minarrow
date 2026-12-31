@@ -180,12 +180,7 @@ impl<T: Float> SuperNdArrayV<T> {
             offset = 0;
         }
 
-        SuperNdArrayV {
-            slices: slices.into(),
-            ndim: self.ndim,
-            inner_shape: self.inner_shape.clone().into(),
-            name: self.name.clone(),
-        }
+        Self::from_slices(slices, self.ndim, self.inner_shape.clone(), self.name.clone())
     }
 
     /// Zero-copy view of a single observation (axis-0 element), resolving
@@ -477,7 +472,7 @@ impl<T: Float> From<SuperNdArray<T>> for SuperNdArrayV<T> {
             .iter()
             .map(|b| NdArrayV::from_ndarray(b.clone()))
             .collect();
-        SuperNdArrayV { slices: slices.into(), ndim, inner_shape: inner_shape.into(), name: super_nd.name }
+        SuperNdArrayV::from_slices(slices, ndim, inner_shape, super_nd.name)
     }
 }
 

@@ -75,9 +75,9 @@ impl<T: Float> SuperNdArray<T> {
     /// Create an empty SuperNdArray.
     pub fn new(name: impl Into<String>) -> Self {
         SuperNdArray {
-            batches: Vec::new().into(),
+            batches: Default::default(),
             ndim: 0,
-            inner_shape: Vec::new().into(),
+            inner_shape: Default::default(),
             name: name.into(),
         }
     }
@@ -129,7 +129,7 @@ impl<T: Float> SuperNdArray<T> {
         assert!(chunk.ndim() > 0, "SuperNdArray batches require an axis 0");
         if self.batches.is_empty() {
             self.ndim = chunk.ndim();
-            self.inner_shape = chunk.shape()[1..].to_vec().into();
+            self.inner_shape = chunk.shape()[1..].into();
         } else {
             assert_eq!(
                 chunk.ndim(), self.ndim,
@@ -548,7 +548,7 @@ impl<T: Float> SuperNdArray<T> {
         let strides = consolidated.strides().to_vec();
         let buf = consolidated.as_slice();
 
-        let mut new_batches = Vec::with_capacity(total_obs.div_ceil(chunk_size));
+        self.batches.reserve(total_obs.div_ceil(chunk_size));
         let mut row_offset = 0;
 
         while row_offset < total_obs {
@@ -558,7 +558,7 @@ impl<T: Float> SuperNdArray<T> {
 
             if ndim <= 1 {
                 let chunk = NdArray::from_slice(&buf[row_offset..row_offset + n], &chunk_shape);
-                new_batches.push(chunk);
+                self.batches.push(chunk);
             } else {
                 let mut chunk = NdArray::new(&chunk_shape);
                 let dst_stride = chunk.strides()[1];
@@ -570,12 +570,13 @@ impl<T: Float> SuperNdArray<T> {
                     dst[dst_start..dst_start + n]
                         .copy_from_slice(&buf[src_start..src_start + n]);
                 }
-                new_batches.push(chunk);
+                self.batches.push(chunk);
             }
             row_offset += n;
         }
 
-        *self = SuperNdArray { ndim, inner_shape: inner_shape.into(), batches: new_batches.into(), name };
+        self.ndim = ndim;
+        self.inner_shape = inner_shape.into();
         Ok(())
     }
 }

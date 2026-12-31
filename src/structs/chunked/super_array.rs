@@ -646,11 +646,7 @@ impl SuperArray {
         #[cfg(feature = "shared_dict")]
         CategoryManagerT::add_remap_cats(&mut self.category_manager, std::iter::once(&mut chunk));
         self.chunks.push(chunk);
-        if let Some(ref mut nc) = self.null_counts {
-            nc.push(null_count);
-        } else {
-            self.null_counts = Some(vec![null_count].into());
-        }
+        self.null_counts.get_or_insert_default().push(null_count);
     }
 
     /// Validates and appends a FieldArray chunk.
@@ -727,11 +723,7 @@ impl SuperArray {
         #[cfg(feature = "shared_dict")]
         CategoryManagerT::add_remap_cats(&mut self.category_manager, std::iter::once(&mut array));
         self.chunks.push(array);
-        if let Some(ref mut nc) = self.null_counts {
-            nc.push(chunk.null_count);
-        } else {
-            self.null_counts = Some(vec![chunk.null_count].into());
-        }
+        self.null_counts.get_or_insert_default().push(chunk.null_count);
         Ok(())
     }
 
@@ -1260,17 +1252,7 @@ impl FromIterator<FieldArray> for SuperArray {
 // Single chunk with field metadata
 impl From<FieldArray> for SuperArray {
     fn from(fa: FieldArray) -> Self {
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
-        let mut sa = SuperArray {
-            chunks: vec![fa.array],
-            field: Some(fa.field),
-            null_counts: Some(vec![fa.null_count].into()),
-            #[cfg(feature = "shared_dict")]
-            category_manager: None,
-        };
-        #[cfg(feature = "shared_dict")]
-        sa.rebuild_category_manager();
-        sa
+        SuperArray::from_field_array_chunks(vec![fa])
     }
 }
 

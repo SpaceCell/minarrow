@@ -117,6 +117,28 @@ pub struct TableV {
 }
 
 impl TableV {
+    /// Constructs a new TableV from its fields and columns, with every column active.
+    ///
+    /// Each entry in `cols` is a window of `len` rows for the field in the same position.
+    #[inline]
+    pub fn new(
+        name: String,
+        fields: Vec<Arc<Field>>,
+        cols: Vec<ArrayV>,
+        offset: usize,
+        len: usize,
+    ) -> Self {
+        Self {
+            name,
+            fields: fields.into(),
+            cols,
+            offset,
+            len,
+            #[cfg(feature = "select")]
+            active_col_selection: None,
+        }
+    }
+
     /// Returns one view spanning `self` followed by `other` when both view
     /// the same table and `other` starts where `self` ends.
     ///
@@ -136,15 +158,12 @@ impl TableV {
             .zip(&other.cols)
             .map(|(a, b)| a.adjacent_window(b))
             .collect::<Option<Vec<ArrayV>>>()?;
-        Some(TableV {
-            name: self.name.clone(),
-            fields: self.fields.clone().into(),
-            cols,
-            offset: self.offset,
-            len: self.len + other.len,
-            #[cfg(feature = "select")]
-            active_col_selection: self.active_col_selection.clone(),
-        })
+        let (name, fields) = (self.name.clone(), self.fields.clone());
+        #[cfg_attr(not(feature = "select"), allow(unused_mut))]
+        let mut view = Self::new(name, fields, cols, self.offset, self.len + other.len);
+        #[cfg(feature = "select")]
+        view.active_col_selection.clone_from(&self.active_col_selection);
+        Some(view)
     }
 
     /// Creates a new `TableView` over `table[offset .. offset+len)`.
@@ -159,15 +178,7 @@ impl TableV {
             cols.push(ArrayV::new(fa.array.clone(), offset, len));
         }
 
-        Self {
-            name: table.name.clone(),
-            fields: fields.into(),
-            cols,
-            offset,
-            len,
-            #[cfg(feature = "select")]
-            active_col_selection: None,
-        }
+        Self::new(table.name.clone(), fields, cols, offset, len)
     }
 
     /// Creates a new `TableView` over `table[offset .. offset+len)`.
@@ -182,15 +193,7 @@ impl TableV {
             cols.push(ArrayV::new(fa.array.clone(), offset, len));
         }
 
-        Self {
-            name: table.name.clone(),
-            fields: fields.into(),
-            cols,
-            offset,
-            len,
-            #[cfg(feature = "select")]
-            active_col_selection: None,
-        }
+        Self::new(table.name.clone(), fields, cols, offset, len)
     }
 
     /// Derives a subwindow from this `TableView`, adjusted by `offset` and `len`.
@@ -216,15 +219,11 @@ impl TableV {
             ));
         }
 
-        TableV {
-            name: self.name.clone(),
-            fields: fields.into(),
-            cols,
-            offset: self.offset + offset,
-            len,
-            #[cfg(feature = "select")]
-            active_col_selection: self.active_col_selection.clone(),
-        }
+        #[cfg_attr(not(feature = "select"), allow(unused_mut))]
+        let mut view = Self::new(self.name.clone(), fields, cols, self.offset + offset, len);
+        #[cfg(feature = "select")]
+        view.active_col_selection.clone_from(&self.active_col_selection);
+        view
     }
 
     /// Replaces the schema, which has one field per column.
@@ -715,15 +714,7 @@ impl From<Table> for TableV {
 
         let cols: Vec<ArrayV> = table.cols.into_iter().map(|fa| ArrayV::from(fa)).collect();
 
-        TableV {
-            name: table.name,
-            fields: fields.into(),
-            cols,
-            offset: 0,
-            len: table.n_rows,
-            #[cfg(feature = "select")]
-            active_col_selection: None,
-        }
+        TableV::new(table.name, fields, cols, 0, table.n_rows)
     }
 }
 
@@ -734,15 +725,7 @@ impl From<Arc<Table>> for TableV {
         let cols: Vec<ArrayV> = table.cols.iter().map(|fa| ArrayV::from(fa)).collect();
         let len = table.n_rows;
 
-        TableV {
-            name: table.name.clone(),
-            fields: fields.into(),
-            cols,
-            offset: 0,
-            len,
-            #[cfg(feature = "select")]
-            active_col_selection: None,
-        }
+        TableV::new(table.name.clone(), fields, cols, 0, len)
     }
 }
 
@@ -778,14 +761,10 @@ impl ColumnSelection for TableV {
             None => resolved,
         };
 
-        TableV {
-            name: self.name.clone(),
-            fields: self.fields.clone().into(),
-            cols: self.cols.clone(),
-            offset: self.offset,
-            len: self.len,
-            active_col_selection: Some(new_selection.into()),
-        }
+        let (fields, cols) = (self.fields.clone(), self.cols.clone());
+        let mut view = TableV::new(self.name.clone(), fields, cols, self.offset, self.len);
+        view.set_col_selection(new_selection);
+        view
     }
 
     fn get(&self, field: &str) -> Option<FieldArray> {

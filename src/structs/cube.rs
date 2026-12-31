@@ -241,7 +241,7 @@ impl Cube {
         let id = UNNAMED_COUNTER.fetch_add(1, Ordering::Relaxed);
         let name = format!("UnnamedCube{}", id);
         Self {
-            tables: Vec::new().into(),
+            tables: Default::default(),
             name,
             third_dim_index: None,
             resolver: HashMap::new(),
@@ -553,22 +553,9 @@ impl Cube {
                 "slice window out of bounds for one or more tables"
             );
         }
-        let tables: Vec<Arc<Table>> = self
-            .tables
-            .iter()
-            .map(|t| Arc::new(t.slice_clone(offset, len)))
-            .collect();
-        let mut resolver = HashMap::new();
-        for (i, t) in tables.iter().enumerate() {
-            resolver.insert(t.name.clone(), i);
-        }
+        let tables = self.tables.iter().map(|t| t.slice_clone(offset, len)).collect();
         let name = format!("{}[{}, {})", self.name, offset, offset + len);
-        Cube {
-            tables: tables.into(),
-            name,
-            third_dim_index: self.third_dim_index.clone(),
-            resolver,
-        }
+        Cube::from_tables(tables, name, self.third_dim_index.clone())
     }
 
     /// Returns a zero-copy view over rows `[offset, offset+len)` for all tables.
@@ -801,7 +788,7 @@ impl crate::traits::selection::ColumnSelection for Cube {
         }
 
         // Build new Cube with only selected columns from each sub-table
-        let tables: Vec<Arc<Table>> = self
+        let tables = self
             .tables
             .iter()
             .map(|t| {
@@ -809,20 +796,11 @@ impl crate::traits::selection::ColumnSelection for Cube {
                     .iter()
                     .filter_map(|&i| t.cols().get(i).cloned())
                     .collect();
-                Arc::new(Table::new(t.name.clone(), Some(cols)))
+                Table::new(t.name.clone(), Some(cols))
             })
             .collect();
 
-        let mut resolver = HashMap::new();
-        for (i, t) in tables.iter().enumerate() {
-            resolver.insert(t.name.clone(), i);
-        }
-        Cube {
-            tables: tables.into(),
-            name: self.name.clone(),
-            third_dim_index: self.third_dim_index.clone(),
-            resolver,
-        }
+        Cube::from_tables(tables, self.name.clone(), self.third_dim_index.clone())
     }
 
     fn get(&self, field: &str) -> Option<Arc<Table>> {
