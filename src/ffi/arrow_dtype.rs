@@ -50,9 +50,11 @@ use std::any::TypeId;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 
 #[cfg(feature = "datetime")]
-use crate::{DatetimeArray, Utf8};
+use crate::DatetimeArray;
 #[cfg(feature = "datetime")]
 use crate::enums::time_units::{IntervalUnit, TimeUnit};
+#[cfg(feature = "datetime")]
+use crate::structs::utf8::Utf8;
 use crate::{BooleanArray, CategoricalArray, Float, FloatArray, Integer, StringArray};
 
 /// # ArrowType

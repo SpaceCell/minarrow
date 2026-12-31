@@ -38,8 +38,10 @@ use crate::{Dt, DatetimeArray};
 use crate::IntervalUnit;
 #[cfg(feature = "scalar_type")]
 use crate::{
-    Array, ArrowType, Bitmask, BooleanArray, FloatArray, IntegerArray, MaskedArray, StringArray, Utf8,
+    Array, ArrowType, Bitmask, BooleanArray, FloatArray, IntegerArray, MaskedArray, StringArray,
 };
+#[cfg(feature = "scalar_type")]
+use crate::structs::utf8::Utf8;
 #[cfg(all(feature = "scalar_type", feature = "decimal"))]
 use crate::I128;
 
