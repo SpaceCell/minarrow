@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Added `arr_dt32_opt!`, `arr_dt64_opt!`, `fa_dt32_opt!` and `fa_dt64_opt!`, and null mask support in the existing datetime macros
 * Added `try_new` constructors to the array, view, `Bitmask`, `XArray` and `Cube` types, which return an error on invalid input
 * `ArrayV`, `NumericArrayV`, `TextArrayV`, `TemporalArrayV`, `BooleanArrayV` and `BitmaskV` now have a fixed C field order. The views that cache a null count store it as an atomic number, which reads as `-1` from C until it is counted. This also reduces the size of `BooleanArrayV` from 40 to 32 bytes.
+* `IntegerArray` and `DecimalArray` now have a fixed C layout, consistent with the other array types. Their size and alignment are unchanged.
 
 ## Optimisations
 * `Bitmask::window_bytes` performance enhancements leveraging adjacency.

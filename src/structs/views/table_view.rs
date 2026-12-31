@@ -259,7 +259,7 @@ impl TableV {
     /// Resolve an active column index to the raw index into fields/cols.
     /// When no selection is active, the index is used directly.
     #[inline]
-    fn resolve_col_index(&self, idx: usize) -> Option<usize> {
+    pub(crate) fn resolve_col_index(&self, idx: usize) -> Option<usize> {
         #[cfg(feature = "select")]
         if let Some(indices) = &self.active_col_selection {
             return indices.get(idx).copied();
