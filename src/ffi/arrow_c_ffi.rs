@@ -1621,7 +1621,7 @@ unsafe fn import_utf8_view(arr: &ArrowArray, ownership: Option<Box<ArrowArray>>)
 /// heap allocations.
 ///
 /// Rows that refer to a null dictionary value are marked null in the null mask. The
-/// value itself is imported as an empty string, which keeps the codes unchanged.
+/// value itself is imported as an empty string.
 ///
 /// # Safety
 /// Caller must ensure dictionary pointers are valid and formatted correctly.
