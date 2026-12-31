@@ -194,7 +194,6 @@ datetime = []
 
 # Adds SIMD for the Bitmask and Arithmetic kernels
 # Requires a nightly toolchain, as `portable_simd` is unstable.
-# A much more extensive set of kernels is available under the downstream simd-kernels crate.
 simd = []
 
 # Adds full datetime functionality with the `time` crate including:
