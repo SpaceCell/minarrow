@@ -203,7 +203,8 @@ macro_rules! define_py_arrow_type {
         );
     };
 
-    // Optional text is converted inside the `Option`, as `Dt` stores it as `Utf8`.
+    // Minarrow stores the timezone as a `Utf8`, while Python needs a `String`. `Into` does
+    // not reach inside an `Option`, and we therefore convert the timezone with `map`.
     (@build
         [DateTime :: $name:ident { $unit:ident : $unit_ty:ty, $text:ident : Option<String> }, $($rest:tt)*]
         [$($variant:tt)*] [$($into_py:tt)*] [$($from_py:tt)*]

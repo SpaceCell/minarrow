@@ -36,7 +36,8 @@ mod array_c_integration {
     #[cfg(feature = "extended_numeric_types")]
     use minarrow::{arr_i8, arr_i16, arr_u8, arr_u16, vec64};
 
-    // C reads only the variant numbers, and does not access the arrays behind them.
+    // Rust warns that C cannot read the arrays inside. We can ignore this, because these
+    // tests only read the variant numbers.
     #[allow(improper_ctypes)]
     #[link(name = "cinspect_array", kind = "static")]
     unsafe extern "C" {
@@ -50,9 +51,10 @@ mod array_c_integration {
         unsafe { c_array_number(array) }
     }
 
-    /// Returns the numbers of a numeric, text or temporal `Array` and the array inside.
+    /// Returns the variant numbers that C sees for an `Array` and the typed array inside it.
     fn numbers(array: &Array) -> (u8, u8) {
-        // SAFETY: As for `number`. The variants passed here contain another enum.
+        // SAFETY: As for `number`. The tests only call this for variants that contain
+        // a typed array.
         (number(array), unsafe { c_inner_array_number(array) })
     }
 

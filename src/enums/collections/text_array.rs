@@ -754,7 +754,7 @@ mod tests {
     #[test]
     fn test_text_array_variant_numbers() {
         fn number(array: &TextArray) -> u8 {
-            // SAFETY: `repr(C, u8)` stores the variant number as a `u8` at offset zero.
+            // SAFETY: The first byte of a `repr(C, u8)` enum is always its variant number.
             unsafe { from_ref(array).cast::<u8>().read() }
         }
 

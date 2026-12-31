@@ -887,7 +887,7 @@ impl ByteSize for Scalar {
     #[inline]
     fn est_bytes(&self) -> usize {
         // Scalars are stack-allocated, minimal heap usage
-        // Only String32/String64/Decimal128 use heap, for the box and any text
+        // Only String32/String64/Decimal128 use heap, as they are too large to store inline
         match self {
             Scalar::String32(s) => size_of::<Utf8>() + s.capacity(),
             #[cfg(feature = "large_string")]
@@ -1117,7 +1117,7 @@ mod tests {
         #[cfg(feature = "decimal")]
         assert_eq!(Scalar::Decimal128(Box::new(1), 38, 0).est_bytes(), 16);
 
-        // Unused capacity is counted
+        // Spare capacity is still memory in use, and needs to show up in the estimate.
         let mut text = String::with_capacity(64);
         text.push_str("abc");
         let cap = text.capacity();

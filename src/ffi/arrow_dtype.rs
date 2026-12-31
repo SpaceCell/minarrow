@@ -416,13 +416,14 @@ pub enum Dt {
     Date64 = 1,
     Time32(TimeUnit) = 2,
     Time64(TimeUnit) = 3,
-    // 4 is not in use.
+    // We skip 4 here, which was set aside for a 32-bit duration type.
     Duration64(TimeUnit) = 5,
     Timestamp(TimeUnit, Option<Utf8>) = 6,
     Interval(IntervalUnit) = 7,
 }
 
-// A timezone of `None` is a zero pointer, which adds no space.
+// Check that the `Option` around the timezone takes up no extra space, which allows
+// C programs to read `None` as a null pointer.
 #[cfg(feature = "datetime")]
 const _: () = assert!(size_of::<Option<Utf8>>() == size_of::<Utf8>());
 
@@ -925,12 +926,10 @@ mod tests {
         assert_eq!(ArrowType::String.upcast(&d128), None);
     }
 
-    // ---- Variant numbers ----
-
     #[test]
     fn arrow_type_variant_numbers() {
         fn number(dtype: &ArrowType) -> u8 {
-            // SAFETY: `repr(C, u8)` stores the variant number as a `u8` at offset zero.
+            // SAFETY: The first byte of a `repr(C, u8)` enum is always its variant number.
             unsafe { from_ref(dtype).cast::<u8>().read() }
         }
 
@@ -968,7 +967,7 @@ mod tests {
     #[test]
     fn dt_variant_numbers() {
         fn number(dtype: &Dt) -> u8 {
-            // SAFETY: `repr(C, u8)` stores the variant number as a `u8` at offset zero.
+            // SAFETY: The first byte of a `repr(C, u8)` enum is always its variant number.
             unsafe { from_ref(dtype).cast::<u8>().read() }
         }
 
