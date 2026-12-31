@@ -1091,6 +1091,15 @@ where
     }
     offsets[0] = T::zero();
 
+    // Division returns one row for each piece, therefore its null mask covers the output rows.
+    // Rows start as null, and the pieces are marked as valid below.
+    let mut piece_mask = match op {
+        ArithmeticOperator::Divide => {
+            out_mask.as_ref().map(|_| Bitmask::new_set_all(total_rows, false))
+        }
+        _ => None,
+    };
+
     let mut cursor = 0;
     let mut offset_idx = 1;
 
@@ -1112,11 +1121,15 @@ where
 
         match op {
             ArithmeticOperator::Divide => {
+                let first_piece = offset_idx - 1;
                 for part in l.split(r) {
                     data.extend_from_slice(part.as_bytes());
                     cursor += part.len();
                     offsets[offset_idx] = T::from_usize(cursor);
                     offset_idx += 1;
+                }
+                if let Some(mask) = &mut piece_mask {
+                    mask.set_range(first_piece, offset_idx - 1, true);
                 }
             }
             ArithmeticOperator::Add => {
@@ -1156,7 +1169,7 @@ where
     Ok(StringArray {
         offsets: offsets.into(),
         data: data.into(),
-        null_mask: out_mask,
+        null_mask: piece_mask.or(out_mask),
     })
 }
 
@@ -1499,6 +1512,32 @@ mod tests {
         let out =
             super::apply_str_dict32(lhs_slice, rhs_slice, ArithmeticOperator::Divide).unwrap();
         assert_str(&out, &["a", "b", "c"], None);
+    }
+
+    /// The null mask has one bit for each piece, and null rows stay null.
+    #[cfg(feature = "str_arithmetic")]
+    #[test]
+    fn str_dict32_divide_with_nulls() {
+        use crate::{arr_cat32, arr_cat32_opt, arr_str32, arr_str32_opt};
+
+        let op = ArithmeticOperator::Divide;
+        let nulls = arr_str32_opt!(Some("a-b"), None::<&str>, Some("c-d")).str().str32();
+        let dense = arr_str32!("a-b", "x", "c-d").str().str32();
+        let sep_nulls = arr_cat32_opt!(Some("-"), Some("-"), None::<&str>).str().cat32();
+        let sep_dense = arr_cat32!("-", "-", "-").str().cat32();
+
+        let (a, b, c, d, x) = (Some("a"), Some("b"), Some("c"), Some("d"), Some("x"));
+        for (lhs, rhs, offset, expected) in [
+            (&nulls, &sep_nulls, 0, vec![a, b, None, None]),
+            (&nulls, &sep_dense, 0, vec![a, b, None, c, d]),
+            (&dense, &sep_nulls, 0, vec![a, b, x, None]),
+            (&nulls, &sep_dense, 1, vec![None, c, d]),
+        ] {
+            let len = 3 - offset;
+            let out = apply_str_dict32((lhs, offset, len), (rhs, offset, len), op).unwrap();
+            assert_eq!(out.iter_str_opt().collect::<Vec<_>>(), expected);
+            assert_eq!(out.null_mask.unwrap().len(), expected.len());
+        }
     }
 
     #[cfg(feature = "str_arithmetic")]
