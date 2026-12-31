@@ -184,8 +184,8 @@ const _: () = {
     const fn check(storage: Storage<()>, number: u8, ptr: NonNull<()>, len: usize) {
         let buffer = Buffer { storage };
         let start = std::ptr::from_ref(&buffer).cast::<u8>();
-        // SAFETY: every read is within `buffer`. `ptr` is dangling and does not refer to an
-        // allocation, which allows it to be read as an integer at compile time.
+        // SAFETY: every read is within `buffer`. `ptr` is dangling, and can therefore be
+        // read as an integer at compile time.
         unsafe {
             assert!(start.read() == number);
             let expected = std::ptr::from_ref(&ptr).cast::<usize>().read();
@@ -353,8 +353,8 @@ impl<T> Buffer<T> {
             "from_shared_column: pointer {:p} is not aligned to {} bytes",
             ptr, std::mem::align_of::<T>()
         );
-        // Empty shared buffers can have an unaligned pointer, for example those from
-        // `from_static(&[])`. Use an aligned empty buffer instead.
+        // Replace the pointer when an empty window is unaligned, as Rust requires an aligned
+        // pointer even for empty slices.
         if len == 0 && !ptr.is_aligned() {
             let owner = SharedBuffer::new();
             let ptr = NonNull::from(owner.as_slice()).cast();

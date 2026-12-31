@@ -1,7 +1,7 @@
 /*
  * Buffer layout integration tests
  *
- * Reads the values of Rust arrays in place through the C layout of `Buffer`.
+ * Reads the values of Rust arrays.
  *
  * Compiled to a static archive by build.rs.
  */
