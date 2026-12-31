@@ -16,7 +16,7 @@ typedef struct SharedBuffer {
     const void *vtable;
 } SharedBuffer;
 
-/* The pointer and length are in the same place for every type of storage. */
+/* The pointer and length are in the same position for every type of storage. */
 typedef struct Buffer {
     uint8_t storage;
     union {
@@ -27,7 +27,7 @@ typedef struct Buffer {
     };
 } Buffer;
 
-/* The null mask is left out, as it does not have a C layout. */
+/* The null mask is omitted, as it does not have a fixed C layout. */
 typedef struct IntegerArray {
     Buffer data;
 } IntegerArray;
