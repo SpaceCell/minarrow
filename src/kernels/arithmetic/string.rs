@@ -354,6 +354,10 @@ where
         offsets[out_idx + 1] = T::from(cursor).unwrap();
     }
 
+    // Trim the unused bytes of the new output buffer, as `total_bytes` is an upper bound
+    // for some operators.
+    data.truncate(cursor);
+
     // build & return
 
     Ok(StringArray {
@@ -1424,6 +1428,39 @@ mod tests {
         // Divide
         let div = super::apply_str_float(input_slice, nums, ArithmeticOperator::Divide).unwrap();
         assert_str(&div, &["foo", "bar|", "baz"], None);
+    }
+
+    /// The text buffer ends at the last offset, which is where `push_str` appends.
+    #[cfg(feature = "str_arithmetic")]
+    #[test]
+    fn str_float_push_str() {
+        use crate::{arr_str32, arr_str32_opt};
+        use ArithmeticOperator::{Add, Divide, Multiply, Subtract};
+
+        let matches = arr_str32!("a1.0b", "2x2").str().str32();
+        let no_matches = arr_str32!("ab", "xyz").str().str32();
+        let nulls = arr_str32_opt!(Some("a1.0b"), None::<&str>).str().str32();
+        let cases = [
+            (&matches, Add, Some("a1.0b1"), Some("2x22")),
+            (&matches, Subtract, Some("a.0b"), Some("x2")),
+            (&matches, Multiply, Some("a1.0b"), Some("2x22x2")),
+            (&matches, Divide, Some("a|.0b"), Some("|x|")),
+            (&no_matches, Add, Some("ab1"), Some("xyz2")),
+            (&no_matches, Subtract, Some("ab"), Some("xyz")),
+            (&no_matches, Multiply, Some("ab"), Some("xyzxyz")),
+            (&no_matches, Divide, Some("ab"), Some("xyz")),
+            (&nulls, Add, Some("a1.0b1"), None),
+            (&nulls, Subtract, Some("a.0b"), None),
+            (&nulls, Multiply, Some("a1.0b"), None),
+            (&nulls, Divide, Some("a|.0b"), None),
+        ];
+        for (input, op, first, second) in cases {
+            let mut out = apply_str_float((input, 0, 2), &[1.0f64, 2.0], op).unwrap();
+            assert_eq!((out.get_str(0), out.get_str(1)), (first, second), "{op:?}");
+            assert_eq!(out.data.len(), out.offsets[2] as usize, "{op:?} on {first:?}");
+            out.push_str("new");
+            assert_eq!(out.get_str(2), Some("new"), "{op:?} on {first:?}");
+        }
     }
 
     // Dictionary Kernels
