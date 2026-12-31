@@ -45,6 +45,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use rayon::iter::{IntoParallelRefIterator, IntoParallelRefMutIterator};
 
 use super::field_array::FieldArray;
+use ::vec64::CVec;
 #[cfg(feature = "views")]
 use crate::TableV;
 #[cfg(feature = "views")]
@@ -52,7 +53,7 @@ use crate::aliases::CubeV;
 use crate::enums::{error::MinarrowError, shape_dim::ShapeDim};
 use crate::ffi::arrow_dtype::ArrowType;
 use crate::traits::{concatenate::Concatenate, print::nested_text, shape::Shape};
-use crate::{CVec, Field, Table};
+use crate::{Field, Table};
 
 // Global counter for unnamed cube instances
 static UNNAMED_COUNTER: AtomicUsize = AtomicUsize::new(1);
@@ -110,7 +111,7 @@ impl Cube {
             name
         };
 
-        let mut tables = CVec::new();
+        let mut tables = Vec::new();
         let mut resolver = HashMap::new();
 
         if let Some(cols) = cols {
@@ -120,7 +121,7 @@ impl Cube {
         }
 
         let cube = Self {
-            tables,
+            tables: tables.into(),
             name,
             third_dim_index,
             resolver,
@@ -155,13 +156,13 @@ impl Cube {
     ///
     /// `index_by` specifies which column names form the third-dimension index,
     pub fn from_tables(tables: Vec<Table>, name: String, index_by: Option<Vec<String>>) -> Self {
-        let arc_tables: CVec<Arc<Table>> = tables.into_iter().map(Arc::new).collect();
+        let arc_tables: Vec<Arc<Table>> = tables.into_iter().map(Arc::new).collect();
         let mut resolver = HashMap::new();
         for (i, t) in arc_tables.iter().enumerate() {
             resolver.insert(t.name.clone(), i);
         }
         Self {
-            tables: arc_tables,
+            tables: arc_tables.into(),
             name,
             third_dim_index: index_by,
             resolver,
@@ -213,7 +214,7 @@ impl Cube {
 
         // The name each group resolves on is built once per group, from its
         // first row.
-        let mut tables = CVec::with_capacity(rows.len());
+        let mut tables = Vec::with_capacity(rows.len());
         let mut resolver: HashMap<String, usize> = HashMap::with_capacity(rows.len());
         for (at, group_rows) in rows.iter().enumerate() {
             let value = values
@@ -228,7 +229,7 @@ impl Cube {
         }
 
         Ok(Self {
-            tables,
+            tables: tables.into(),
             name: name.into(),
             third_dim_index: Some(vec![col.to_string()]),
             resolver,
@@ -240,7 +241,7 @@ impl Cube {
         let id = UNNAMED_COUNTER.fetch_add(1, Ordering::Relaxed);
         let name = format!("UnnamedCube{}", id);
         Self {
-            tables: CVec::new(),
+            tables: Vec::new().into(),
             name,
             third_dim_index: None,
             resolver: HashMap::new(),
@@ -379,8 +380,8 @@ impl Cube {
         &self.tables
     }
 
-    /// Returns a mutable reference to the list of tables.
-    pub fn tables_mut(&mut self) -> &mut CVec<Arc<Table>> {
+    /// Returns a mutable reference to all tables.
+    pub fn tables_mut(&mut self) -> &mut [Arc<Table>] {
         &mut self.tables
     }
 
@@ -552,7 +553,7 @@ impl Cube {
                 "slice window out of bounds for one or more tables"
             );
         }
-        let tables: CVec<Arc<Table>> = self
+        let tables: Vec<Arc<Table>> = self
             .tables
             .iter()
             .map(|t| Arc::new(t.slice_clone(offset, len)))
@@ -563,7 +564,7 @@ impl Cube {
         }
         let name = format!("{}[{}, {})", self.name, offset, offset + len);
         Cube {
-            tables,
+            tables: tables.into(),
             name,
             third_dim_index: self.third_dim_index.clone(),
             resolver,
@@ -800,7 +801,7 @@ impl crate::traits::selection::ColumnSelection for Cube {
         }
 
         // Build new Cube with only selected columns from each sub-table
-        let tables: CVec<Arc<Table>> = self
+        let tables: Vec<Arc<Table>> = self
             .tables
             .iter()
             .map(|t| {
@@ -817,7 +818,7 @@ impl crate::traits::selection::ColumnSelection for Cube {
             resolver.insert(t.name.clone(), i);
         }
         Cube {
-            tables,
+            tables: tables.into(),
             name: self.name.clone(),
             third_dim_index: self.third_dim_index.clone(),
             resolver,

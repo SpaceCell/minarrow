@@ -49,6 +49,7 @@
 use std::fmt::{self, Display, Formatter};
 use std::sync::Arc;
 
+use ::vec64::CVec;
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 #[cfg(feature = "arena")]
@@ -64,7 +65,7 @@ use crate::traits::shape::Shape;
 use crate::FieldArray;
 #[cfg(feature = "shared_dict")]
 use crate::ArrayV;
-use crate::{CVec, Field, Table, TableV};
+use crate::{Field, Table, TableV};
 
 /// # SuperTableView
 ///
@@ -94,10 +95,9 @@ impl SuperTableV {
     /// Builds a chunked view from table windows, in order.
     ///
     /// The length is the total number of rows in `slices`.
-    pub fn from_slices(slices: impl Into<CVec<TableV>>) -> Self {
-        let slices = slices.into();
+    pub fn from_slices(slices: Vec<TableV>) -> Self {
         let len = slices.iter().map(|slice| slice.len).sum();
-        SuperTableV { slices, len }
+        SuperTableV { slices: slices.into(), len }
     }
 
     #[inline]
@@ -131,7 +131,7 @@ impl SuperTableV {
     #[inline]
     pub fn slice(&self, mut offset: usize, mut len: usize) -> Self {
         assert!(offset + len <= self.len, "slice out of bounds");
-        let mut slices = CVec::new();
+        let mut slices = Vec::new();
         let requested_len = len;
         for slice in &self.slices {
             if offset >= slice.len {
@@ -147,7 +147,7 @@ impl SuperTableV {
             offset = 0;
         }
         SuperTableV {
-            slices: slices,
+            slices: slices.into(),
             len: requested_len,
         }
     }
@@ -369,7 +369,7 @@ impl From<SuperTable> for SuperTableV {
     fn from(super_table: SuperTable) -> Self {
         if super_table.is_empty() {
             return SuperTableV {
-                slices: CVec::new(),
+                slices: Vec::new().into(),
                 len: 0,
             };
         }
@@ -601,7 +601,7 @@ mod tests {
                 vec![(&plain, 0, 3), (&plain, 0, 2)],
                 vec![(&joined, 4, 8), (&nullable, 2, 5), (&joined, 12, 1)],
             ] {
-                let slices: Vec<TableV> = windows
+                let slices = windows
                     .iter()
                     .map(|&(table, offset, len)| TableV::from_table(table.clone(), offset, len))
                     .collect();

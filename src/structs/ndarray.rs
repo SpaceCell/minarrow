@@ -70,6 +70,7 @@ use std::fmt::{Display, Formatter};
 use std::ops::{Index, IndexMut, Range, RangeFrom, RangeFull, RangeTo};
 use std::sync::Arc;
 
+use ::vec64::CVec;
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 use crate::structs::buffer::Buffer;
@@ -78,9 +79,7 @@ use crate::traits::print::print_ndarray_body;
 use crate::traits::selection::{AxisSelection, DataSelector, RowSelection};
 use crate::traits::type_unions::Float;
 use crate::traits::{concatenate::Concatenate, shape::Shape};
-use crate::{
-    Array, ArrowType, Bitmask, CVec, Field, FieldArray, FloatArray, NumericArray, Table, Vec64,
-};
+use crate::{Array, ArrowType, Bitmask, Field, FieldArray, FloatArray, NumericArray, Table, Vec64};
 
 #[cfg(feature = "matrix")]
 use crate::structs::matrix::{Matrix, aligned_stride};
@@ -1006,7 +1005,7 @@ impl NdArray<f64> {
 /// Internal storage for shape and strides.
 ///
 /// Inline arrays for 1D-5D to avoid heap allocation; the `Dn` variant
-/// handles 6+ dimensions via `CVec`.
+/// handles 6+ dimensions.
 #[derive(Clone, PartialEq)]
 pub(crate) enum NdDims {
     D1 { shape: [usize; 1], strides: [usize; 1] },

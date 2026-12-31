@@ -63,6 +63,7 @@ use std::fmt::{Display, Formatter};
 use std::iter::FromIterator;
 use std::sync::Arc;
 
+use ::vec64::CVec;
 #[cfg(feature = "views")]
 use crate::ArrayV;
 #[cfg(feature = "views")]
@@ -75,7 +76,7 @@ use crate::structs::dictionary::CategoryManagerT;
 use crate::traits::byte_size::ByteSize;
 use crate::traits::consolidate::Consolidate;
 use crate::traits::{concatenate::Concatenate, print::nested_text, shape::Shape};
-use crate::{Array, CVec, Field, FieldArray};
+use crate::{Array, Field, FieldArray};
 
 /// Strategy for rechunking arrays and tables.
 ///
@@ -360,14 +361,14 @@ impl SuperArray {
             }
         }
 
-        let null_counts: CVec<usize> = chunks.iter().map(|fa| fa.null_count).collect();
+        let null_counts: Vec<usize> = chunks.iter().map(|fa| fa.null_count).collect();
         let arrays = chunks.into_iter().map(|fa| fa.array).collect();
 
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = Self {
             chunks: arrays,
             field: Some(field),
-            null_counts: Some(null_counts),
+            null_counts: Some(null_counts.into()),
             #[cfg(feature = "shared_dict")]
             category_manager: None,
         };
@@ -415,7 +416,7 @@ impl SuperArray {
         }
 
         let mut arrays = Vec::with_capacity(slices.len());
-        let mut null_counts = CVec::with_capacity(slices.len());
+        let mut null_counts = Vec::with_capacity(slices.len());
         for (i, view) in slices.iter().enumerate() {
             if view.array.arrow_type() != field.dtype {
                 return Err(MinarrowError::IncompatibleTypeError {
@@ -439,7 +440,7 @@ impl SuperArray {
         let mut sa = Self {
             chunks: arrays,
             field: Some(field),
-            null_counts: Some(null_counts),
+            null_counts: Some(null_counts.into()),
             #[cfg(feature = "shared_dict")]
             category_manager: None,
         };

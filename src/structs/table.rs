@@ -47,11 +47,6 @@ use super::field_array::FieldArray;
 #[cfg(all(feature = "views", feature = "select"))]
 use crate::ArrayV;
 use crate::Array;
-#[cfg(all(
-    feature = "views",
-    any(feature = "select", all(feature = "chunked", feature = "size"))
-))]
-use crate::CVec;
 use crate::Field;
 #[cfg(feature = "scalar_type")]
 use crate::Scalar;
@@ -519,14 +514,14 @@ impl Table {
         }
         let per_row = (self.est_bytes() / rows).max(1);
         let stride = (target_bytes / per_row).clamp(1, rows);
-        let mut slices = CVec::with_capacity(rows.div_ceil(stride));
+        let mut slices = Vec::with_capacity(rows.div_ceil(stride));
         let mut offset = 0;
         while offset < rows {
             let len = stride.min(rows - offset);
             slices.push(self.slice(offset, len));
             offset += stride;
         }
-        SuperTableV { slices, len: rows }
+        SuperTableV { slices: slices.into(), len: rows }
     }
 
     /// Gather the rows at the given indices into a new materialised Table.
@@ -1278,14 +1273,14 @@ impl ColumnSelection for Table {
     type ColumnOwned = FieldArray;
 
     fn c<S: FieldSelector>(&self, selection: S) -> TableV {
-        let all_fields: CVec<Arc<Field>> = self.cols.iter().map(|fa| fa.field.clone()).collect();
+        let all_fields: Vec<Arc<Field>> = self.cols.iter().map(|fa| fa.field.clone()).collect();
         let col_indices = selection.resolve_fields(&all_fields);
 
         // If selecting all columns in table order, create a full view without filtering
         if col_indices.iter().copied().eq(0..all_fields.len()) {
             return TableV {
                 name: self.name.clone(),
-                fields: all_fields,
+                fields: all_fields.into(),
                 cols: self
                     .cols
                     .iter()
@@ -1298,7 +1293,7 @@ impl ColumnSelection for Table {
         }
 
         // Create a view with only the selected columns
-        let selected_fields: CVec<Arc<Field>> = col_indices
+        let selected_fields: Vec<Arc<Field>> = col_indices
             .iter()
             .filter_map(|&i| self.cols.get(i).map(|fa| fa.field.clone()))
             .collect();
@@ -1309,7 +1304,7 @@ impl ColumnSelection for Table {
 
         TableV {
             name: self.name.clone(),
-            fields: selected_fields,
+            fields: selected_fields.into(),
             cols: selected_cols,
             offset: 0,
             len: self.n_rows,
