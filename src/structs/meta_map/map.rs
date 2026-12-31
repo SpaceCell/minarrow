@@ -666,7 +666,7 @@ mod tests {
         assert!(MetaMap::from(BTreeMap::new()).root.is_none());
         assert_eq!(map, MetaMap::new());
 
-        // An emptied map keeps its root node, but its clone does not allocate
+        // Removing the last entry keeps the root node, but cloning an empty map does not allocate
         map.insert("unit", "AUD");
         map.remove("unit");
         assert!(map.root.is_some());
