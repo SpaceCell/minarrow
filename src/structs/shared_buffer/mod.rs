@@ -101,7 +101,7 @@ const _: () = {
 impl SharedBuffer {
     /// Constructs a new, empty `SharedBuffer`
     pub const fn new() -> Self {
-        // Aligned to 64 bytes, as typed buffers require an aligned pointer when empty.
+        // Align to 64 bytes, as typed buffers require an aligned pointer even when empty.
         #[repr(align(64))]
         struct Empty([u8; 0]);
         const EMPTY: &Empty = &Empty([]);
