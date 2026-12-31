@@ -422,8 +422,7 @@ pub enum Dt {
     Interval(IntervalUnit) = 7,
 }
 
-// Check that the `Option` around the timezone adds no space, which allows
-// C programs to read `None` as a null pointer.
+// Compile-time check that `None` is stored as a null pointer, for the C-ABI compatible layout.
 #[cfg(feature = "datetime")]
 const _: () = assert!(size_of::<Option<Utf8>>() == size_of::<Utf8>());
 
