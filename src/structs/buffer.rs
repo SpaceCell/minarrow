@@ -127,7 +127,7 @@ use crate::traits::print::{MAX_PREVIEW, preview_len};
 /// - The Arrow specification confirms both are valid, with 64-byte being the optimal format for SIMD.
 ///
 /// ### Layout
-/// The layout is C-ABI compatible. The pointer and length are in the same position for
+/// The layout is C-ABI compatible, and pointer and length are in the same position for
 /// owned and shared buffers.
 #[repr(C)]
 pub struct Buffer<T> {
