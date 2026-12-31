@@ -410,6 +410,19 @@ impl ArrowType {
 /// The optional timezone on `Timestamp` is an Arrow timezone string, such as "UTC" or
 /// "America/New_York". Stored values remain UTC, and the timezone affects only
 /// interpretation and display.
+///
+/// Its text is stored in a C-ABI compatible form of `String`, which is internal to
+/// Minarrow. Use `.into()` to provide it from a `&str` or `String`, and `as_deref()` to
+/// read it as a `&str`:
+///
+/// ```rust
+/// use minarrow::{Dt, TimeUnit};
+///
+/// let dtype = Dt::Timestamp(TimeUnit::Seconds, Some("UTC".into()));
+/// if let Dt::Timestamp(_, timezone) = &dtype {
+///     assert_eq!(timezone.as_deref(), Some("UTC"));
+/// }
+/// ```
 #[cfg(feature = "datetime")]
 #[repr(C, u8)]
 #[derive(PartialEq, Eq, Hash, Clone, Debug)]

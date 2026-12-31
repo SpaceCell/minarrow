@@ -86,6 +86,27 @@ fn format_decimal_scalar(raw: i128, scale: i8) -> String {
 ///   These also downcast to that type, including for e.g., string operations.
 /// - There are also `try_<type>` methods that can be used to attempt it gracefully
 /// without the risk of panicking.
+///
+/// ## Text
+/// `String32` and `String64` store text in a C-ABI compatible form of `String`, which is
+/// internal to Minarrow. Use `&str` and `String` to work with it:
+///
+/// ```rust
+/// use minarrow::Scalar;
+///
+/// let scalar = Scalar::String32("price".into());
+///
+/// // Read the text as a `&str`
+/// if let Scalar::String32(text) = &scalar {
+///     let text: &str = text;
+///     assert_eq!(text, "price");
+/// }
+///
+/// // Take the text out as a `String`, without copying
+/// if let Scalar::String32(text) = scalar {
+///     assert_eq!(String::from(text), "price");
+/// }
+/// ```
 #[cfg(feature = "scalar_type")]
 #[repr(C, u8)]
 #[derive(Debug, Clone, Default)]
