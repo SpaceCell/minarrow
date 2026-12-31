@@ -419,3 +419,8 @@ harness = false
 [[bench]]
 name = "meta_map"
 harness = false
+
+[[bench]]
+name = "array_views"
+harness = false
+required-features = ["views"]
