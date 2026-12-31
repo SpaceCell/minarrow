@@ -1337,8 +1337,7 @@ macro_rules! impl_simd_eq_mask {
             use vec64::Vec64;
             let n = data.len();
             let n_bytes = (n + 7) / 8;
-            let mut bytes = Vec64::<u8>::with_capacity(n_bytes);
-            bytes.resize(n_bytes, 0);
+            let mut bytes = Vec64::<u8>::zeros(n_bytes);
 
             let mask_vec = Simd::<$t, $lanes>::splat(field_mask);
             let target_vec = Simd::<$t, $lanes>::splat(target);
@@ -1605,4 +1604,23 @@ mod tests {
     simd_bitmask_suite!(simd_bitmask_w16, W16);
     simd_bitmask_suite!(simd_bitmask_w32, W32);
     simd_bitmask_suite!(simd_bitmask_w64, W64);
+
+    #[test]
+    fn simd_eq_mask_matches_scalar_comparison() {
+        // Lengths cover an empty input, a tail without a full batch, and full batches with a tail.
+        for n in [0usize, 5, 64, 203] {
+            let expected: Vec<bool> = (0..n).map(|i| i % 7 == 3).collect();
+            let expected = Bitmask::from_bools(&expected);
+
+            let v8: Vec<u8> = (0..n).map(|i| (i % 7) as u8 | 0xF0).collect();
+            let v16: Vec<u16> = (0..n).map(|i| (i % 7) as u16 | 0xF0).collect();
+            let v32: Vec<u32> = (0..n).map(|i| (i % 7) as u32 | 0xF0).collect();
+            let v64: Vec<u64> = (0..n).map(|i| (i % 7) as u64 | 0xF0).collect();
+
+            assert_eq!(simd_eq_mask_u8(&v8, 0x0F, 3), expected, "u8, len {n}");
+            assert_eq!(simd_eq_mask_u16(&v16, 0x0F, 3), expected, "u16, len {n}");
+            assert_eq!(simd_eq_mask_u32(&v32, 0x0F, 3), expected, "u32, len {n}");
+            assert_eq!(simd_eq_mask_u64(&v64, 0x0F, 3), expected, "u64, len {n}");
+        }
+    }
 }

@@ -128,8 +128,7 @@ impl<T: Float> NdArray<T> {
     pub fn new(shape: &[usize]) -> Self {
         let dims = NdDims::from_shape(shape);
         let total = buffer_len(dims.shape(), dims.strides());
-        let mut v = Vec64::with_capacity(total);
-        v.resize(total, T::default());
+        let v = Vec64::<T>::zeros(total);
         NdArray { data: Arc::new(Buffer::from_vec64(v)), dims, name: None }
     }
 
@@ -1400,8 +1399,7 @@ impl<T: Float> Concatenate for NdArray<T> {
             let new_dims = NdDims::from_shape(&new_shape);
             let new_stride = new_dims.strides()[1];
             let total = buffer_len(&new_shape, new_dims.strides());
-            let mut buf = Vec64::with_capacity(total);
-            buf.resize(total, T::default());
+            let mut buf = Vec64::<T>::zeros(total);
             let dst = buf.as_mut_slice();
             for c in 0..s1[1] {
                 let dst_start = c * new_stride;
@@ -1423,8 +1421,7 @@ impl<T: Float> Concatenate for NdArray<T> {
         let n_runs: usize = s1[1..].iter().product();
         let new_dims = NdDims::from_shape(&new_shape);
         let total = buffer_len(&new_shape, new_dims.strides());
-        let mut buf = Vec64::with_capacity(total);
-        buf.resize(total, T::default());
+        let mut buf = Vec64::<T>::zeros(total);
         let dst = buf.as_mut_slice();
         let mut it_a = (&self).into_iter();
         let mut it_b = (&other).into_iter();
@@ -1881,8 +1878,7 @@ impl<T: Float> From<&[Vec<T>]> for NdArray<T> {
         let dims = NdDims::from_shape(&shape);
         let stride = dims.strides()[1];
         let total = buffer_len(&shape, dims.strides());
-        let mut buf = Vec64::with_capacity(total);
-        buf.resize(total, T::default());
+        let mut buf = Vec64::<T>::zeros(total);
         for (c, col) in columns.iter().enumerate() {
             let start = c * stride;
             buf.as_mut_slice()[start..start + n_rows].copy_from_slice(col);
@@ -1906,8 +1902,7 @@ impl<T: Float> From<&[FloatArray<T>]> for NdArray<T> {
         let dims = NdDims::from_shape(&shape);
         let stride = dims.strides()[1];
         let total = buffer_len(&shape, dims.strides());
-        let mut buf = Vec64::with_capacity(total);
-        buf.resize(total, T::default());
+        let mut buf = Vec64::<T>::zeros(total);
         for (c, col) in columns.iter().enumerate() {
             let start = c * stride;
             buf.as_mut_slice()[start..start + n_rows].copy_from_slice(col.data.as_slice());
@@ -1947,8 +1942,7 @@ impl TryFrom<&Table> for NdArray<f64> {
         let dims = NdDims::from_shape(&shape);
         let stride = dims.strides()[1];
         let total = buffer_len(&shape, dims.strides());
-        let mut buf = Vec64::with_capacity(total);
-        buf.resize(total, 0.0);
+        let mut buf = Vec64::<f64>::zeros(total);
 
         for (col_idx, fa) in table.cols.iter().enumerate() {
             let numeric = fa.array.try_num().map_err(|_| MinarrowError::TypeError {
