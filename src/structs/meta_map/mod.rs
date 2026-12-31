@@ -57,7 +57,7 @@
 //!   `Option<Root>`. `NodeRef::from_raw_parts`, `Root::into_raw_parts` and the
 //!   `root_node`, `root_node_mut`, `take_root` and `set_root` methods convert between
 //!   the two. Code that adds or removes a tree level takes the root out of the map and
-//!   stores it again afterwards.
+//!   stores it again afterwards. `clear` also resets the height.
 //! - `Send` and `Sync` are implemented for the map, as its root field is now a pointer.
 //!
 //! *Types*
@@ -77,8 +77,8 @@
 //!
 //! *Removed*
 //! - `BTreeSet`.
-//! - Methods that metadata does not use, which leaves `new`, `get`, `insert`, `remove`,
-//!   `iter`, `len` and `is_empty`. The entry types are private.
+//! - Methods that metadata does not use, which leaves `new`, `clear`, `get`, `insert`,
+//!   `remove`, `iter`, `len` and `is_empty`. The entry types are private.
 //! - Code that only those methods used: `append.rs`, `merge_iter.rs`, `split.rs`,
 //!   `set_val.rs`, `dedup_sorted_iter.rs`, range and bound searches, cursors, mutable
 //!   and reverse iteration, and the repair of whole tree borders.

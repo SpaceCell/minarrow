@@ -83,6 +83,25 @@ fn drop_and_clone_free_all() {
 }
 
 #[test]
+fn clear_frees_all() {
+    for n in [1, 12, 100, 2_000] {
+        let mut map = MetaMap::new();
+        let before = LIVE_BYTES.get();
+        for _ in 0..2 {
+            for i in 0..n {
+                map.insert(format!("key_{i:05}"), format!("value_{i}"));
+            }
+            assert!(LIVE_BYTES.get() > before);
+
+            // Everything is freed by `clear`, before the map itself is dropped.
+            map.clear();
+            assert_eq!(LIVE_BYTES.get(), before);
+        }
+        assert!(map.is_empty());
+    }
+}
+
+#[test]
 fn removal_and_replacement_free_all() {
     for step in [1, 7, 997] {
         assert_frees_all(|| {

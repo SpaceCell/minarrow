@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::hash::{Hash, Hasher};
 use std::iter::FusedIterator;
-use std::mem::{ManuallyDrop, forget, offset_of};
+use std::mem::{ManuallyDrop, forget, offset_of, replace};
 use std::ptr::{self, NonNull};
 
 use crate::Utf8;
@@ -113,6 +113,15 @@ impl MetaMap {
     #[must_use]
     pub const fn new() -> MetaMap {
         MetaMap { root: None, height: 0, length: 0 }
+    }
+
+    /// Clears the map, removing all elements.
+    pub fn clear(&mut self) {
+        drop(MetaMap {
+            root: self.root.take(),
+            height: replace(&mut self.height, 0),
+            length: replace(&mut self.length, 0),
+        });
     }
 
     /// Returns the value corresponding to the key.
@@ -661,6 +670,30 @@ mod tests {
         assert!(map.root.is_some());
         assert!(map.clone().root.is_none());
         assert_eq!(map, MetaMap::new());
+    }
+
+    #[test]
+    fn test_meta_map_clear() {
+        let mut map = MetaMap::new();
+        map.clear();
+        assert!(map.root.is_none());
+
+        for n in [1, 12, 1_000] {
+            let mut map = ascending(n);
+            map.clear();
+            map.check();
+            assert!(map.root.is_none());
+            assert_eq!((map.height, map.len()), (0, 0));
+            assert_eq!(map, MetaMap::new());
+            assert_eq!(map.get(&key(0)), None);
+
+            // Usable again once cleared
+            for i in 0..n {
+                assert_eq!(map.insert(key(i), i.to_string()), None);
+            }
+            map.check();
+            assert_eq!(map, ascending(n));
+        }
     }
 
     #[test]
