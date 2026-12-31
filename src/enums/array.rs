@@ -2854,7 +2854,7 @@ impl Array {
                 #[cfg(feature = "decimal")]
                 NumericArray::Decimal64(a) => Some(Scalar::Decimal64(a.data[idx], a.precision, a.scale)),
                 #[cfg(feature = "decimal")]
-                NumericArray::Decimal128(a) => Some(Scalar::Decimal128(Box::new(a.data[idx]), a.precision, a.scale)),
+                NumericArray::Decimal128(a) => Some(Scalar::Decimal128(a.data[idx].into(), a.precision, a.scale)),
                 NumericArray::Null => Some(Scalar::Null),
             },
             Array::TextArray(text) => match text {
@@ -3368,9 +3368,9 @@ impl Array {
                 let strs: Vec<String> = scalars
                     .iter()
                     .map(|s| match s {
-                        Scalar::String32(v) => v.as_str().to_string(),
+                        Scalar::String32(v) => v.clone(),
                         #[cfg(feature = "large_string")]
-                        Scalar::String64(v) => v.as_str().to_string(),
+                        Scalar::String64(v) => v.clone(),
                         Scalar::Null => String::new(),
                         _ => String::new(),
                     })
@@ -3394,7 +3394,7 @@ impl Array {
                 let strs: Vec<String> = scalars
                     .iter()
                     .map(|s| match s {
-                        Scalar::String64(v) | Scalar::String32(v) => v.as_str().to_string(),
+                        Scalar::String64(v) | Scalar::String32(v) => v.clone(),
                         Scalar::Null => String::new(),
                         _ => String::new(),
                     })
@@ -3599,7 +3599,7 @@ impl Array {
                 let mut mask = Bitmask::new_set_all(scalars.len(), true);
                 for (i, s) in scalars.iter().enumerate() {
                     match s {
-                        Scalar::Decimal128(v, _, _) => data.push(**v),
+                        Scalar::Decimal128(v, _, _) => data.push(v.get()),
                         Scalar::Null => {
                             data.push(0);
                             mask.set(i, false);
@@ -7923,7 +7923,7 @@ mod arr_macro_extensions_tests {
         #[cfg(feature = "scalar_type")]
         #[test]
         fn scalar_decimal_zero_scale() {
-            let s = crate::Scalar::Decimal128(Box::new(42), 38, 0);
+            let s = crate::Scalar::Decimal128(42.into(), 38, 0);
             assert_eq!(format!("{}", s), "42");
         }
 

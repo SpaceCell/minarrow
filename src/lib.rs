@@ -213,6 +213,8 @@ pub mod structs {
     pub mod dictionary;
     pub mod field;
     pub mod field_array;
+    #[cfg(feature = "decimal")]
+    pub mod int128;
     #[cfg(feature = "matrix")]
     pub mod matrix;
     #[cfg(feature = "ndarray")]
@@ -327,6 +329,8 @@ pub use structs::cube::Cube;
 pub use structs::dictionary::Dictionary;
 pub use structs::field::Field;
 pub use structs::field_array::{FieldArray, field_array};
+#[cfg(feature = "decimal")]
+pub use structs::int128::I128;
 #[cfg(feature = "matrix")]
 pub use structs::matrix::Matrix;
 #[cfg(feature = "ndarray")]

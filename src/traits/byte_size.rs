@@ -879,7 +879,7 @@ impl ByteSize for SuperTable {
 // Scalar Implementation
 
 #[cfg(feature = "scalar_type")]
-use crate::{Scalar, Utf8};
+use crate::Scalar;
 
 /// ByteSize for Scalar (when scalar_type feature is enabled)
 #[cfg(feature = "scalar_type")]
@@ -887,13 +887,11 @@ impl ByteSize for Scalar {
     #[inline]
     fn est_bytes(&self) -> usize {
         // Scalars are stack-allocated, minimal heap usage
-        // Only String32/String64/Decimal128 use heap, as they are too large to store inline
+        // Only String32/String64 use heap
         match self {
-            Scalar::String32(s) => size_of::<Utf8>() + s.capacity(),
+            Scalar::String32(s) => s.capacity(),
             #[cfg(feature = "large_string")]
-            Scalar::String64(s) => size_of::<Utf8>() + s.capacity(),
-            #[cfg(feature = "decimal")]
-            Scalar::Decimal128(_, _, _) => size_of::<i128>(),
+            Scalar::String64(s) => s.capacity(),
             _ => 0, // Other scalars are inline
         }
     }
@@ -1109,18 +1107,18 @@ mod tests {
 
     #[cfg(feature = "scalar_type")]
     #[test]
-    fn scalar_est_bytes_counts_boxed_values() {
+    fn scalar_est_bytes_counts_text_capacity() {
         assert_eq!(Scalar::Int64(7).est_bytes(), 0);
-        assert_eq!(Scalar::String32("abc".into()).est_bytes(), 24 + 3);
+        assert_eq!(Scalar::String32("abc".into()).est_bytes(), 3);
         #[cfg(feature = "large_string")]
-        assert_eq!(Scalar::String64("abc".into()).est_bytes(), 24 + 3);
+        assert_eq!(Scalar::String64("abc".into()).est_bytes(), 3);
         #[cfg(feature = "decimal")]
-        assert_eq!(Scalar::Decimal128(Box::new(1), 38, 0).est_bytes(), 16);
+        assert_eq!(Scalar::Decimal128(1.into(), 38, 0).est_bytes(), 0);
 
         // Spare capacity is still memory in use, and needs to show up in the estimate.
         let mut text = String::with_capacity(64);
         text.push_str("abc");
         let cap = text.capacity();
-        assert_eq!(Scalar::String32(text.into()).est_bytes(), 24 + cap);
+        assert_eq!(Scalar::String32(text.into()).est_bytes(), cap);
     }
 }

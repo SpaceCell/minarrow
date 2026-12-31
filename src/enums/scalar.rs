@@ -38,6 +38,8 @@ use crate::IntervalUnit;
 use crate::{
     Array, ArrowType, Bitmask, BooleanArray, FloatArray, IntegerArray, MaskedArray, StringArray, Utf8,
 };
+#[cfg(all(feature = "scalar_type", feature = "decimal"))]
+use crate::I128;
 
 /// Scale-aware formatting for decimal scalar values.
 #[cfg(all(feature = "scalar_type", feature = "decimal"))]
@@ -112,11 +114,11 @@ pub enum Scalar {
     #[cfg(feature = "decimal")]
     Decimal64(i64, u8, i8) = 13,
     #[cfg(feature = "decimal")]
-    Decimal128(Box<i128>, u8, i8) = 14,
+    Decimal128(I128, u8, i8) = 14,
     // String strings
-    String32(Box<Utf8>) = 15,
+    String32(Utf8) = 15,
     #[cfg(feature = "large_string")]
-    String64(Box<Utf8>) = 16,
+    String64(Utf8) = 16,
     #[cfg(feature = "datetime")]
     Datetime32(i32) = 17,
     #[cfg(feature = "datetime")]
@@ -124,6 +126,11 @@ pub enum Scalar {
     #[cfg(feature = "datetime")]
     Interval = 19,
 }
+
+// Scalars are often stored in bulk, for example as group keys. This check catches any
+// variant that would make every one of them larger.
+#[cfg(all(feature = "scalar_type", target_pointer_width = "64"))]
+const _: () = assert!(size_of::<Scalar>() == 32);
 
 #[cfg(feature = "scalar_type")]
 impl Display for Scalar {
@@ -150,7 +157,7 @@ impl Display for Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, scale) => write!(f, "{}", format_decimal_scalar(*v as i128, *scale)),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, scale) => write!(f, "{}", format_decimal_scalar(**v, *scale)),
+            Scalar::Decimal128(v, _, scale) => write!(f, "{}", format_decimal_scalar(v.get(), *scale)),
             Scalar::String32(v) => f.write_str(v),
             #[cfg(feature = "large_string")]
             Scalar::String64(v) => f.write_str(v),
@@ -193,7 +200,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => *v != 0,
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => **v != 0,
+            Scalar::Decimal128(v, _, _) => v.get() != 0,
             Scalar::Null => panic!("Cannot convert Null to bool"),
             Scalar::String32(s) => {
                 let s = s.trim();
@@ -264,7 +271,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => i8::try_from(*v).expect("Decimal64 out of range for i8"),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => i8::try_from(**v).expect("Decimal128 out of range for i8"),
+            Scalar::Decimal128(v, _, _) => i8::try_from(v.get()).expect("Decimal128 out of range for i8"),
             Scalar::Null => panic!("Cannot convert Null to i8"),
             Scalar::String32(s) => s.parse::<i8>().expect("Cannot parse string as i8"),
             #[cfg(feature = "large_string")]
@@ -308,7 +315,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => i16::try_from(*v).expect("Decimal64 out of range for i16"),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => i16::try_from(**v).expect("Decimal128 out of range for i16"),
+            Scalar::Decimal128(v, _, _) => i16::try_from(v.get()).expect("Decimal128 out of range for i16"),
             Scalar::Null => panic!("Cannot convert Null to i16"),
             Scalar::String32(s) => s.parse::<i16>().expect("Cannot parse string as i16"),
             #[cfg(feature = "large_string")]
@@ -355,7 +362,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => i32::try_from(*v).expect("Decimal64 out of range for i32"),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => i32::try_from(**v).expect("Decimal128 out of range for i32"),
+            Scalar::Decimal128(v, _, _) => i32::try_from(v.get()).expect("Decimal128 out of range for i32"),
             Scalar::Null => panic!("Cannot convert Null to i32"),
             Scalar::String32(s) => s.parse::<i32>().expect("Cannot parse string as i32"),
             #[cfg(feature = "large_string")]
@@ -408,7 +415,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => *v,
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => i64::try_from(**v).expect("Decimal128 out of range for i64"),
+            Scalar::Decimal128(v, _, _) => i64::try_from(v.get()).expect("Decimal128 out of range for i64"),
             Scalar::Null => panic!("Cannot convert Null to i64"),
             Scalar::String32(s) => s.parse::<i64>().expect("Cannot parse string as i64"),
             #[cfg(feature = "large_string")]
@@ -455,7 +462,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => u8::try_from(*v).expect("Decimal64 out of range for u8"),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => u8::try_from(**v).expect("Decimal128 out of range for u8"),
+            Scalar::Decimal128(v, _, _) => u8::try_from(v.get()).expect("Decimal128 out of range for u8"),
             Scalar::Null => panic!("Cannot convert Null to u8"),
             Scalar::String32(s) => s.parse::<u8>().expect("Cannot parse string as u8"),
             #[cfg(feature = "large_string")]
@@ -502,7 +509,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => u16::try_from(*v).expect("Decimal64 out of range for u16"),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => u16::try_from(**v).expect("Decimal128 out of range for u16"),
+            Scalar::Decimal128(v, _, _) => u16::try_from(v.get()).expect("Decimal128 out of range for u16"),
             Scalar::Null => panic!("Cannot convert Null to u16"),
             Scalar::String32(s) => s.parse::<u16>().expect("Cannot parse string as u16"),
             #[cfg(feature = "large_string")]
@@ -549,7 +556,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => u32::try_from(*v).expect("Decimal64 out of range for u32"),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => u32::try_from(**v).expect("Decimal128 out of range for u32"),
+            Scalar::Decimal128(v, _, _) => u32::try_from(v.get()).expect("Decimal128 out of range for u32"),
             Scalar::Null => panic!("Cannot convert Null to u32"),
             Scalar::String32(s) => s.parse::<u32>().expect("Cannot parse string as u32"),
             #[cfg(feature = "large_string")]
@@ -636,7 +643,7 @@ impl Scalar {
                 if *v >= 0 { *v as u64 } else { panic!("Decimal64 out of range for u64") }
             },
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => u64::try_from(**v).expect("Decimal128 out of range for u64"),
+            Scalar::Decimal128(v, _, _) => u64::try_from(v.get()).expect("Decimal128 out of range for u64"),
             Scalar::Null => panic!("Cannot convert Null to u64"),
             Scalar::String32(s) => s.parse::<u64>().expect("Cannot parse string as u64"),
             #[cfg(feature = "large_string")]
@@ -683,7 +690,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, s) => *v as f32 / 10f32.powi(*s as i32),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, s) => **v as f32 / 10f32.powi(*s as i32),
+            Scalar::Decimal128(v, _, s) => v.get() as f32 / 10f32.powi(*s as i32),
             Scalar::Boolean(v) => {
                 if *v {
                     1.0
@@ -730,7 +737,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, s) => *v as f64 / 10f64.powi(*s as i32),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, s) => **v as f64 / 10f64.powi(*s as i32),
+            Scalar::Decimal128(v, _, s) => v.get() as f64 / 10f64.powi(*s as i32),
             Scalar::Boolean(v) => {
                 if *v {
                     1.0
@@ -758,9 +765,9 @@ impl Scalar {
     #[inline]
     pub fn str(&self) -> String {
         match self {
-            Scalar::String32(s) => s.as_str().to_string(),
+            Scalar::String32(s) => s.clone(),
             #[cfg(feature = "large_string")]
-            Scalar::String64(s) => s.as_str().to_string(),
+            Scalar::String64(s) => s.clone(),
             Scalar::Boolean(v) => v.to_string(),
             #[cfg(feature = "extended_numeric_types")]
             Scalar::Int8(v) => v.to_string(),
@@ -781,7 +788,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, s) => format_decimal_scalar(*v as i128, *s),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, s) => format_decimal_scalar(**v, *s),
+            Scalar::Decimal128(v, _, s) => format_decimal_scalar(v.get(), *s),
             Scalar::Null => panic!("Cannot convert Null to String"),
             #[cfg(feature = "datetime")]
             Scalar::Datetime32(v) => v.to_string(),
@@ -986,7 +993,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => Some(*v != 0),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => Some(**v != 0),
+            Scalar::Decimal128(v, _, _) => Some(v.get() != 0),
             Scalar::Null => None,
             Scalar::String32(s) => {
                 let s = s.trim();
@@ -1054,7 +1061,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => i8::try_from(*v).ok(),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => i8::try_from(**v).ok(),
+            Scalar::Decimal128(v, _, _) => i8::try_from(v.get()).ok(),
             Scalar::Null => None,
             Scalar::String32(s) => s.parse::<i8>().ok(),
             #[cfg(feature = "large_string")]
@@ -1089,7 +1096,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => i16::try_from(*v).ok(),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => i16::try_from(**v).ok(),
+            Scalar::Decimal128(v, _, _) => i16::try_from(v.get()).ok(),
             Scalar::Null => None,
             Scalar::String32(s) => s.parse::<i16>().ok(),
             #[cfg(feature = "large_string")]
@@ -1127,7 +1134,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => i32::try_from(*v).ok(),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => i32::try_from(**v).ok(),
+            Scalar::Decimal128(v, _, _) => i32::try_from(v.get()).ok(),
             Scalar::Null => None,
             Scalar::String32(s) => s.parse::<i32>().ok(),
             #[cfg(feature = "large_string")]
@@ -1171,7 +1178,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => Some(*v),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => i64::try_from(**v).ok(),
+            Scalar::Decimal128(v, _, _) => i64::try_from(v.get()).ok(),
             Scalar::Null => None,
             Scalar::String32(s) => s.parse::<i64>().ok(),
             #[cfg(feature = "large_string")]
@@ -1209,7 +1216,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => u8::try_from(*v).ok(),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => u8::try_from(**v).ok(),
+            Scalar::Decimal128(v, _, _) => u8::try_from(v.get()).ok(),
             Scalar::Null => None,
             Scalar::String32(s) => s.parse::<u8>().ok(),
             #[cfg(feature = "large_string")]
@@ -1247,7 +1254,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => u16::try_from(*v).ok(),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => u16::try_from(**v).ok(),
+            Scalar::Decimal128(v, _, _) => u16::try_from(v.get()).ok(),
             Scalar::Null => None,
             Scalar::String32(s) => s.parse::<u16>().ok(),
             #[cfg(feature = "large_string")]
@@ -1285,7 +1292,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => u32::try_from(*v).ok(),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => u32::try_from(**v).ok(),
+            Scalar::Decimal128(v, _, _) => u32::try_from(v.get()).ok(),
             Scalar::Null => None,
             Scalar::String32(s) => s.parse::<u32>().ok(),
             #[cfg(feature = "large_string")]
@@ -1359,7 +1366,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, _) => if *v >= 0 { Some(*v as u64) } else { None },
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, _) => u64::try_from(**v).ok(),
+            Scalar::Decimal128(v, _, _) => u64::try_from(v.get()).ok(),
             Scalar::Null => None,
             Scalar::String32(s) => s.parse::<u64>().ok(),
             #[cfg(feature = "large_string")]
@@ -1409,7 +1416,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, s) => Some(*v as f32 / 10f32.powi(*s as i32)),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, s) => Some(**v as f32 / 10f32.powi(*s as i32)),
+            Scalar::Decimal128(v, _, s) => Some(v.get() as f32 / 10f32.powi(*s as i32)),
             Scalar::Boolean(v) => Some(if *v { 1.0 } else { 0.0 }),
             Scalar::Null => None,
             Scalar::String32(s) => s.parse::<f32>().ok(),
@@ -1447,7 +1454,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, s) => Some(*v as f64 / 10f64.powi(*s as i32)),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, s) => Some(**v as f64 / 10f64.powi(*s as i32)),
+            Scalar::Decimal128(v, _, s) => Some(v.get() as f64 / 10f64.powi(*s as i32)),
             Scalar::Boolean(v) => Some(if *v { 1.0 } else { 0.0 }),
             Scalar::Null => None,
             Scalar::String32(s) => s.parse::<f64>().ok(),
@@ -1466,9 +1473,9 @@ impl Scalar {
     #[inline]
     pub fn try_str(&self) -> Option<String> {
         match self {
-            Scalar::String32(s) => Some(s.as_str().to_string()),
+            Scalar::String32(s) => Some(s.clone()),
             #[cfg(feature = "large_string")]
-            Scalar::String64(s) => Some(s.as_str().to_string()),
+            Scalar::String64(s) => Some(s.clone()),
             Scalar::Boolean(v) => Some(v.to_string()),
             #[cfg(feature = "extended_numeric_types")]
             Scalar::Int8(v) => Some(v.to_string()),
@@ -1489,7 +1496,7 @@ impl Scalar {
             #[cfg(feature = "decimal")]
             Scalar::Decimal64(v, _, s) => Some(format_decimal_scalar(*v as i128, *s)),
             #[cfg(feature = "decimal")]
-            Scalar::Decimal128(v, _, s) => Some(format_decimal_scalar(**v, *s)),
+            Scalar::Decimal128(v, _, s) => Some(format_decimal_scalar(v.get(), *s)),
             Scalar::Null => None,
             #[cfg(feature = "datetime")]
             Scalar::Datetime32(v) => Some(v.to_string()),
@@ -1796,7 +1803,7 @@ impl Scalar {
             Scalar::Decimal128(v, p, s) => {
                 let mut arr = crate::DecimalArray::<i128>::with_capacity(len, false, p, s);
                 for _ in 0..len {
-                    arr.push(*v);
+                    arr.push(v.get());
                 }
                 Array::NumericArray(crate::NumericArray::Decimal128(std::sync::Arc::new(arr)))
             }
@@ -2067,9 +2074,9 @@ impl Add for Scalar {
             #[cfg(feature = "decimal")]
             (a, Decimal64(b, _, s)) => Float64(a.f64() + b as f64 / 10f64.powi(s as i32)),
             #[cfg(feature = "decimal")]
-            (Decimal128(a, _, s), b) => Float64(*a as f64 / 10f64.powi(s as i32) + b.f64()),
+            (Decimal128(a, _, s), b) => Float64(a.get() as f64 / 10f64.powi(s as i32) + b.f64()),
             #[cfg(feature = "decimal")]
-            (a, Decimal128(b, _, s)) => Float64(a.f64() + *b as f64 / 10f64.powi(s as i32)),
+            (a, Decimal128(b, _, s)) => Float64(a.f64() + b.get() as f64 / 10f64.powi(s as i32)),
 
             // Float promotion
             (Float64(a), b) => Float64(a + b.f64()),
@@ -2098,12 +2105,12 @@ impl Add for Scalar {
             (a, Boolean(b)) => Int32(a.i32() + if b { 1 } else { 0 }),
 
             // String concatenation
-            (String32(a), String32(b)) => String32((String::from(*a) + &b).into()),
+            (String32(a), String32(b)) => String32((String::from(a) + &b).into()),
             #[cfg(feature = "large_string")]
-            (String64(a), String64(b)) => String64((String::from(*a) + &b).into()),
+            (String64(a), String64(b)) => String64((String::from(a) + &b).into()),
 
             // String + number coercion
-            (String32(a), b) => String32((String::from(*a) + &b.str()).into()),
+            (String32(a), b) => String32((String::from(a) + &b.str()).into()),
             (a, String32(b)) => String32((a.str() + &b).into()),
 
             // Datetime as arithmetic (int-based)
@@ -2163,9 +2170,9 @@ impl Sub for Scalar {
             #[cfg(feature = "decimal")]
             (a, Decimal64(b, _, s)) => Float64(a.f64() - b as f64 / 10f64.powi(s as i32)),
             #[cfg(feature = "decimal")]
-            (Decimal128(a, _, s), b) => Float64(*a as f64 / 10f64.powi(s as i32) - b.f64()),
+            (Decimal128(a, _, s), b) => Float64(a.get() as f64 / 10f64.powi(s as i32) - b.f64()),
             #[cfg(feature = "decimal")]
-            (a, Decimal128(b, _, s)) => Float64(a.f64() - *b as f64 / 10f64.powi(s as i32)),
+            (a, Decimal128(b, _, s)) => Float64(a.f64() - b.get() as f64 / 10f64.powi(s as i32)),
 
             (Float64(a), b) => Float64(a - b.f64()),
             (a, Float64(b)) => Float64(a.f64() - b),
@@ -2247,9 +2254,9 @@ impl Mul for Scalar {
             #[cfg(feature = "decimal")]
             (a, Decimal64(b, _, s)) => Float64(a.f64() * (b as f64 / 10f64.powi(s as i32))),
             #[cfg(feature = "decimal")]
-            (Decimal128(a, _, s), b) => Float64(*a as f64 / 10f64.powi(s as i32) * b.f64()),
+            (Decimal128(a, _, s), b) => Float64(a.get() as f64 / 10f64.powi(s as i32) * b.f64()),
             #[cfg(feature = "decimal")]
-            (a, Decimal128(b, _, s)) => Float64(a.f64() * (*b as f64 / 10f64.powi(s as i32))),
+            (a, Decimal128(b, _, s)) => Float64(a.f64() * (b.get() as f64 / 10f64.powi(s as i32))),
 
             (Float64(a), b) => Float64(a * b.f64()),
             (a, Float64(b)) => Float64(a.f64() * b),
@@ -2358,9 +2365,9 @@ impl Pow<Scalar> for Scalar {
             #[cfg(feature = "decimal")]
             (a, Decimal64(b, _, s)) => Float64(a.f64().powf(b as f64 / 10f64.powi(s as i32))),
             #[cfg(feature = "decimal")]
-            (Decimal128(a, _, s), b) => Float64((*a as f64 / 10f64.powi(s as i32)).powf(b.f64())),
+            (Decimal128(a, _, s), b) => Float64((a.get() as f64 / 10f64.powi(s as i32)).powf(b.f64())),
             #[cfg(feature = "decimal")]
-            (a, Decimal128(b, _, s)) => Float64(a.f64().powf(*b as f64 / 10f64.powi(s as i32))),
+            (a, Decimal128(b, _, s)) => Float64(a.f64().powf(b.get() as f64 / 10f64.powi(s as i32))),
 
             #[cfg(feature = "datetime")]
             (Interval, _) => panic!("Cannot exponentiate Interval"),
@@ -2550,7 +2557,7 @@ mod tests {
             assert_eq!(Scalar::Decimal32(1, 9, 2).arrow_type(), ArrowType::Decimal32(9, 2));
             assert_eq!(Scalar::Decimal64(1, 18, 4).arrow_type(), ArrowType::Decimal64(18, 4));
             assert_eq!(
-                Scalar::Decimal128(Box::new(1), 38, 10).arrow_type(),
+                Scalar::Decimal128(1.into(), 38, 10).arrow_type(),
                 ArrowType::Decimal128(38, 10)
             );
         }
@@ -3460,7 +3467,7 @@ mod tests {
         {
             assert_eq!(number(&Scalar::Decimal32(1, 9, 2)), 12);
             assert_eq!(number(&Scalar::Decimal64(1, 18, 2)), 13);
-            assert_eq!(number(&Scalar::Decimal128(Box::new(1), 38, 2)), 14);
+            assert_eq!(number(&Scalar::Decimal128(1.into(), 38, 2)), 14);
         }
         assert_eq!(number(&Scalar::String32("a".into())), 15);
         #[cfg(feature = "large_string")]
@@ -3476,8 +3483,8 @@ mod tests {
 
     #[cfg(feature = "decimal")]
     #[test]
-    fn test_decimal128_scalar_reads_through_the_box() {
-        let scalar = Scalar::Decimal128(Box::new(-12_345), 38, 2);
+    fn test_decimal128_scalar_keeps_its_value() {
+        let scalar = Scalar::Decimal128((-12_345).into(), 38, 2);
         assert_eq!(scalar.to_string(), "-123.45");
         assert_eq!(scalar.str(), "-123.45");
         assert_eq!(scalar.try_str().as_deref(), Some("-123.45"));
@@ -3487,7 +3494,7 @@ mod tests {
         assert_eq!(scalar.f64(), -123.45);
         assert!(scalar.bool());
         assert_eq!(scalar.clone(), scalar);
-        assert_ne!(Scalar::Decimal128(Box::new(-12_345), 38, 3), scalar);
+        assert_ne!(Scalar::Decimal128((-12_345).into(), 38, 3), scalar);
         assert_eq!(scalar.clone() + Float64(0.45), Float64(-123.45 + 0.45));
         assert_eq!(Float64(2.0) * scalar.clone(), Float64(2.0 * -123.45));
 

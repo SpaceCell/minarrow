@@ -1956,7 +1956,7 @@ impl From<Scalar> for Array {
             ),
             #[cfg(feature = "decimal")]
             Decimal128(v, p, s) => Array::from_decimal128(
-                crate::DecimalArray::from_slice(&[*v], p, s),
+                crate::DecimalArray::from_slice(&[v.get()], p, s),
             ),
         }
     }

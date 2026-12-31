@@ -629,15 +629,15 @@ pub fn scalar_to_py(py: Python<'_>, scalar: Scalar) -> PyResult<Py<PyAny>> {
         Scalar::UInt64(v) => v.into_py_any(py),
         Scalar::Float32(v) => v.into_py_any(py),
         Scalar::Float64(v) => v.into_py_any(py),
-        Scalar::String32(v) => String::from(*v).into_py_any(py),
+        Scalar::String32(v) => String::from(v).into_py_any(py),
         #[cfg(feature = "large_string")]
-        Scalar::String64(v) => String::from(*v).into_py_any(py),
+        Scalar::String64(v) => String::from(v).into_py_any(py),
         #[cfg(feature = "decimal")]
         Scalar::Decimal32(v, _, scale) => decimal_scalar_to_py(py, v as i128, scale),
         #[cfg(feature = "decimal")]
         Scalar::Decimal64(v, _, scale) => decimal_scalar_to_py(py, v as i128, scale),
         #[cfg(feature = "decimal")]
-        Scalar::Decimal128(v, _, scale) => decimal_scalar_to_py(py, *v, scale),
+        Scalar::Decimal128(v, _, scale) => decimal_scalar_to_py(py, v.get(), scale),
         #[cfg(feature = "datetime")]
         Scalar::Datetime32(v) => v.into_py_any(py),
         #[cfg(feature = "datetime")]
@@ -677,7 +677,7 @@ pub fn scalar_repr(scalar: &Scalar) -> String {
         #[cfg(feature = "decimal")]
         Scalar::Decimal64(v, _, s) => format_decimal_string(*v as i128, *s),
         #[cfg(feature = "decimal")]
-        Scalar::Decimal128(v, _, s) => format_decimal_string(**v, *s),
+        Scalar::Decimal128(v, _, s) => format_decimal_string(v.get(), *s),
         #[cfg(feature = "datetime")]
         Scalar::Datetime32(v) => v.to_string(),
         #[cfg(feature = "datetime")]
