@@ -139,6 +139,17 @@ pub struct Buffer<T> {
 ///
 /// The pointer and length come first in every variant, giving C programs one place to
 /// find the elements. The variant numbers are part of the layout.
+///
+/// Buffers of references cannot be converted to a shorter lifetime, as this would allow
+/// short-lived references to be written to memory that outlives them:
+///
+/// ```compile_fail
+/// use minarrow::Buffer;
+///
+/// fn shorten<'a>(buffer: Buffer<&'static str>) -> Buffer<&'a str> {
+///     buffer
+/// }
+/// ```
 #[repr(C, u8)]
 enum Storage<T> {
     Owned(Vec64<T>) = 0,
@@ -158,8 +169,7 @@ enum Storage<T> {
     UnsafeMut {
         ptr: NonNull<T>,
         len: usize, // element count
-        // Prevents a buffer of `&'static T` from being used as a buffer of shorter-lived
-        // references, which could then be written to the caller's memory.
+        // Prevents conversion to a buffer of shorter-lived references.
         _invariant: PhantomData<*mut T>,
     } = 3,
 }
@@ -319,6 +329,10 @@ impl<T> Buffer<T> {
     ///
     /// This is used by Matrix::to_table to create per-column FloatArray
     /// buffers that all share the same contiguous allocation.
+    ///
+    /// # Panics
+    /// Panics if the window extends past the end of the SharedBuffer, or if it contains
+    /// elements and does not start at an address aligned for T.
     #[inline]
     pub fn from_shared_column(owner: SharedBuffer, offset: usize, len: usize) -> Self {
         let byte_len = owner.len();
@@ -334,6 +348,11 @@ impl<T> Buffer<T> {
         );
         // SAFETY: the window is within the shared allocation, as checked above.
         let ptr = unsafe { NonNull::from(owner.as_slice()).cast::<T>().add(offset) };
+        assert!(
+            len == 0 || ptr.is_aligned(),
+            "from_shared_column: pointer {:p} is not aligned to {} bytes",
+            ptr, std::mem::align_of::<T>()
+        );
         // Memory without elements can start at any address, such as `from_static(&[])`.
         if len == 0 && !ptr.is_aligned() {
             let owner = SharedBuffer::new();
@@ -1324,6 +1343,13 @@ mod tests {
         buf.push(6);
         assert!(buf.is_owned());
         assert_eq!(buf, vec64![3, 4, 5, 6]);
+    }
+
+    #[test]
+    #[should_panic(expected = "is not aligned to 4 bytes")]
+    fn test_from_shared_column_rejects_misaligned_elements() {
+        let owner = SharedBuffer::from_vec64(vec64![0u8; 64]).slice(1..);
+        let _: Buffer<i32> = Buffer::from_shared_column(owner, 0, 3);
     }
 
     #[test]

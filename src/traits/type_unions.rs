@@ -31,6 +31,7 @@ use std::fmt::Debug;
 
 use num_traits::{Float as NumFloat, Num, NumCast, PrimInt, ToPrimitive};
 
+use crate::enums::error::KernelError;
 use crate::impl_usize_conversions;
 
 /// Trait for types valid as float elements in columnar arrays.
@@ -51,6 +52,9 @@ pub trait Integer:
 
     /// Lossless cast from `usize`
     fn from_usize(v: usize) -> Self;
+
+    /// Lossless cast from `usize`, returning an error when `v` does not fit the type
+    fn try_from_usize(v: usize) -> Result<Self, KernelError>;
 }
 
 impl_usize_conversions!(u8, u16, u32, u64, i8, i16, i32, i64);

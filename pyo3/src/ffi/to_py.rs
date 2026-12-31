@@ -189,7 +189,7 @@ pub fn array_to_py<'py>(
     let schema = Schema::from(vec![field.clone()]);
 
     // Export to Arrow C format (heap-allocates ArrowArray + ArrowSchema via Box)
-    let (array_ptr, schema_ptr) = export_to_c(array, schema);
+    let (array_ptr, schema_ptr) = export_to_c(array, schema).map_err(PyMinarrowError::from)?;
 
     // Import into PyArrow via _import_from_c.
     // Arrow C++ moves struct contents and sets release=NULL on the originals.
@@ -488,7 +488,7 @@ pub fn array_to_capsules<'py>(
     py: Python<'py>,
 ) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
     let schema = Schema::from(vec![field.clone()]);
-    let (arr_ptr, sch_ptr) = export_to_c(array, schema);
+    let (arr_ptr, sch_ptr) = export_to_c(array, schema).map_err(PyMinarrowError::from)?;
 
     // Create schema capsule
     let schema_name = c"arrow_schema";
@@ -671,7 +671,8 @@ pub fn array_view_to_py<'py>(
     let schema = Schema::from(vec![field.clone()]);
     let array = Arc::new(view.array.clone());
     let (arr_ptr, sch_ptr) =
-        export_view_to_c(array, schema, view.offset as i64, view.len() as i64);
+        export_view_to_c(array, schema, view.offset as i64, view.len() as i64)
+            .map_err(PyMinarrowError::from)?;
 
     let result = pyarrow
         .getattr("Array")?
@@ -841,7 +842,8 @@ pub fn array_view_to_capsules<'py>(
     let schema = Schema::from(vec![field.clone()]);
     let array = Arc::new(view.array.clone());
     let (arr_ptr, sch_ptr) =
-        export_view_to_c(array, schema, view.offset as i64, view.len() as i64);
+        export_view_to_c(array, schema, view.offset as i64, view.len() as i64)
+            .map_err(PyMinarrowError::from)?;
 
     let schema_name = c"arrow_schema";
     let schema_capsule = unsafe {

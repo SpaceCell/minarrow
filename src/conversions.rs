@@ -439,14 +439,12 @@ macro_rules! numeric_to_string {
             fn from(src: &$src) -> Self {
                 let mut data = Vec64::new();
                 let mut offsets = Vec64::with_capacity(src.data.len() + 1);
-                let mut offset = 0u32;
-                offsets.push(offset);
+                offsets.push(0u32);
                 for v in src.data.iter() {
                     let s = v.to_string();
                     let bytes = s.as_bytes();
                     data.extend_from_slice(bytes);
-                    offset += bytes.len() as u32;
-                    offsets.push(offset);
+                    offsets.push(<u32 as Integer>::from_usize(data.len()));
                 }
                 StringArray {
                     offsets: offsets.into(),
@@ -478,8 +476,7 @@ impl From<&BooleanArray<u8>> for StringArray<u32> {
         let n = src.len();
         let mut data = Vec64::new();
         let mut offsets = Vec64::with_capacity(n + 1);
-        let mut offset = 0u32;
-        offsets.push(offset);
+        offsets.push(0u32);
         for i in 0..n {
             let s = if unsafe { src.data.get_unchecked(i) } {
                 "1"
@@ -488,8 +485,7 @@ impl From<&BooleanArray<u8>> for StringArray<u32> {
             };
             let bytes = s.as_bytes();
             data.extend_from_slice(bytes);
-            offset += bytes.len() as u32;
-            offsets.push(offset);
+            offsets.push(<u32 as Integer>::from_usize(data.len()));
         }
         StringArray {
             offsets: offsets.into(),
