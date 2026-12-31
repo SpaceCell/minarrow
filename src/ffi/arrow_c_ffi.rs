@@ -55,6 +55,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::{ptr, slice};
 
+use crate::enums::error::MinarrowError;
 use crate::ffi::arrow_dtype::ArrowType;
 use crate::ffi::arrow_dtype::CategoricalIndexType;
 use crate::ffi::schema::Schema;
@@ -466,7 +467,14 @@ fn validate_numeric_field(array: &Array, dtype: &ArrowType) {
 /// Exports a Minarrow array to Arrow C Data Interface pointers.
 ///
 /// Equivalent to [`export_view_to_c`] with offset = 0 and length = `array.len()`.
-pub fn export_to_c(array: Arc<Array>, schema: Schema) -> (*mut ArrowArray, *mut ArrowSchema) {
+///
+/// # Errors
+/// Returns an error when the text of a `String32` array or a dictionary exceeds Arrow's
+/// signed 32-bit offsets.
+pub fn export_to_c(
+    array: Arc<Array>,
+    schema: Schema,
+) -> Result<(*mut ArrowArray, *mut ArrowSchema), MinarrowError> {
     let len = array.len() as i64;
     export_view_to_c(array, schema, 0, len)
 }
@@ -481,12 +489,17 @@ pub fn export_to_c(array: Arc<Array>, schema: Schema) -> (*mut ArrowArray, *mut 
 ///
 /// The full backing [`Array`] is kept alive in the FFI holder, so the
 /// pointers remain valid for the lifetime of the exported `ArrowArray`.
+///
+/// # Errors
+/// Returns an error when the text of a `String32` array or a dictionary exceeds Arrow's
+/// signed 32-bit offsets.
 pub fn export_view_to_c(
     array: Arc<Array>,
     schema: Schema,
     offset: i64,
     length: i64,
-) -> (*mut ArrowArray, *mut ArrowSchema) {
+) -> Result<(*mut ArrowArray, *mut ArrowSchema), MinarrowError> {
+    check_offset_limit(&array, offset as usize, length as usize)?;
     #[cfg(feature = "datetime")]
     {
         let field_ty = &schema.fields[0].dtype;
@@ -499,7 +512,7 @@ pub fn export_view_to_c(
         validate_numeric_field(&*array, field_ty);
     }
 
-    match &*array {
+    Ok(match &*array {
         Array::TextArray(TextArray::String32(_)) => {
             export_string_array_to_c(&array, schema, offset, length)
         }
@@ -537,7 +550,43 @@ pub fn export_view_to_c(
             check_alignment(&mut buf_ptrs, length);
             create_arrow_export(array, schema, buf_ptrs, 2, length, offset, name_cstr)
         }
+    })
+}
+
+/// Checks that the exported text fits Arrow's signed 32-bit offsets.
+fn check_offset_limit(array: &Array, offset: usize, len: usize) -> Result<(), MinarrowError> {
+    let Array::TextArray(text) = array else {
+        return Ok(());
+    };
+    let dictionary = match text {
+        TextArray::String32(strings) if strings.offsets[offset + len] > i32::MAX as u32 => {
+            return Err(MinarrowError::BridgeError {
+                source: "arrow",
+                message: format!(
+                    "String32 text exceeds Arrow's 32-bit offset limit of {}, use LargeString",
+                    i32::MAX
+                ),
+            });
+        }
+        TextArray::Categorical32(cat) => cat.unique_values(),
+        #[cfg(feature = "default_categorical_8")]
+        TextArray::Categorical8(cat) => cat.unique_values(),
+        #[cfg(feature = "extended_categorical")]
+        TextArray::Categorical16(cat) => cat.unique_values(),
+        #[cfg(feature = "extended_categorical")]
+        TextArray::Categorical64(cat) => cat.unique_values(),
+        _ => return Ok(()),
+    };
+    if dictionary.iter().map(String::len).sum::<usize>() > i32::MAX as usize {
+        return Err(MinarrowError::BridgeError {
+            source: "arrow",
+            message: format!(
+                "dictionary text exceeds Arrow's 32-bit offset limit of {}",
+                i32::MAX
+            ),
+        });
     }
+    Ok(())
 }
 
 /// Exports a Utf8 or LargeUtf8 string array to Arrow C format.
@@ -630,7 +679,8 @@ fn export_categorical_array_to_c(
         None,
     )]);
     let dict_array_arc = Arc::new(Array::TextArray(TextArray::String32(Arc::new(dict_array))));
-    let (dict_arr_ptr, dict_schema_ptr) = export_to_c(dict_array_arc, dict_schema);
+    let (dict_arr_ptr, dict_schema_ptr) =
+        export_string_array_to_c(&dict_array_arc, dict_schema, 0, unique_values.len() as i64);
 
     let name_cstr = CString::new(schema.fields[0].name.clone()).unwrap();
 
@@ -1436,6 +1486,11 @@ unsafe fn import_utf8<T: Integer>(
         );
         prev = cur;
     }
+    // Arrow offsets are signed, therefore an offset in the upper half of the unsigned range is negative
+    assert!(
+        offsets_slice[len] <= T::max_value() >> 1,
+        "UTF8: negative offset in the imported array"
+    );
     let values_end: usize = Integer::to_usize(offsets_slice[len]);
     let data_len = values_end - base;
 
@@ -1561,13 +1616,14 @@ unsafe fn import_utf8_view(arr: &ArrowArray, ownership: Option<Box<ArrowArray>>)
             let bit_idx = i % 8;
             if (bitmap[byte_idx] & (1 << bit_idx)) == 0 {
                 // Null element: skip view, push same offset (empty string)
-                offsets.push(data.len() as u32);
+                offsets.push(u32::from_usize(data.len()));
                 continue;
             }
         }
 
         let view = unsafe { views_ptr.add(i * 16) };
-        let str_len = unsafe { *(view as *const i32) } as usize;
+        let str_len = usize::try_from(unsafe { *(view as *const i32) })
+            .expect("Utf8View: negative string length");
 
         if str_len <= 12 {
             // Short string: inline data at bytes 4..4+str_len
@@ -1576,7 +1632,8 @@ unsafe fn import_utf8_view(arr: &ArrowArray, ownership: Option<Box<ArrowArray>>)
         } else {
             // Long string: buf_index at bytes 8..12, offset at bytes 12..16
             let buf_index = unsafe { *(view.add(8) as *const i32) } as usize;
-            let buf_offset = unsafe { *(view.add(12) as *const i32) } as usize;
+            let buf_offset = usize::try_from(unsafe { *(view.add(12) as *const i32) })
+                .expect("Utf8View: negative buffer offset");
             assert!(
                 buf_index < n_variadic,
                 "Utf8View: buf_index {} out of range (have {} variadic buffers)",
@@ -1588,7 +1645,7 @@ unsafe fn import_utf8_view(arr: &ArrowArray, ownership: Option<Box<ArrowArray>>)
             data.extend_from_slice(str_data);
         }
 
-        offsets.push(data.len() as u32);
+        offsets.push(u32::from_usize(data.len()));
     }
 
     // Null mask
@@ -2042,14 +2099,14 @@ struct ArrayStreamHolder {
 pub fn export_struct_to_c(
     columns: Vec<(Arc<Array>, Schema)>,
     metadata: Option<std::collections::BTreeMap<String, String>>,
-) -> (*mut ArrowArray, *mut ArrowSchema) {
+) -> Result<(*mut ArrowArray, *mut ArrowSchema), MinarrowError> {
     export_struct_to_c_inner(columns, metadata)
 }
 
 fn export_struct_to_c_inner(
     columns: Vec<(Arc<Array>, Schema)>,
     metadata: Option<std::collections::BTreeMap<String, String>>,
-) -> (*mut ArrowArray, *mut ArrowSchema) {
+) -> Result<(*mut ArrowArray, *mut ArrowSchema), MinarrowError> {
     let n_cols = columns.len();
     let n_rows = if n_cols > 0 {
         columns[0].0.len() as i64
@@ -2057,12 +2114,18 @@ fn export_struct_to_c_inner(
         0
     };
 
+    // Returning an error part way through would leak the columns already exported, therefore
+    // all columns are checked first
+    for (array, _) in &columns {
+        check_offset_limit(array, 0, array.len())?;
+    }
+
     // Export each column individually
     let mut child_array_ptrs: Vec<*mut ArrowArray> = Vec::with_capacity(n_cols);
     let mut child_schema_ptrs: Vec<*mut ArrowSchema> = Vec::with_capacity(n_cols);
 
     for (array, schema) in &columns {
-        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema.clone());
+        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema.clone())?;
         child_array_ptrs.push(arr_ptr);
         child_schema_ptrs.push(sch_ptr);
     }
@@ -2115,7 +2178,7 @@ fn export_struct_to_c_inner(
         private_data: Box::into_raw(struct_holder) as *mut c_void,
     });
 
-    (Box::into_raw(struct_arr), Box::into_raw(struct_sch))
+    Ok((Box::into_raw(struct_arr), Box::into_raw(struct_sch)))
 }
 
 /// Exports a [`crate::TableV`] as an Arrow struct array + struct schema pair.
@@ -2128,9 +2191,15 @@ fn export_struct_to_c_inner(
 pub fn export_table_view_to_c(
     view: &crate::TableV,
     metadata: Option<std::collections::BTreeMap<String, String>>,
-) -> (*mut ArrowArray, *mut ArrowSchema) {
+) -> Result<(*mut ArrowArray, *mut ArrowSchema), MinarrowError> {
     let n_cols = view.cols.len();
     let n_rows = view.len as i64;
+
+    // Returning an error part way through would leak the columns already exported, therefore
+    // all columns are checked first
+    for col in &view.cols {
+        check_offset_limit(&col.array, col.offset, col.len())?;
+    }
 
     let mut child_array_ptrs: Vec<*mut ArrowArray> = Vec::with_capacity(n_cols);
     let mut child_schema_ptrs: Vec<*mut ArrowSchema> = Vec::with_capacity(n_cols);
@@ -2139,7 +2208,7 @@ pub fn export_table_view_to_c(
         let col_schema = Schema::from(vec![(**field).clone()]);
         let arr_arc = Arc::new(col.array.clone());
         let (arr_ptr, sch_ptr) =
-            export_view_to_c(arr_arc, col_schema, col.offset as i64, col.len() as i64);
+            export_view_to_c(arr_arc, col_schema, col.offset as i64, col.len() as i64)?;
         child_array_ptrs.push(arr_ptr);
         child_schema_ptrs.push(sch_ptr);
     }
@@ -2190,7 +2259,7 @@ pub fn export_table_view_to_c(
         private_data: Box::into_raw(struct_holder) as *mut c_void,
     });
 
-    (Box::into_raw(struct_arr), Box::into_raw(struct_sch))
+    Ok((Box::into_raw(struct_arr), Box::into_raw(struct_sch)))
 }
 
 /// Keeps struct-level schema strings and metadata alive for ArrowSchema pointers.
@@ -2485,7 +2554,13 @@ unsafe extern "C" fn rb_stream_get_next(
     let batch = holder.batches[holder.cursor].clone();
     holder.cursor += 1;
 
-    let (arr_ptr, _sch_ptr) = export_struct_to_c_inner(batch, None);
+    let (arr_ptr, _sch_ptr) = match export_struct_to_c_inner(batch, None) {
+        Ok(exported) => exported,
+        Err(error) => {
+            holder.last_error = CString::new(error.to_string()).ok();
+            return PRODUCER_STREAM_EIO;
+        }
+    };
 
     // Copy the exported struct array into the caller's out pointer
     unsafe {
@@ -2700,7 +2775,13 @@ unsafe extern "C" fn rb_producer_stream_get_next(
         }
     };
 
-    let (arr_ptr, sch_ptr) = export_struct_to_c_inner(batch, None);
+    let (arr_ptr, sch_ptr) = match export_struct_to_c_inner(batch, None) {
+        Ok(exported) => exported,
+        Err(error) => {
+            holder.last_error = CString::new(error.to_string()).ok();
+            return PRODUCER_STREAM_EIO;
+        }
+    };
 
     // Copy the exported struct array into the caller's out pointer
     unsafe {
@@ -2827,7 +2908,13 @@ unsafe extern "C" fn arr_stream_get_next(
     holder.cursor += 1;
 
     let schema = Schema::from(vec![holder.field.clone()]);
-    let (arr_ptr, sch_ptr) = export_to_c(array, schema);
+    let (arr_ptr, sch_ptr) = match export_to_c(array, schema) {
+        Ok(exported) => exported,
+        Err(error) => {
+            holder.last_error = CString::new(error.to_string()).ok();
+            return PRODUCER_STREAM_EIO;
+        }
+    };
 
     // Move the exported array into the caller's out pointer
     unsafe {
@@ -2972,8 +3059,14 @@ unsafe extern "C" fn arr_view_stream_get_next(
 
     let schema = Schema::from(vec![holder.field.clone()]);
     let arr_arc = Arc::new(slice.array.clone());
-    let (arr_ptr, sch_ptr) =
-        export_view_to_c(arr_arc, schema, slice.offset as i64, slice.len() as i64);
+    let exported = export_view_to_c(arr_arc, schema, slice.offset as i64, slice.len() as i64);
+    let (arr_ptr, sch_ptr) = match exported {
+        Ok(exported) => exported,
+        Err(error) => {
+            holder.last_error = CString::new(error.to_string()).ok();
+            return PRODUCER_STREAM_EIO;
+        }
+    };
 
     unsafe {
         ptr::write(out, ptr::read(arr_ptr));
@@ -3140,7 +3233,13 @@ unsafe extern "C" fn rb_view_stream_get_next(
     let batch = holder.batches[holder.cursor].clone();
     holder.cursor += 1;
 
-    let (arr_ptr, sch_ptr) = export_table_view_to_c(&batch, None);
+    let (arr_ptr, sch_ptr) = match export_table_view_to_c(&batch, None) {
+        Ok(exported) => exported,
+        Err(error) => {
+            holder.last_error = CString::new(error.to_string()).ok();
+            return PRODUCER_STREAM_EIO;
+        }
+    };
 
     unsafe {
         ptr::write(out, ptr::read(arr_ptr));
@@ -3656,7 +3755,7 @@ mod tests {
         let array = Arc::new(Array::from_int32(arr));
         let schema = schema_for("ints", ArrowType::Int32, false);
 
-        let (arr_ptr, sch_ptr) = export_to_c(array, schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array, schema).unwrap();
 
         unsafe {
             assert_eq!((*arr_ptr).length, 3);
@@ -3681,7 +3780,7 @@ mod tests {
         let array = Arc::new(Array::from_int64(arr));
         let schema = schema_for("big", ArrowType::Int64, false);
 
-        let (arr_ptr, sch_ptr) = export_to_c(array, schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array, schema).unwrap();
 
         unsafe {
             assert_eq!((*arr_ptr).length, 3);
@@ -3705,7 +3804,7 @@ mod tests {
         let array = Arc::new(Array::from_uint32(arr));
         let schema = schema_for("uints", ArrowType::UInt32, false);
 
-        let (arr_ptr, sch_ptr) = export_to_c(array, schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array, schema).unwrap();
 
         unsafe {
             assert_eq!((*arr_ptr).length, 3);
@@ -3729,7 +3828,7 @@ mod tests {
         let array = Arc::new(Array::from_float32(arr));
         let schema = schema_for("floats", ArrowType::Float32, false);
 
-        let (arr_ptr, sch_ptr) = export_to_c(array, schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array, schema).unwrap();
 
         unsafe {
             assert_eq!((*arr_ptr).length, 3);
@@ -3753,7 +3852,7 @@ mod tests {
         let array = Arc::new(Array::from_float64(arr));
         let schema = schema_for("doubles", ArrowType::Float64, false);
 
-        let (arr_ptr, sch_ptr) = export_to_c(array, schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array, schema).unwrap();
 
         unsafe {
             assert_eq!((*arr_ptr).length, 3);
@@ -3777,7 +3876,7 @@ mod tests {
         let array = Arc::new(Array::BooleanArray(arr.into()));
         let schema = schema_for("b", ArrowType::Boolean, false);
 
-        let (arr_ptr, sch_ptr) = export_to_c(array, schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array, schema).unwrap();
 
         unsafe {
             assert_eq!((*arr_ptr).length, 3);
@@ -3791,6 +3890,98 @@ mod tests {
     }
 
     #[test]
+    fn test_export_returns_an_error_over_the_arrow_offset_limit() {
+        // The offsets are above Arrow's limit, while no text is allocated for them
+        let array = Arc::new(Array::from_string32(StringArray {
+            offsets: vec64![0u32, i32::MAX as u32, i32::MAX as u32 + 1].into(),
+            data: vec64![].into(),
+            null_mask: None,
+        }));
+        assert!(super::check_offset_limit(&array, 0, 1).is_ok());
+        assert!(super::check_offset_limit(&array, 0, 2).is_err());
+
+        let error = export_to_c(array.clone(), schema_for("t", ArrowType::String, false));
+        assert!(error.unwrap_err().to_string().contains("use LargeString"));
+        // Nothing is exported when one column is over the limit, so the first is not leaked
+        let first = Arc::new(arr_str32!("a", "b"));
+        let columns = vec![
+            (first.clone(), schema_for("a", ArrowType::String, false)),
+            (array, schema_for("t", ArrowType::String, false)),
+        ];
+        assert!(super::export_struct_to_c(columns, None).is_err());
+        assert_eq!(Arc::strong_count(&first), 1);
+    }
+
+    #[test]
+    fn test_streams_report_strings_over_the_arrow_offset_limit() {
+        use std::ffi::CStr;
+
+        // The offsets are above Arrow's limit, while no text is allocated for them
+        let array = Arc::new(Array::from_string32(StringArray {
+            offsets: vec64![0u32, i32::MAX as u32, i32::MAX as u32 + 1].into(),
+            data: vec64![].into(),
+            null_mask: None,
+        }));
+        let field = Field::new("t", ArrowType::String, false, None);
+        let columns = vec![(array.clone(), Schema::from(vec![field.clone()]))];
+        let mut produced = Some(columns.clone());
+        #[allow(unused_mut)]
+        let mut streams = vec![
+            super::export_array_stream(vec![array.clone()], field.clone()),
+            super::export_record_batch_stream(vec![columns], vec![field.clone()]),
+            super::export_record_batch_producer_stream(
+                Box::new(move || Ok(produced.take())),
+                vec![field.clone()],
+                None,
+            ),
+        ];
+        #[cfg(feature = "views")]
+        {
+            let view = crate::ArrayV::new((*array).clone(), 0, 2);
+            let column = crate::FieldArray::new(field.clone(), (*array).clone());
+            let table = crate::Table::new("t", Some(vec![column]));
+            let table = crate::TableV::from_table(table, 0, 2);
+            streams.push(super::export_array_view_stream(vec![view], field.clone()));
+            streams.push(super::export_record_batch_view_stream(vec![table], vec![field], None));
+        }
+        for stream in streams {
+            let stream = Box::into_raw(stream);
+            unsafe {
+                let mut out = ArrowArray::empty();
+                assert_eq!(((*stream).get_next.unwrap())(stream, &mut out), 5);
+                let message = CStr::from_ptr(((*stream).get_last_error.unwrap())(stream));
+                assert!(message.to_str().unwrap().contains("use LargeString"));
+                ((*stream).release.unwrap())(stream);
+                drop(Box::from_raw(stream));
+            }
+        }
+    }
+
+    #[test]
+    fn test_import_rejects_negative_string_offsets() {
+        use super::import_from_c;
+
+        for offsets in [[-3i32, -2, -1], [0, 1, -1]] {
+            let schema = schema_for("txt", ArrowType::String, false);
+            let (arr_ptr, sch_ptr) = export_to_c(Arc::new(arr_str32!("a", "b")), schema).unwrap();
+            unsafe {
+                *(*arr_ptr).buffers.add(1) = offsets.as_ptr() as *const u8;
+                let result = std::panic::catch_unwind(|| {
+                    import_from_c(arr_ptr as *const _, sch_ptr as *const _)
+                });
+                assert_eq!(
+                    result.unwrap_err().downcast_ref::<&str>(),
+                    Some(&"UTF8: negative offset in the imported array")
+                );
+                ((*arr_ptr).release.unwrap())(arr_ptr);
+                ((*sch_ptr).release.unwrap())(sch_ptr);
+                drop(Box::from_raw(arr_ptr));
+                drop(Box::from_raw(sch_ptr));
+            }
+        }
+    }
+
+    #[test]
     fn test_arrow_c_export_str() {
         let mut utf = StringArray::default();
         utf.push_str("foo");
@@ -3799,7 +3990,7 @@ mod tests {
         let array = Arc::new(Array::from_string32(utf));
         let schema = schema_for("txt", ArrowType::String, false);
 
-        let (arr_ptr, sch_ptr) = export_to_c(array, schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array, schema).unwrap();
 
         unsafe {
             assert_eq!((*arr_ptr).length, 2);
@@ -3824,7 +4015,7 @@ mod tests {
         let array = Arc::new(Array::from_string32(utf));
         let schema = schema_for("txt", ArrowType::String, false);
 
-        let (arr_ptr, sch_ptr) = export_to_c(array, schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array, schema).unwrap();
 
         unsafe {
             assert_eq!((*arr_ptr).length, 3);
@@ -3853,7 +4044,7 @@ mod tests {
         let array = Arc::new(Array::from_int32(arr));
         let schema = schema_for("ints", ArrowType::Int32, true);
 
-        let (arr_ptr, sch_ptr) = export_to_c(array, schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array, schema).unwrap();
 
         unsafe {
             assert_eq!((*arr_ptr).length, 3);
@@ -3881,7 +4072,7 @@ mod tests {
         let array = Arc::new(Array::from_datetime_i64(dt));
         let schema = schema_for("dt", ArrowType::DateTime(Dt::Date64), false);
 
-        let (arr_ptr, sch_ptr) = export_to_c(array, schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array, schema).unwrap();
 
         unsafe {
             assert_eq!((*arr_ptr).length, 2);
@@ -3913,7 +4104,7 @@ mod tests {
             false,
         );
 
-        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema).unwrap();
 
         unsafe {
             let fmt = std::ffi::CStr::from_ptr((*sch_ptr).format).to_bytes();
@@ -3958,7 +4149,7 @@ mod tests {
             false,
         );
 
-        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema).unwrap();
 
         unsafe {
             let fmt = std::ffi::CStr::from_ptr((*sch_ptr).format).to_bytes();
@@ -4005,7 +4196,7 @@ mod tests {
             false,
         );
 
-        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema).unwrap();
 
         unsafe {
             let fmt = std::ffi::CStr::from_ptr((*sch_ptr).format).to_bytes();
@@ -4051,7 +4242,7 @@ mod tests {
             false,
         );
 
-        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema).unwrap();
 
         unsafe {
             let fmt = std::ffi::CStr::from_ptr((*sch_ptr).format).to_bytes();
@@ -4091,7 +4282,7 @@ mod tests {
             metadata: Default::default(),
         };
 
-        let (arr_ptr, sch_ptr) = export_to_c(array, schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array, schema).unwrap();
 
         unsafe {
             let arr_box = Box::from_raw(arr_ptr);
@@ -4396,7 +4587,7 @@ mod tests {
 
         let schema = schema_for("x", ArrowType::Int32, false);
         let (arr_ptr, sch_ptr) =
-            export_view_to_c(array.clone(), schema, view.offset as i64, view.len() as i64);
+            export_view_to_c(array.clone(), schema, view.offset as i64, view.len() as i64).unwrap();
 
         unsafe {
             assert_eq!((*arr_ptr).length, 4);
@@ -4431,7 +4622,7 @@ mod tests {
 
         let schema = schema_for("s", ArrowType::String, false);
         let (arr_ptr, sch_ptr) =
-            export_view_to_c(array.clone(), schema, view.offset as i64, view.len() as i64);
+            export_view_to_c(array.clone(), schema, view.offset as i64, view.len() as i64).unwrap();
 
         unsafe {
             assert_eq!((*arr_ptr).length, 2);
@@ -4467,8 +4658,8 @@ mod tests {
         let schema_a = schema_for("x", ArrowType::Int32, false);
         let schema_b = schema_for("x", ArrowType::Int32, false);
 
-        let (owned_ptr, owned_sch) = export_to_c(array.clone(), schema_a);
-        let (view_ptr, view_sch) = export_view_to_c(array.clone(), schema_b, 0, 5);
+        let (owned_ptr, owned_sch) = export_to_c(array.clone(), schema_a).unwrap();
+        let (view_ptr, view_sch) = export_view_to_c(array.clone(), schema_b, 0, 5).unwrap();
 
         unsafe {
             assert_eq!((*owned_ptr).length, (*view_ptr).length);
@@ -4534,7 +4725,7 @@ mod tests {
         assert_eq!(inner_b.data.as_slice(), &[1.0, 1.5, 2.0]);
 
         // Direct struct export path
-        let (arr_ptr, sch_ptr) = export_table_view_to_c(&view, None);
+        let (arr_ptr, sch_ptr) = export_table_view_to_c(&view, None).unwrap();
         unsafe {
             assert_eq!((*arr_ptr).length, 3);
             assert_eq!((*arr_ptr).n_children, 2);
@@ -4745,7 +4936,7 @@ mod tests {
 
         let schema = schema_for("x", ArrowType::Int32, true);
         let (arr_ptr, sch_ptr) =
-            export_view_to_c(array.clone(), schema, view.offset as i64, view.len() as i64);
+            export_view_to_c(array.clone(), schema, view.offset as i64, view.len() as i64).unwrap();
 
         unsafe {
             let imported = import_from_c(arr_ptr as *const _, sch_ptr as *const _);
@@ -4794,7 +4985,7 @@ mod tests {
 
         let schema = schema_for("b", ArrowType::Boolean, false);
         let (arr_ptr, sch_ptr) =
-            export_view_to_c(array.clone(), schema, view.offset as i64, view.len() as i64);
+            export_view_to_c(array.clone(), schema, view.offset as i64, view.len() as i64).unwrap();
 
         unsafe {
             let imported = import_from_c(arr_ptr as *const _, sch_ptr as *const _);
@@ -4831,7 +5022,7 @@ mod tests {
 
         let schema = schema_for("ts", ArrowType::DateTime(Dt::Date64), false);
         let (arr_ptr, sch_ptr) =
-            export_view_to_c(array.clone(), schema, view.offset as i64, view.len() as i64);
+            export_view_to_c(array.clone(), schema, view.offset as i64, view.len() as i64).unwrap();
 
         unsafe {
             let imported = import_from_c(arr_ptr as *const _, sch_ptr as *const _);
@@ -4908,7 +5099,7 @@ mod tests {
 
             // Copying import.
             let (arr_ptr, sch_ptr) =
-                export_to_c(array.clone(), schema_for("t", arrow_type.clone(), false));
+                export_to_c(array.clone(), schema_for("t", arrow_type.clone(), false)).unwrap();
             unsafe {
                 let fmt = std::ffi::CStr::from_ptr((*sch_ptr).format).to_bytes();
                 assert_eq!(fmt, format.as_bytes(), "format for {dtype}");
@@ -4923,7 +5114,7 @@ mod tests {
 
             // Owned zero-copy import.
             let (arr_ptr, sch_ptr) =
-                export_to_c(array.clone(), schema_for("t", arrow_type.clone(), false));
+                export_to_c(array.clone(), schema_for("t", arrow_type.clone(), false)).unwrap();
             let (imported, field) =
                 unsafe { import_from_c_owned(Box::from_raw(arr_ptr), Box::from_raw(sch_ptr)) };
             assert_eq!(field.dtype, arrow_type, "owned import field of {dtype}");
@@ -4975,7 +5166,7 @@ mod tests {
 
             // Copying import.
             let (arr_ptr, sch_ptr) =
-                export_to_c(array.clone(), schema_for("d", arrow_type.clone(), true));
+                export_to_c(array.clone(), schema_for("d", arrow_type.clone(), true)).unwrap();
             // SAFETY: `export_to_c` returns valid, uniquely owned pointers. Each is
             // released and freed once, after the copying import.
             unsafe {
@@ -4989,7 +5180,7 @@ mod tests {
 
             // Owned import, which shares the exported buffer.
             let (arr_ptr, sch_ptr) =
-                export_to_c(array.clone(), schema_for("d", arrow_type.clone(), true));
+                export_to_c(array.clone(), schema_for("d", arrow_type.clone(), true)).unwrap();
             // SAFETY: `export_to_c` returns valid, uniquely owned pointers, and the
             // import receives ownership of both.
             let (imported, field) =
@@ -5026,7 +5217,7 @@ mod tests {
     fn test_duration64_export_rejects_days() {
         let dtype = Dt::Duration64(crate::TimeUnit::Days);
         let array = Arc::new(arr_dt64!(dtype.clone(); 1, 2, 3, 4));
-        let _ = export_to_c(array, schema_for("d", ArrowType::DateTime(dtype), false));
+        let _ = export_to_c(array, schema_for("d", ArrowType::DateTime(dtype), false)).unwrap();
     }
 
     #[cfg(feature = "datetime")]
@@ -5040,7 +5231,7 @@ mod tests {
             ArrowType::DateTime(Dt::Timestamp(TimeUnit::Milliseconds, None)),
             false,
         );
-        let _ = export_to_c(array, schema);
+        let _ = export_to_c(array, schema).unwrap();
     }
 
     #[cfg(feature = "datetime")]
@@ -5057,7 +5248,7 @@ mod tests {
             ArrowType::DateTime(Dt::Timestamp(TimeUnit::Milliseconds, None)),
             false,
         );
-        let _ = export_to_c(array, schema);
+        let _ = export_to_c(array, schema).unwrap();
     }
 
     /// Exercises offset propagation through `import_categorical`: codes
@@ -5082,7 +5273,7 @@ mod tests {
             false,
         );
         let (arr_ptr, sch_ptr) =
-            export_view_to_c(array.clone(), schema, view.offset as i64, view.len() as i64);
+            export_view_to_c(array.clone(), schema, view.offset as i64, view.len() as i64).unwrap();
 
         unsafe {
             let imported = import_from_c(arr_ptr as *const _, sch_ptr as *const _);
@@ -5123,7 +5314,7 @@ mod tests {
             ArrowType::Dictionary(CategoricalIndexType::UInt32),
             false,
         );
-        let (arr_ptr, sch_ptr) = export_view_to_c(array32, schema, 0, labels.len() as i64);
+        let (arr_ptr, sch_ptr) = export_view_to_c(array32, schema, 0, labels.len() as i64).unwrap();
         unsafe {
             let imported = import_from_c(arr_ptr as *const _, sch_ptr as *const _);
             let Array::TextArray(crate::TextArray::Categorical32(c)) = imported.as_ref() else {
@@ -5163,7 +5354,7 @@ mod tests {
             ArrowType::Dictionary(CategoricalIndexType::UInt8),
             false,
         );
-        let (arr_ptr, sch_ptr) = export_view_to_c(array8, schema, 0, 4);
+        let (arr_ptr, sch_ptr) = export_view_to_c(array8, schema, 0, 4).unwrap();
         unsafe {
             let imported = import_from_c(arr_ptr as *const _, sch_ptr as *const _);
             let Array::TextArray(crate::TextArray::Categorical8(c)) = imported.as_ref() else {
@@ -5240,7 +5431,7 @@ mod tests {
         let array = Arc::new(Array::from_decimal128(arr));
         let schema = schema_for("dec128", ArrowType::Decimal128(10, 2), false);
 
-        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema).unwrap();
 
         unsafe {
             assert_eq!((*arr_ptr).length, 3);
@@ -5267,7 +5458,7 @@ mod tests {
         let array = Arc::new(Array::from_decimal64(arr));
         let schema = schema_for("dec64", ArrowType::Decimal64(18, 4), false);
 
-        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema).unwrap();
 
         unsafe {
             assert_eq!((*arr_ptr).length, 3);
@@ -5294,7 +5485,7 @@ mod tests {
         let array = Arc::new(Array::from_decimal32(arr));
         let schema = schema_for("dec32", ArrowType::Decimal32(9, 2), false);
 
-        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema).unwrap();
 
         unsafe {
             assert_eq!((*arr_ptr).length, 3);
@@ -5321,7 +5512,7 @@ mod tests {
         let array = Arc::new(Array::from_decimal128(arr));
         let schema = schema_for("dec128", ArrowType::Decimal128(10, 2), false);
 
-        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema).unwrap();
 
         unsafe {
             let arr_box = Box::from_raw(arr_ptr);
@@ -5347,7 +5538,7 @@ mod tests {
         let array = Arc::new(Array::from_decimal128(arr));
         let schema = schema_for("dec128_nulls", ArrowType::Decimal128(10, 2), true);
 
-        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema);
+        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema).unwrap();
 
         unsafe {
             let arr_box = Box::from_raw(arr_ptr);
@@ -5453,7 +5644,7 @@ mod tests {
     #[test]
     fn owned_import_of_categorical_round_trips_and_releases() {
         let array = Arc::new(arr_cat32!("apple", "banana", "apple", "cherry"));
-        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema_for("c", CATEGORICAL, false));
+        let (arr_ptr, sch_ptr) = export_to_c(array.clone(), schema_for("c", CATEGORICAL, false)).unwrap();
         unsafe {
             let dict_releases = count_array_releases((*arr_ptr).dictionary);
             let releases = count_array_releases(arr_ptr);
@@ -5477,7 +5668,7 @@ mod tests {
     #[test]
     fn releasing_exported_categorical_releases_dictionary() {
         let array = Arc::new(arr_cat32!("apple", "banana", "apple", "cherry"));
-        let (arr_ptr, sch_ptr) = export_to_c(array, schema_for("c", CATEGORICAL, false));
+        let (arr_ptr, sch_ptr) = export_to_c(array, schema_for("c", CATEGORICAL, false)).unwrap();
         unsafe {
             let arr_releases = count_array_releases((*arr_ptr).dictionary);
             let sch_releases = count_schema_releases((*sch_ptr).dictionary);
@@ -5494,7 +5685,7 @@ mod tests {
     #[test]
     fn releasing_exported_categorical_skips_moved_dictionary() {
         let array = Arc::new(arr_cat32!("apple", "banana", "apple", "cherry"));
-        let (arr_ptr, sch_ptr) = export_to_c(array, schema_for("c", CATEGORICAL, false));
+        let (arr_ptr, sch_ptr) = export_to_c(array, schema_for("c", CATEGORICAL, false)).unwrap();
         unsafe {
             let dict_ptr = (*arr_ptr).dictionary;
             let releases = count_array_releases(dict_ptr);
@@ -5528,7 +5719,7 @@ mod tests {
         for (array, dtype) in cases {
             let len = array.len();
             let (arr_ptr, sch_ptr) =
-                export_to_c(Arc::new(array), schema_for("e", dtype.clone(), false));
+                export_to_c(Arc::new(array), schema_for("e", dtype.clone(), false)).unwrap();
             unsafe {
                 let releases = count_array_releases(arr_ptr);
                 let (imported, _) =
@@ -5570,7 +5761,7 @@ mod tests {
             let array = Arc::new(array);
             let schema = schema_for("m", dtype.clone(), false);
 
-            let (arr_ptr, sch_ptr) = export_view_to_c(array.clone(), schema.clone(), 1, 2);
+            let (arr_ptr, sch_ptr) = export_view_to_c(array.clone(), schema.clone(), 1, 2).unwrap();
             unsafe {
                 let releases = count_array_releases(arr_ptr);
                 let sch_releases = count_schema_releases(sch_ptr);
@@ -5582,7 +5773,7 @@ mod tests {
             }
 
             // The stream imports share this function.
-            let (arr_ptr, sch_ptr) = export_view_to_c(array, schema, 1, 2);
+            let (arr_ptr, sch_ptr) = export_view_to_c(array, schema, 1, 2).unwrap();
             unsafe {
                 let releases = count_array_releases(arr_ptr);
                 let imported =
@@ -5606,7 +5797,7 @@ mod tests {
         for (array, dtype) in cases {
             let data_ptr = array.data_ptr_and_byte_len().0;
             let (arr_ptr, sch_ptr) =
-                export_to_c(Arc::new(array), schema_for("z", dtype.clone(), false));
+                export_to_c(Arc::new(array), schema_for("z", dtype.clone(), false)).unwrap();
             unsafe {
                 let releases = count_array_releases(arr_ptr);
                 let (imported, _) =

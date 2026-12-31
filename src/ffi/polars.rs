@@ -97,7 +97,7 @@ const _: () = assert!(
 /// schema field names).
 pub fn export(array: Arc<Array>, name: &str, schema: Schema) -> Result<Series, MinarrowError> {
     let field_dtype = schema.fields[0].dtype.clone();
-    let (c_arr, c_schema) = export_to_c(array, schema);
+    let (c_arr, c_schema) = export_to_c(array, schema)?;
 
     // Move ArrowArray contents into polars_arrow ownership, then free the
     // boxes allocated by `export_to_c`. The schema box is not consumed by

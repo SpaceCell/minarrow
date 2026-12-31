@@ -36,8 +36,6 @@ pub fn apply_str_str<T: Integer>(
     let mut result_offsets = Vec64::with_capacity(lhs.len() + 1);
     result_offsets.push(NumCast::from(0).unwrap());
 
-    let mut current_offset = NumCast::from(0).unwrap();
-
     for i in 0..lhs.len() {
         // Get strings from both arrays
         let left_str = lhs.get_str(i).unwrap_or("");
@@ -49,8 +47,7 @@ pub fn apply_str_str<T: Integer>(
 
         // Add to result data
         result_data.extend_from_slice(bytes);
-        current_offset = current_offset + NumCast::from(bytes.len()).unwrap();
-        result_offsets.push(current_offset);
+        result_offsets.push(T::try_from_usize(result_data.len())?);
     }
 
     Ok(StringArray {

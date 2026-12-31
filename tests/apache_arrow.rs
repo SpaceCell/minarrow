@@ -492,6 +492,17 @@ fn rt_arrow_string64() {
 }
 
 #[test]
+fn string32_over_the_arrow_offset_limit_returns_an_error() {
+    let strings = minarrow::StringArray::<u32> {
+        offsets: minarrow::vec64![0u32, i32::MAX as u32 + 1].into(),
+        data: minarrow::vec64![].into(),
+        null_mask: None,
+    };
+    let error = MArray::from_string32(strings).try_to_apache_arrow("t").unwrap_err();
+    assert!(error.to_string().contains("use LargeString"));
+}
+
+#[test]
 fn rt_arrow_categorical32() {
     let arr = std::sync::Arc::new(minarrow::CategoricalArray::<u32>::from_slices(
         &[0u32, 1, 2, 0, 1],
@@ -1330,7 +1341,7 @@ fn utf8_view_import_reads_nulls_from_offset() {
 /// arrow-rs reads from the schema.
 fn exported_flags(array: MArray, dtype: ArrowType, nullable: bool) -> (bool, bool) {
     let schema = Schema::from(vec![Field::new("x", dtype, nullable, None)]);
-    let (arr, sch) = export_to_c(Arc::new(array), schema);
+    let (arr, sch) = export_to_c(Arc::new(array), schema).unwrap();
     // SAFETY: the arrow-rs and Minarrow structs have the same C layout, and
     // both pointers are owned boxes from the export.
     let (_arr, sch) = unsafe {
@@ -1380,7 +1391,7 @@ fn table_view_export_sets_nullable_flag_on_columns() {
         fa_str32_opt!("c", Some("x"), None::<&str>, Some("z")),
         fa_str32!("d", "x", "y", "z"),
     );
-    let (arr, sch) = export_table_view_to_c(&TableV::from_table(table, 1, 2), None);
+    let (arr, sch) = export_table_view_to_c(&TableV::from_table(table, 1, 2), None).unwrap();
     // SAFETY: the arrow-rs and Minarrow structs have the same C layout, and
     // both pointers are owned boxes from the export.
     let (_arr, sch) = unsafe {

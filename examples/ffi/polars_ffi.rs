@@ -228,7 +228,7 @@ mod polars_roundtrip {
         field: &Field,
     ) -> (Box<dyn pa::array::Array>, pa::datatypes::Field) {
         let schema = Schema::from(vec![field.clone()]);
-        let (c_arr, c_schema) = export_to_c(Arc::new(array.clone()), schema);
+        let (c_arr, c_schema) = export_to_c(Arc::new(array.clone()), schema).unwrap();
         let arr_ptr = c_arr as *mut pa::ffi::ArrowArray;
         let sch_ptr = c_schema as *mut pa::ffi::ArrowSchema;
         unsafe {
