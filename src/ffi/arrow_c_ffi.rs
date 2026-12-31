@@ -1620,6 +1620,11 @@ unsafe fn import_utf8_view(arr: &ArrowArray, ownership: Option<Box<ArrowArray>>)
 /// offsets+data while MinArrow stores them as `Vec64<String>` with individual
 /// heap allocations.
 ///
+/// Rows that refer to a null dictionary value are marked null in the null mask.
+/// The value itself is imported as an empty string, which keeps the codes unchanged.
+/// Under `shared_dict`, repeated values are dropped from the dictionary and the codes
+/// that refer to them are mapped to the first occurrence.
+///
 /// # Safety
 /// Caller must ensure dictionary pointers are valid and formatted correctly.
 unsafe fn import_categorical(
@@ -1702,29 +1707,69 @@ unsafe fn import_categorical(
         }
     }
 
+    /// Builds the array from its codes, and marks the rows that refer to a null
+    /// dictionary value as null.
+    fn build_array<T: Integer>(
+        codes: Buffer<T>,
+        dict: &Array,
+        dict_strings: Vec64<String>,
+        mut null_mask: Option<Bitmask>,
+    ) -> CategoricalArray<T> {
+        if let Some(dict_mask) = dict.null_mask().filter(|mask| mask.has_nulls()) {
+            for (row, code) in codes.iter().enumerate() {
+                let code = Integer::to_usize(*code);
+                // Codes under null rows can be out of range for the dictionary
+                if code < dict_mask.len() && !dict_mask.get(code) {
+                    null_mask
+                        .get_or_insert_with(|| Bitmask::new_set_all(codes.len(), true))
+                        .set_false(row);
+                }
+            }
+        }
+
+        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
+        let mut array = CategoricalArray::new(codes, dict_strings, null_mask);
+
+        // Dropping repeated values moves the values after them, therefore the codes are
+        // mapped to the new positions.
+        #[cfg(feature = "shared_dict")]
+        if array.dictionary.len() < dict.len() {
+            let new_codes: Vec64<T> = (0..dict.len())
+                .map(|code| dict.get_str(code).unwrap_or_default())
+                .map(|value| array.dictionary.lookup(value).unwrap())
+                .collect();
+            for code in array.data.as_mut_slice() {
+                if let Some(new_code) = new_codes.get(Integer::to_usize(*code)) {
+                    *code = *new_code;
+                }
+            }
+        }
+        array
+    }
+
     // Build codes & wrap
     match index_type {
         #[cfg(feature = "default_categorical_8")]
         CategoricalIndexType::UInt8 => {
             let codes_buf = unsafe { build_codes::<u8>(codes_ptr, offset, len, ownership) };
-            let arr = CategoricalArray::<u8>::new(codes_buf, dict_strings, null_mask);
+            let arr = build_array(codes_buf, &dict, dict_strings, null_mask);
             Arc::new(Array::TextArray(TextArray::Categorical8(Arc::new(arr))))
         }
         #[cfg(feature = "extended_categorical")]
         CategoricalIndexType::UInt16 => {
             let codes_buf = unsafe { build_codes::<u16>(codes_ptr, offset, len, ownership) };
-            let arr = CategoricalArray::<u16>::new(codes_buf, dict_strings, null_mask);
+            let arr = build_array(codes_buf, &dict, dict_strings, null_mask);
             Arc::new(Array::TextArray(TextArray::Categorical16(Arc::new(arr))))
         }
         CategoricalIndexType::UInt32 => {
             let codes_buf = unsafe { build_codes::<u32>(codes_ptr, offset, len, ownership) };
-            let arr = CategoricalArray::<u32>::new(codes_buf, dict_strings, null_mask);
+            let arr = build_array(codes_buf, &dict, dict_strings, null_mask);
             Arc::new(Array::TextArray(TextArray::Categorical32(Arc::new(arr))))
         }
         #[cfg(feature = "extended_categorical")]
         CategoricalIndexType::UInt64 => {
             let codes_buf = unsafe { build_codes::<u64>(codes_ptr, offset, len, ownership) };
-            let arr = CategoricalArray::<u64>::new(codes_buf, dict_strings, null_mask);
+            let arr = build_array(codes_buf, &dict, dict_strings, null_mask);
             Arc::new(Array::TextArray(TextArray::Categorical64(Arc::new(arr))))
         }
     }
