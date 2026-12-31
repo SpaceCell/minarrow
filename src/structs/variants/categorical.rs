@@ -174,7 +174,7 @@ impl<T: Integer> CategoricalArray<T> {
             for value in &unique_values {
                 codes.push(dictionary.add_cat(value)?);
             }
-            // The dictionary stores a repeated value once, therefore the values after it
+            // The dictionary only stores repeated values once, therefore the values after it
             // have new codes.
             if dictionary.len() < unique_values.len() {
                 for code in data.as_mut_slice() {
