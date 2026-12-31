@@ -1620,6 +1620,9 @@ unsafe fn import_utf8_view(arr: &ArrowArray, ownership: Option<Box<ArrowArray>>)
 /// offsets+data while MinArrow stores them as `Vec64<String>` with individual
 /// heap allocations.
 ///
+/// Rows that refer to a null dictionary value are marked null in the null mask. The
+/// value itself is imported as an empty string.
+///
 /// # Safety
 /// Caller must ensure dictionary pointers are valid and formatted correctly.
 unsafe fn import_categorical(
@@ -1671,11 +1674,12 @@ unsafe fn import_categorical(
         _ => panic!("Expected String32 dictionary"),
     };
     // Honours bit-level offset for the codes' null mask.
-    let null_mask = if !null_ptr.is_null() {
+    let mut null_mask = if !null_ptr.is_null() {
         Some(unsafe { import_null_mask_offset(null_ptr, offset, len) })
     } else {
         None
     };
+    let dict_mask = dict.null_mask().filter(|mask| mask.has_nulls());
 
     /// Builds a zero-copy or copied `Buffer<T>` for the codes, applying `offset`
     /// to advance the pointer / source slice into the windowed range.
@@ -1684,9 +1688,24 @@ unsafe fn import_categorical(
         offset: usize,
         len: usize,
         ownership: Option<Box<ArrowArray>>,
+        dict_mask: Option<&Bitmask>,
+        null_mask: &mut Option<Bitmask>,
     ) -> Buffer<T> {
         let typed_base = codes_ptr as *const T;
         let typed_start = unsafe { typed_base.add(offset) };
+        // Arrow allows nulls in a dictionary, while Minarrow stores them in the null mask only
+        if let Some(dict_mask) = dict_mask {
+            let codes = unsafe { slice::from_raw_parts(typed_start, len) };
+            for (row, code) in codes.iter().enumerate() {
+                let code = Integer::to_usize(*code);
+                // Codes under null rows can be out of range for the dictionary
+                if code < dict_mask.len() && !dict_mask.get(code) {
+                    null_mask
+                        .get_or_insert_with(|| Bitmask::new_set_all(len, true))
+                        .set_false(row);
+                }
+            }
+        }
         if let Some(arr_box) = ownership {
             let data_len_bytes = len * std::mem::size_of::<T>();
             let foreign = ForeignBuffer {
@@ -1706,24 +1725,32 @@ unsafe fn import_categorical(
     match index_type {
         #[cfg(feature = "default_categorical_8")]
         CategoricalIndexType::UInt8 => {
-            let codes_buf = unsafe { build_codes::<u8>(codes_ptr, offset, len, ownership) };
+            let codes_buf = unsafe {
+                build_codes::<u8>(codes_ptr, offset, len, ownership, dict_mask, &mut null_mask)
+            };
             let arr = CategoricalArray::<u8>::new(codes_buf, dict_strings, null_mask);
             Arc::new(Array::TextArray(TextArray::Categorical8(Arc::new(arr))))
         }
         #[cfg(feature = "extended_categorical")]
         CategoricalIndexType::UInt16 => {
-            let codes_buf = unsafe { build_codes::<u16>(codes_ptr, offset, len, ownership) };
+            let codes_buf = unsafe {
+                build_codes::<u16>(codes_ptr, offset, len, ownership, dict_mask, &mut null_mask)
+            };
             let arr = CategoricalArray::<u16>::new(codes_buf, dict_strings, null_mask);
             Arc::new(Array::TextArray(TextArray::Categorical16(Arc::new(arr))))
         }
         CategoricalIndexType::UInt32 => {
-            let codes_buf = unsafe { build_codes::<u32>(codes_ptr, offset, len, ownership) };
+            let codes_buf = unsafe {
+                build_codes::<u32>(codes_ptr, offset, len, ownership, dict_mask, &mut null_mask)
+            };
             let arr = CategoricalArray::<u32>::new(codes_buf, dict_strings, null_mask);
             Arc::new(Array::TextArray(TextArray::Categorical32(Arc::new(arr))))
         }
         #[cfg(feature = "extended_categorical")]
         CategoricalIndexType::UInt64 => {
-            let codes_buf = unsafe { build_codes::<u64>(codes_ptr, offset, len, ownership) };
+            let codes_buf = unsafe {
+                build_codes::<u64>(codes_ptr, offset, len, ownership, dict_mask, &mut null_mask)
+            };
             let arr = CategoricalArray::<u64>::new(codes_buf, dict_strings, null_mask);
             Arc::new(Array::TextArray(TextArray::Categorical64(Arc::new(arr))))
         }
