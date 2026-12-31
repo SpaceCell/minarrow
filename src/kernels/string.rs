@@ -2620,8 +2620,7 @@ pub fn cross_tabulate(
             n_cols_seen = col_labels.len();
             let nrows = row_labels.len();
             // Rebuild flat buffer with wider stride
-            let mut new_counts = Vec64::<u64>::with_capacity(nrows * n_cols_seen);
-            new_counts.resize(nrows * n_cols_seen, 0);
+            let mut new_counts = Vec64::<u64>::zeros(nrows * n_cols_seen);
             for r in 0..nrows {
                 for c in 0..old_cols {
                     if r * old_cols + c < counts.len() {
