@@ -1737,6 +1737,8 @@ dependencies = [
 [[package]]
 name = "vec64"
 version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "add648812ffeec3a1c96cc10b3ad89df0ac29759493f4651cc7c4a156a5bb256"
 dependencies = [
  "libc",
 ]
