@@ -225,7 +225,7 @@ mod apache_arrow_test {
 
             // println!("Minarrow Pre-roundtrip for '{:?}':\n{:#?}", *col.field, array_arc);
 
-            let (c_arr, c_schema) = export_to_c(array_arc.clone(), schema);
+            let (c_arr, c_schema) = export_to_c(array_arc.clone(), schema).unwrap();
 
             // SAFETY: Arrow-RS expects raw pointers to FFI_ArrowArray/Schema
             let arr_ptr = c_arr as *mut FFI_ArrowArray;

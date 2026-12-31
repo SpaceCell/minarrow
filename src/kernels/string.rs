@@ -314,7 +314,7 @@ pub fn concat_str_dict<T: Integer, U: Integer>(
             }
         }
 
-        offsets[i + 1] = T::from_usize(cur);
+        offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
     Ok(StringArray {
@@ -1397,7 +1397,7 @@ macro_rules! unary_str_transform {
                     data.extend_from_slice(t.as_bytes());
                     cur += t.len();
                 }
-                offsets[i + 1] = T::from_usize(cur);
+                offsets[i + 1] = T::try_from_usize(cur)?;
             }
 
             Ok(StringArray {
@@ -1863,7 +1863,7 @@ pub fn substring_str<T: Integer>(
             data.extend_from_slice(t.as_bytes());
             cur += t.len();
         }
-        offsets[i + 1] = T::from_usize(cur);
+        offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
     Ok(StringArray {
@@ -1993,7 +1993,7 @@ pub fn replace_str<T: Integer>(
             data.extend_from_slice(t.as_bytes());
             cur += t.len();
         }
-        offsets[i + 1] = T::from_usize(cur);
+        offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
     Ok(StringArray {
@@ -2120,7 +2120,7 @@ pub fn repeat_str<T: Integer>(
             }
             cur += bytes.len() * n;
         }
-        offsets[i + 1] = T::from_usize(cur);
+        offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
     Ok(StringArray {
@@ -2262,7 +2262,7 @@ pub fn pad_str<T: Integer>(
                 cur += s.len() + padding * pad_bytes;
             }
         }
-        offsets[i + 1] = T::from_usize(cur);
+        offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
     Ok(StringArray {
@@ -2468,7 +2468,7 @@ pub fn regex_replace_str<T: Integer>(
             data.extend_from_slice(t.as_bytes());
             cur += t.len();
         }
-        offsets[i + 1] = T::from_usize(cur);
+        offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
     Ok(StringArray {
@@ -4114,6 +4114,18 @@ mod tests {
                 assert_eq!(counts[r][c], pairs.count() as u64, "row {row}, column {col}");
             }
         }
+    }
+
+    #[test]
+    fn test_text_over_the_offset_limit_returns_an_error() {
+        // `i8` offsets reach their limit at 127 bytes, therefore the strings can be short
+        let text = "x".repeat(64);
+        let s = str_array::<i8>(&[&text]);
+        let d = dict_array::<u32>(&[&text]);
+        let overflow = |result| matches!(result, Err(KernelError::Overflow(_)));
+        assert!(overflow(concat_str_dict((&s, 0, 1), (&d, 0, 1))));
+        assert!(overflow(repeat_str((&s, 0, 1), 2)));
+        assert!(overflow(replace_str((&s, 0, 1), "x", "xy")));
     }
 
     #[cfg(feature = "views")]

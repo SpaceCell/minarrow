@@ -56,7 +56,7 @@ use crate::ffi::schema::Schema;
 /// `schema.fields[0]` supplies the logical type for the export (preserves
 /// Timestamp/Time/Duration/Interval semantics).
 pub fn export(array: Arc<Array>, schema: Schema) -> Result<ArrayRef, MinarrowError> {
-    let (c_arr, c_schema) = export_to_c(array, schema);
+    let (c_arr, c_schema) = export_to_c(array, schema)?;
 
     // Reinterpret as arrow-rs's layout-identical FFI structs, move contents
     // out (arrow-rs takes ownership of the release callback), then free the
