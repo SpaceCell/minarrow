@@ -24,6 +24,8 @@
 use std::convert::From;
 #[cfg(feature = "scalar_type")]
 use std::fmt::{self, Display, Formatter};
+#[cfg(feature = "hash")]
+use std::ptr::from_ref;
 
 #[cfg(feature = "scalar_type")]
 use num_traits::Pow;
@@ -1912,7 +1914,11 @@ impl Eq for Scalar {}
 #[cfg(feature = "hash")]
 impl std::hash::Hash for Scalar {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::mem::discriminant(self).hash(state);
+        // Hash the variant number as a full word, as hashing it as a single byte slows down
+        // grouping by 128-bit decimals.
+        // SAFETY: The first byte of a `repr(C, u8)` enum is always its variant number.
+        let number = unsafe { from_ref(self).cast::<u8>().read() };
+        (number as usize).hash(state);
         match self {
             Scalar::Null => {}
             Scalar::Boolean(v) => v.hash(state),
@@ -3455,6 +3461,66 @@ mod tests {
 
         // Different data types remain unequal.
         assert_ne!(Int32(3), Float64(3.0));
+    }
+
+    #[cfg(feature = "hash")]
+    #[test]
+    fn test_equal_scalars_hash_equally() {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+
+        fn hash_of(s: &Scalar) -> u64 {
+            let mut h = DefaultHasher::new();
+            s.hash(&mut h);
+            h.finish()
+        }
+
+        fn scalars(text: String) -> Vec<Scalar> {
+            vec![
+                Scalar::Null,
+                Scalar::Boolean(true),
+                #[cfg(feature = "extended_numeric_types")]
+                Scalar::Int8(1),
+                #[cfg(feature = "extended_numeric_types")]
+                Scalar::Int16(1),
+                Scalar::Int32(1),
+                Scalar::Int64(1),
+                #[cfg(feature = "extended_numeric_types")]
+                Scalar::UInt8(1),
+                #[cfg(feature = "extended_numeric_types")]
+                Scalar::UInt16(1),
+                Scalar::UInt32(1),
+                Scalar::UInt64(1),
+                Scalar::Float32(1.0),
+                Scalar::Float64(1.0),
+                #[cfg(feature = "decimal")]
+                Scalar::Decimal32(1, 9, 2),
+                #[cfg(feature = "decimal")]
+                Scalar::Decimal64(1, 9, 2),
+                #[cfg(feature = "decimal")]
+                Scalar::Decimal128(1.into(), 9, 2),
+                Scalar::String32(text.clone().into()),
+                #[cfg(feature = "large_string")]
+                Scalar::String64(text.into()),
+                #[cfg(feature = "datetime")]
+                Scalar::Datetime32(1),
+                #[cfg(feature = "datetime")]
+                Scalar::Datetime64(1),
+                #[cfg(feature = "datetime")]
+                Scalar::Interval,
+            ]
+        }
+
+        // Text with spare capacity must still match the same text without it.
+        let mut spare = String::with_capacity(64);
+        spare.push_str("abc");
+        let (left, right) = (scalars("abc".to_string()), scalars(spare));
+        for (i, a) in left.iter().enumerate() {
+            for (j, b) in right.iter().enumerate() {
+                assert_eq!(a == b, i == j, "{a:?} and {b:?}");
+                assert_eq!(hash_of(a) == hash_of(b), i == j, "{a:?} and {b:?}");
+            }
+        }
     }
 
     #[test]
