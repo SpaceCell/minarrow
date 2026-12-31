@@ -100,7 +100,7 @@ mod arrow_c_integration {
         ($arr_enum:expr, $arrow_ty:expr, $nullable:expr, $checker:path) => {{
             let name = "x";
             let schema = schema_for(name, $arrow_ty.clone(), $nullable);
-            let (arrow_ptr, schema_ptr) = export_to_c(Arc::new($arr_enum), schema);
+            let (arrow_ptr, schema_ptr) = export_to_c(Arc::new($arr_enum), schema).unwrap();
 
             let ok = unsafe { $checker(arrow_ptr) };
             assert_eq!(ok, 1, "C inspector failed for {:?}", $arrow_ty);

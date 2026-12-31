@@ -183,7 +183,7 @@ let df = table.to_polars();                   // DataFrame
 
 // FFI via the Arrow C Data Interface
 use minarrow::ffi::arrow_c_ffi::export_to_c;
-let (array_ptr, schema_ptr) = export_to_c(array, schema);
+let (array_ptr, schema_ptr) = export_to_c(array, schema)?;
 ```
 
 ## Architecture

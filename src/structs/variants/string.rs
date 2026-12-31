@@ -91,6 +91,18 @@ use vec64::Vec64;
 /// Arrow type. Doing so maintains a memory layout compatible with Arrow, enabling
 /// zero-copy data transfer between this structure and Arrow arrays.
 ///
+/// ## Offsets
+/// Minarrow intentionally breaks from the Arrow specification at rest by using unsigned
+/// rather than signed integers for string offsets. The Arrow documentation cites Java and
+/// JVM compatibility as a reason to prefer signed integers. In Minarrow, this would mean a
+/// type juggling penalty when converting between categorical and string types.
+///
+/// Instead, given `u32` and `i32` have the same bit representation between 0 and `i32::MAX`,
+/// and `u64` and `i64` between 0 and `i64::MAX`, Minarrow reinterprets the bits at the FFI
+/// boundary when moving into official Arrow, at no cost. The exception is `String32` arrays
+/// with more than 2 GiB of text, where the export returns an error that suggests
+/// `LargeString`.
+///
 /// ## Example
 /// ```rust
 /// use minarrow::{StringArray, MaskedArray, vec64};
@@ -250,15 +262,12 @@ impl<T: Integer> StringArray<T> {
     pub fn from_vec64(strings: Vec64<&str>, null_mask: Option<Bitmask>) -> Self {
         let mut offsets = Vec64::with_capacity(strings.len() + 1);
         let mut data = Vec64::new();
-        let mut current_offset = T::zero();
 
-        offsets.push(current_offset);
+        offsets.push(T::zero());
         for s in strings.iter() {
             let bytes = s.as_bytes();
             data.extend_from_slice(bytes);
-            current_offset =
-                current_offset + T::from(bytes.len()).expect("offset conversion failed");
-            offsets.push(current_offset);
+            offsets.push(T::from_usize(data.len()));
         }
 
         Self {
@@ -273,15 +282,12 @@ impl<T: Integer> StringArray<T> {
     pub fn from_vec64_owned(strings: Vec64<String>, null_mask: Option<Bitmask>) -> Self {
         let mut offsets = Vec64::with_capacity(strings.len() + 1);
         let mut data = Vec64::new();
-        let mut current_offset = T::zero();
 
-        offsets.push(current_offset);
+        offsets.push(T::zero());
         for s in strings.iter() {
             let bytes = s.as_bytes();
             data.extend_from_slice(bytes);
-            current_offset =
-                current_offset + T::from(bytes.len()).expect("offset conversion failed");
-            offsets.push(current_offset);
+            offsets.push(T::from_usize(data.len()));
         }
 
         Self {
@@ -483,9 +489,8 @@ impl<T: Integer> StringArray<T> {
     /// Pushes a string onto the array.
     #[inline]
     pub fn push_str(&mut self, value: &str) {
-        let len_before = <T as NumCast>::from(self.data.len()).unwrap();
+        let new_offset = T::from_usize(self.data.len() + value.len());
         self.data.extend_from_slice(value.as_bytes());
-        let new_offset = len_before + <T as NumCast>::from(value.len()).unwrap();
         self.offsets.push(new_offset);
         let idx = self.len() - 1;
         if let Some(m) = &mut self.null_mask {
@@ -1036,6 +1041,8 @@ impl<T: Integer> MaskedArray for StringArray<T> {
         // Byte range in other's data buffer
         let src_byte_start = other.offsets[0].to_usize();
         let src_byte_end = other.offsets[other_len].to_usize();
+        // Adding offsets can overflow, therefore check that the combined text fits the offset type
+        T::from_usize(prev_last_offset.to_usize() + src_byte_end - src_byte_start);
         self.data
             .extend_from_slice(&other.data[src_byte_start..src_byte_end]);
 
@@ -1089,6 +1096,9 @@ impl<T: Integer> MaskedArray for StringArray<T> {
         // Byte range in other's data buffer for rows [offset..offset+len)
         let src_byte_start = other.offsets[offset].to_usize();
         let src_byte_end = other.offsets[offset + len].to_usize();
+        // Adding offsets can overflow, therefore check that the combined text fits the offset type
+        let total_bytes = prev_last_offset.to_usize() + src_byte_end - src_byte_start;
+        T::try_from_usize(total_bytes)?;
         self.data
             .extend_from_slice(&other.data[src_byte_start..src_byte_end]);
 
@@ -1142,6 +1152,10 @@ impl<T: Integer> MaskedArray for StringArray<T> {
         let other_base = other.offsets[0].to_usize();
         let other_end = other.offsets[other_len].to_usize();
         let other_data_len = other_end - other_base;
+
+        // The conversions below panic on overflow, therefore return an error before any change
+        let total_bytes = self.offsets[orig_len].to_usize() + other_data_len;
+        T::try_from_usize(total_bytes)?;
 
         // Build new data using Vec64
         let mut new_data = Vec64::with_capacity(self.data.len() + other_data_len);
@@ -1617,6 +1631,11 @@ impl<T: Integer> Concatenate for StringArray<T> {
         mut self,
         other: Self,
     ) -> core::result::Result<Self, crate::enums::error::MinarrowError> {
+        // `append_array` panics on overflow, therefore return an error before calling it
+        let total_bytes = self.offsets[self.len()].to_usize()
+            + other.offsets[other.len()].to_usize()
+            - other.offsets[0].to_usize();
+        T::try_from_usize(total_bytes)?;
         // Consume other and extend self with its data
         self.append_array(&other);
         Ok(self)
@@ -1715,6 +1734,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::enums::error::KernelError;
 
     fn offsets<T: Integer>(slice: &[u64]) -> Vec64<T> {
         slice.iter().map(|&x| T::from(x).unwrap()).collect()
@@ -2271,6 +2291,29 @@ mod tests {
                 message: "string offsets are empty, expected at least 1".to_string(),
             }
         );
+    }
+
+    // `i8` offsets reach their limit at 127 bytes, therefore the strings can be short
+    #[test]
+    fn text_over_the_offset_limit_returns_an_error() {
+        let arr = StringArray::<i8>::from_slice(&[&"x".repeat(64)]);
+        let overflow = MinarrowError::from(KernelError::Overflow("128 does not fit i8".to_string()));
+        assert_eq!(arr.clone().append_range(&arr, 0, 1).unwrap_err(), overflow);
+        assert_eq!(arr.clone().insert_rows(0, &arr).unwrap_err(), overflow);
+        assert_eq!(arr.clone().concat(arr).unwrap_err(), overflow);
+    }
+
+    #[test]
+    #[should_panic(expected = "overflow casting usize -> offset type")]
+    fn push_str_panics_on_text_over_the_offset_limit() {
+        StringArray::<i8>::from_slice(&[&"x".repeat(64)]).push_str(&"x".repeat(64));
+    }
+
+    #[test]
+    #[should_panic(expected = "overflow casting usize -> offset type")]
+    fn append_array_panics_on_text_over_the_offset_limit() {
+        let arr = StringArray::<i8>::from_slice(&[&"x".repeat(64)]);
+        arr.clone().append_array(&arr);
     }
 
     #[test]
