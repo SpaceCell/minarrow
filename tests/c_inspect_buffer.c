@@ -27,7 +27,7 @@ typedef struct Buffer {
     };
 } Buffer;
 
-/* The null mask is omitted, as it does not have a fixed C layout. */
+/* The null mask is omitted, as its layout is not C-ABI compatible. */
 typedef struct IntegerArray {
     Buffer data;
 } IntegerArray;

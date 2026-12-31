@@ -156,7 +156,7 @@ pub struct DatetimeArray<T> {
     pub dtype: Dt,
 }
 
-// Confirm at compile time that the array occupies three 64-byte cache lines.
+// Fail the build if the array exceeds three 64-byte cache lines.
 const _: () = assert!(size_of::<DatetimeArray<i64>>() == 192);
 const _: () = assert!(align_of::<DatetimeArray<i64>>() == 64);
 

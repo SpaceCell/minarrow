@@ -55,8 +55,7 @@ use crate::structs::shared_buffer::internal::pvec::{
 /// Each backend defines static `Vtable` instances (e.g., `OWNED_VT`, `STATIC_VT`)
 /// assigned at buffer creation.
 ///
-/// The table has a fixed layout, which allows code built with another compiler to copy
-/// and free the buffer.
+/// The layout is C-ABI compatible.
 #[repr(C)]
 pub(crate) struct Vtable {
     pub(crate) clone:
@@ -72,7 +71,7 @@ pub(crate) struct Vtable {
     pub(crate) memfd_fd: unsafe extern "C-unwind" fn(&AtomicPtr<()>) -> i32,
 }
 
-// Compile-time checks for the size and field positions that C programs rely on.
+// Compile-time checks for the C-ABI compatible layout.
 const _: () = {
     const WORD: usize = size_of::<usize>();
     assert!(size_of::<Vtable>() == 6 * WORD);
