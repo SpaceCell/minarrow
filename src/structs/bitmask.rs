@@ -74,6 +74,10 @@ pub struct Bitmask {
     len: usize,
 }
 
+// Fail the build if the bitmask exceeds one 64-byte cache line.
+const _: () = assert!(size_of::<Bitmask>() == 64);
+const _: () = assert!(align_of::<Bitmask>() == 64);
+
 impl Bitmask {
     /// Constructs a new, empty array.
     ///

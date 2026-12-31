@@ -79,7 +79,9 @@
 
 use std::fmt::{Display, Formatter};
 use std::hint::unreachable_unchecked;
+use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut, RangeBounds};
+use std::ptr::NonNull;
 use std::{fmt, mem};
 
 use crate::log::warn;
@@ -123,19 +125,40 @@ use crate::traits::print::{MAX_PREVIEW, preview_len};
 /// aligned by default, but IPC writers from other crates *(e.g., `Arrow-Rs`, `Arrow2` etc., at the time of writing)*
 /// use 8-byte alignment, and may for e.g., check at kernel run-time.
 /// - The Arrow specification confirms both are valid, with 64-byte being the optimal format for SIMD.
+///
+/// ### Layout
+/// The layout is C-ABI compatible, and pointer and length are in the same position for
+/// owned and shared buffers.
+#[repr(C)]
 pub struct Buffer<T> {
     storage: Storage<T>,
 }
 
 /// Internal memory ownership tracking store
 /// for `Buffer`
+///
+/// The layout is C-ABI compatible, with the pointer and length in the same position for every
+/// variant below. The variant numbers are part of the layout.
+///
+/// Buffers of references cannot be converted to a shorter lifetime, as this would allow
+/// short-lived references to be written to memory that outlives them:
+///
+/// ```compile_fail
+/// use minarrow::Buffer;
+///
+/// fn shorten<'a>(buffer: Buffer<&'static str>) -> Buffer<&'a str> {
+///     buffer
+/// }
+/// ```
+#[repr(C, u8)]
 enum Storage<T> {
-    Owned(Vec64<T>),
+    Owned(Vec64<T>) = 0,
     Shared {
+        ptr: NonNull<T>, // first element of the window
+        len: usize,      // element count
         owner: SharedBuffer,
-        offset: usize, // element index (not bytes)
-        len: usize,    // element count
-    },
+    } = 1,
+    // The number 2 is reserved.
     /// Non-owning in-place mutable view over an externally owned window.
     ///
     /// Reads and writes go straight through the raw pointer with no
@@ -144,10 +167,39 @@ enum Storage<T> {
     /// and guarantees it outlives the view and that no other reference aliases
     /// the same elements.
     UnsafeMut {
-        ptr: *mut T,
+        ptr: NonNull<T>,
         len: usize, // element count
-    },
+        // Prevents conversion to a buffer of shorter-lived references.
+        _invariant: PhantomData<*mut T>,
+    } = 3,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    const WORD: usize = size_of::<usize>();
+    assert!(size_of::<Buffer<i64>>() == 7 * WORD);
+    assert!(align_of::<Buffer<i64>>() == align_of::<usize>());
+
+    /// Checks the storage number, pointer and length by reading them from their fixed positions.
+    const fn check(storage: Storage<()>, number: u8, ptr: NonNull<()>, len: usize) {
+        let buffer = Buffer { storage };
+        let start = std::ptr::from_ref(&buffer).cast::<u8>();
+        // SAFETY: every read is within `buffer`. `ptr` is dangling, and can therefore be
+        // read as an integer at compile time.
+        unsafe {
+            assert!(start.read() == number);
+            let expected = std::ptr::from_ref(&ptr).cast::<usize>().read();
+            assert!(start.add(WORD).cast::<usize>().read() == expected);
+            assert!(start.add(2 * WORD).cast::<usize>().read() == len);
+        }
+        mem::forget(buffer);
+    }
+
+    let ptr = NonNull::dangling();
+    check(Storage::Owned(Vec64::new()), 0, ptr, 0);
+    check(Storage::Shared { ptr, len: 7, owner: SharedBuffer::new() }, 1, ptr, 7);
+    check(Storage::UnsafeMut { ptr, len: 7, _invariant: PhantomData }, 3, ptr, 7);
+};
 
 impl<T: Clone> Buffer<T> {
     /// Construct an owned buffer from a slice, copying the data into an aligned Vec64.
@@ -190,7 +242,12 @@ impl<T> Buffer<T> {
     #[inline]
     pub unsafe fn from_unsafe_mut(ptr: *mut T, len: usize) -> Self {
         Self {
-            storage: Storage::UnsafeMut { ptr, len },
+            storage: Storage::UnsafeMut {
+                // SAFETY: the caller guarantees that `ptr` is valid, therefore it is not null.
+                ptr: unsafe { NonNull::new_unchecked(ptr) },
+                len,
+                _invariant: PhantomData,
+            },
         }
     }
 
@@ -257,9 +314,9 @@ impl<T> Buffer<T> {
         let len = bytes.len() / size_of_t;
         Self {
             storage: Storage::Shared {
-                owner,
-                offset: 0,
+                ptr: NonNull::from(bytes).cast(),
                 len,
+                owner,
             },
         }
     }
@@ -272,6 +329,10 @@ impl<T> Buffer<T> {
     ///
     /// This is used by Matrix::to_table to create per-column FloatArray
     /// buffers that all share the same contiguous allocation.
+    ///
+    /// # Panics
+    /// Panics if the window extends past the end of the SharedBuffer, or if a non-empty
+    /// window is not aligned for T.
     #[inline]
     pub fn from_shared_column(owner: SharedBuffer, offset: usize, len: usize) -> Self {
         let byte_len = owner.len();
@@ -285,8 +346,24 @@ impl<T> Buffer<T> {
             "from_shared_column: offset {} + len {} (x{}B) exceeds allocation of {} bytes",
             offset, len, elem_size, byte_len
         );
+        // SAFETY: the window is within the shared allocation, as checked above.
+        let ptr = unsafe { NonNull::from(owner.as_slice()).cast::<T>().add(offset) };
+        assert!(
+            len == 0 || ptr.is_aligned(),
+            "from_shared_column: pointer {:p} is not aligned to {} bytes",
+            ptr, std::mem::align_of::<T>()
+        );
+        // Replace the pointer when an empty window is unaligned, as Rust requires an aligned
+        // pointer even for empty slices.
+        if len == 0 && !ptr.is_aligned() {
+            let owner = SharedBuffer::new();
+            let ptr = NonNull::from(owner.as_slice()).cast();
+            return Self {
+                storage: Storage::Shared { ptr, len, owner },
+            };
+        }
         Self {
-            storage: Storage::Shared { owner, offset, len },
+            storage: Storage::Shared { ptr, len, owner },
         }
     }
 
@@ -351,9 +428,9 @@ impl<T> Buffer<T> {
 
         Self {
             storage: Storage::Shared {
-                owner: owner_slice,
-                offset: 0,
+                ptr: NonNull::from(owner_slice.as_slice()).cast(),
                 len,
+                owner: owner_slice,
             },
         }
     }
@@ -398,9 +475,9 @@ impl<T> Buffer<T> {
 
         Ok(Self {
             storage: Storage::Shared {
-                owner: shared,
-                offset: 0,
+                ptr: NonNull::from(shared.as_slice()).cast(),
                 len,
+                owner: shared,
             },
         })
     }
@@ -444,9 +521,9 @@ impl<T> Buffer<T> {
 
         Ok(Self {
             storage: Storage::Shared {
-                owner: shared,
-                offset: 0,
+                ptr: NonNull::from(shared.as_slice()).cast(),
                 len,
+                owner: shared,
             },
         })
     }
@@ -480,14 +557,11 @@ impl<T> Buffer<T> {
     pub fn as_slice(&self) -> &[T] {
         match &self.storage {
             Storage::Owned(vec) => vec.as_slice(),
-            Storage::Shared { owner, offset, len } => {
-                let bytes = owner.as_slice();
-                let size_of_t = std::mem::size_of::<T>();
-                let ptr = unsafe { bytes.as_ptr().add(offset * size_of_t) };
-                unsafe { std::slice::from_raw_parts(ptr as *const T, *len) }
-            }
-            Storage::UnsafeMut { ptr, len } => unsafe {
-                std::slice::from_raw_parts(*ptr as *const T, *len)
+            Storage::Shared { ptr, len, .. } => unsafe {
+                std::slice::from_raw_parts(ptr.as_ptr(), *len)
+            },
+            Storage::UnsafeMut { ptr, len, .. } => unsafe {
+                std::slice::from_raw_parts(ptr.as_ptr(), *len)
             },
         }
     }
@@ -497,8 +571,8 @@ impl<T> Buffer<T> {
     /// An `UnsafeMut` view returns its borrowed window in place with no copy.
     #[inline]
     pub fn as_mut_slice(&mut self) -> &mut [T] {
-        if let Storage::UnsafeMut { ptr, len } = self.storage {
-            return unsafe { std::slice::from_raw_parts_mut(ptr, len) };
+        if let Storage::UnsafeMut { ptr, len, .. } = self.storage {
+            return unsafe { std::slice::from_raw_parts_mut(ptr.as_ptr(), len) };
         }
         self.make_owned_mut().as_mut_slice()
     }
@@ -556,11 +630,7 @@ impl<T> Buffer<T> {
     pub fn capacity(&self) -> usize {
         match &self.storage {
             Storage::Owned(vec) => vec.capacity(),
-            Storage::Shared {
-                owner: _,
-                offset: _,
-                len,
-            } => {
+            Storage::Shared { len, .. } => {
                 // Only the viewed slice is available, no reserve
                 *len
             }
@@ -575,7 +645,19 @@ impl<T> Buffer<T> {
         if let Storage::Owned(ref mut vec) = self.storage {
             return vec;
         }
+        self.copy_to_owned()
+    }
 
+    /// Copies a shared buffer into an owned `Vec64<T>` and returns it.
+    ///
+    /// This is kept out of line to allow the compiler to inline `make_owned_mut`, which
+    /// `push` calls for every element.
+    ///
+    /// # Panics
+    /// Panics if the buffer is an `UnsafeMut` window.
+    #[cold]
+    #[inline(never)]
+    fn copy_to_owned(&mut self) -> &mut Vec64<T> {
         // A borrowed window cannot become owned without detaching its writes
         // from the backing allocation, so any path that needs to grow or
         // re-own it is a contract violation.
@@ -587,16 +669,14 @@ impl<T> Buffer<T> {
         // This doesn't borrow `self.storage` across the replacement.
         let new_vec = match mem::replace(&mut self.storage, Storage::Owned(Vec64::with_capacity(0)))
         {
-            Storage::Shared { owner, offset, len } => {
+            Storage::Shared { ptr, len, owner } => {
                 // Build a new Vec64<T> from the shared slice
-                let bytes = owner.as_slice();
-                let size_of_t = std::mem::size_of::<T>();
-                let ptr = unsafe { bytes.as_ptr().add(offset * size_of_t) };
                 let mut v = Vec64::with_capacity(len);
                 unsafe {
-                    std::ptr::copy_nonoverlapping(ptr as *const T, v.as_mut_ptr(), len);
+                    std::ptr::copy_nonoverlapping(ptr.as_ptr(), v.as_mut_ptr(), len);
                     v.set_len(len);
                 }
+                drop(owner);
                 v
             }
             _ => unreachable!(),
@@ -674,7 +754,8 @@ impl<T> Buffer<T> {
     ///
     /// - `Owned(Vec64<T>)` is frozen in place via `SharedBuffer::from_vec64_typed`,
     ///   yielding `(shared, 0, len)`.
-    /// - `Shared { owner, offset, len }` returns the underlying components unchanged.
+    /// - `Shared { ptr, len, owner }` returns the owner unchanged, with the offset of the
+    ///   window from the start of the owner.
     ///
     /// Returned offset and length are in elements of `T`. Used by containers that
     /// need to split a backing buffer into per-column shared views (e.g. `Matrix::to_table`).
@@ -689,12 +770,15 @@ impl<T> Buffer<T> {
                 let shared = unsafe { SharedBuffer::from_vec64_typed(vec) };
                 (shared, 0, len)
             }
-            Storage::Shared { owner, offset, len } => (owner, offset, len),
-            Storage::UnsafeMut { ptr, len } => {
+            Storage::Shared { ptr, len, owner } => {
+                let offset = Self::shared_offset(&owner, ptr);
+                (owner, offset, len)
+            }
+            Storage::UnsafeMut { ptr, len, .. } => {
                 // Snapshot the borrowed window into a fresh Vec64 and freeze it.
                 let mut v = Vec64::with_capacity(len);
                 unsafe {
-                    std::ptr::copy_nonoverlapping(ptr as *const T, v.as_mut_ptr(), len);
+                    std::ptr::copy_nonoverlapping(ptr.as_ptr(), v.as_mut_ptr(), len);
                     v.set_len(len);
                 }
                 let shared = unsafe { SharedBuffer::from_vec64_typed(v) };
@@ -711,10 +795,22 @@ impl<T> Buffer<T> {
     #[inline]
     pub fn shared_parts(&self) -> Option<(&SharedBuffer, usize, usize)> {
         match &self.storage {
-            Storage::Shared { owner, offset, len } => Some((owner, *offset, *len)),
+            Storage::Shared { ptr, len, owner } => {
+                Some((owner, Self::shared_offset(owner, *ptr), *len))
+            }
             Storage::Owned(_) => None,
             Storage::UnsafeMut { .. } => None,
         }
+    }
+
+    /// Returns the element offset of a shared window from the start of `owner`.
+    #[inline]
+    fn shared_offset(owner: &SharedBuffer, ptr: NonNull<T>) -> usize {
+        let size_of_t = std::mem::size_of::<T>();
+        if size_of_t == 0 {
+            return 0;
+        }
+        (ptr.as_ptr() as usize - owner.as_slice().as_ptr() as usize) / size_of_t
     }
 
     /// Returns one window spanning `self` followed by `next`, when both are
@@ -728,22 +824,24 @@ impl<T> Buffer<T> {
     pub fn adjacent_window(&self, next: &Self) -> Option<Self> {
         let (
             Storage::Shared {
-                owner: a,
-                offset: a_offset,
+                ptr: a_ptr,
                 len: a_len,
+                owner: a,
             },
             Storage::Shared {
-                owner: b,
-                offset: b_offset,
+                ptr: b_ptr,
                 len: b_len,
+                owner: b,
             },
         ) = (&self.storage, &next.storage)
         else {
             return None;
         };
+        let a_offset = Self::shared_offset(a, *a_ptr);
+        let b_offset = Self::shared_offset(b, *b_ptr);
         // Owners with the same base address share one allocation, and
         // offsets count from that base.
-        if a.as_slice().as_ptr() != b.as_slice().as_ptr() || a_offset + a_len != *b_offset {
+        if a.as_slice().as_ptr() != b.as_slice().as_ptr() || a_offset + a_len != b_offset {
             return None;
         }
         // Either owner keeps the allocation alive, and the longer one covers
@@ -751,9 +849,9 @@ impl<T> Buffer<T> {
         let owner = if b.len() >= a.len() { b.clone() } else { a.clone() };
         Some(Buffer {
             storage: Storage::Shared {
-                owner,
-                offset: *a_offset,
+                ptr: *a_ptr,
                 len: a_len + b_len,
+                owner,
             },
         })
     }
@@ -770,9 +868,9 @@ impl<T> Buffer<T> {
     /// Panics if `offset + len` exceeds the buffer length.
     pub(crate) fn shared_window(&self, offset: usize, len: usize) -> Option<Self> {
         let Storage::Shared {
-            owner,
-            offset: base,
+            ptr: base,
             len: base_len,
+            owner,
         } = &self.storage
         else {
             return None;
@@ -784,9 +882,10 @@ impl<T> Buffer<T> {
         );
         Some(Buffer {
             storage: Storage::Shared {
-                owner: owner.clone(),
-                offset: base + offset,
+                // SAFETY: `offset` is within the window, as checked above.
+                ptr: unsafe { base.add(offset) },
                 len,
+                owner: owner.clone(),
             },
         })
     }
@@ -825,20 +924,21 @@ impl<T: Clone> Buffer<T> {
             Storage::Owned(vec) => Self {
                 storage: Storage::Owned(vec.split_off(at)),
             },
-            Storage::Shared { owner, offset, len } => {
+            Storage::Shared { ptr, len, owner } => {
                 let after = Storage::Shared {
-                    owner: owner.clone(),
-                    offset: *offset + at,
+                    // SAFETY: `at` is within the window, as checked above.
+                    ptr: unsafe { ptr.add(at) },
                     len: *len - at,
+                    owner: owner.clone(),
                 };
                 *len = at;
                 Self { storage: after }
             }
-            Storage::UnsafeMut { ptr, len } => {
+            Storage::UnsafeMut { ptr, len, .. } => {
                 // SAFETY: `at` is within the window, therefore the second half stays inside
                 // the memory that the caller of `from_unsafe_mut` guarantees. The first half
                 // ends at `at`, which keeps the two windows from overlapping.
-                let after = unsafe { Self::from_unsafe_mut(ptr.add(at), *len - at) };
+                let after = unsafe { Self::from_unsafe_mut(ptr.as_ptr().add(at), *len - at) };
                 *len = at;
                 after
             }
@@ -888,7 +988,7 @@ impl<T: Copy> Buffer<T> {
         }
         match &mut self.storage {
             Storage::Owned(vec) => vec.truncate(new_len),
-            Storage::Shared { offset: _, len, .. } => {
+            Storage::Shared { len, .. } => {
                 *len = new_len;
             }
             // Narrow the window in place; the backing allocation is untouched.
@@ -903,16 +1003,16 @@ impl<T: Clone> Clone for Buffer<T> {
     fn clone(&self) -> Self {
         match &self.storage {
             Storage::Owned(vec) => Buffer::from_vec64(vec.clone()),
-            Storage::Shared { owner, offset, len } => Buffer {
+            Storage::Shared { ptr, len, owner } => Buffer {
                 storage: Storage::Shared {
-                    owner: owner.clone(),
-                    offset: *offset,
+                    ptr: *ptr,
                     len: *len,
+                    owner: owner.clone(),
                 },
             },
             // A clone owns its data so it never aliases the borrowed window.
-            Storage::UnsafeMut { ptr, len } => {
-                let v: Vec64<T> = unsafe { std::slice::from_raw_parts(*ptr as *const T, *len) }
+            Storage::UnsafeMut { ptr, len, .. } => {
+                let v: Vec64<T> = unsafe { std::slice::from_raw_parts(ptr.as_ptr(), *len) }
                     .iter()
                     .cloned()
                     .collect();
@@ -965,8 +1065,8 @@ impl<T> DerefMut for Buffer<T> {
     fn deref_mut(&mut self) -> &mut [T] {
         match &mut self.storage {
             Storage::Owned(vec) => vec.as_mut_slice(),
-            Storage::UnsafeMut { ptr, len } => unsafe {
-                std::slice::from_raw_parts_mut(*ptr, *len)
+            Storage::UnsafeMut { ptr, len, .. } => unsafe {
+                std::slice::from_raw_parts_mut(ptr.as_ptr(), *len)
             },
             Storage::Shared { .. } => {
                 // indexing via `&mut buf[0]` still panics
@@ -1030,23 +1130,20 @@ impl<T: Copy> IntoIterator for Buffer<T> {
         // end of the match arm and releases its refcount.
         match self.storage {
             Storage::Owned(vec) => vec.into_iter(),
-            Storage::Shared { owner, offset, len } => {
+            Storage::Shared { ptr, len, owner } => {
                 let v: Vec64<T> = unsafe {
-                    let bytes = owner.as_slice();
-                    let size_of_t = std::mem::size_of::<T>();
-                    let ptr = bytes.as_ptr().add(offset * size_of_t);
                     let mut v: Vec64<T> = Vec64::with_capacity(len);
-                    std::ptr::copy_nonoverlapping(ptr as *const T, v.as_mut_ptr(), len);
+                    std::ptr::copy_nonoverlapping(ptr.as_ptr(), v.as_mut_ptr(), len);
                     v.set_len(len);
                     v
                 };
                 drop(owner);
                 v.into_iter()
             }
-            Storage::UnsafeMut { ptr, len } => {
+            Storage::UnsafeMut { ptr, len, .. } => {
                 let mut v: Vec64<T> = Vec64::with_capacity(len);
                 unsafe {
-                    std::ptr::copy_nonoverlapping(ptr as *const T, v.as_mut_ptr(), len);
+                    std::ptr::copy_nonoverlapping(ptr.as_ptr(), v.as_mut_ptr(), len);
                     v.set_len(len);
                 }
                 v.into_iter()
@@ -1207,6 +1304,115 @@ mod tests {
         assert!(std::ptr::eq(&middle[0], &shared[1]));
         assert!(std::ptr::eq(&right[0], &shared[4]));
         assert_eq!(shared, vec64![1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn test_shared_window_offsets() {
+        let shared = Buffer::from(vec64![1, 2, 3, 4, 5, 6]).into_shared();
+        let first = shared.shared_window(1, 2).unwrap();
+        let second = shared.shared_window(3, 2).unwrap();
+        let (owner, offset, len) = second.shared_parts().unwrap();
+        assert_eq!((offset, len), (3, 2));
+        assert_eq!(owner.as_slice().as_ptr(), shared.as_ptr().cast());
+
+        // Offsets of nested windows are relative to the start of the allocation
+        let nested = second.shared_window(1, 1).unwrap();
+        assert_eq!(nested, vec64![5]);
+        assert_eq!(nested.shared_parts().unwrap().1, 4);
+
+        let joined = first.adjacent_window(&second).unwrap();
+        assert_eq!(joined, vec64![2, 3, 4, 5]);
+        assert_eq!(joined.shared_parts().unwrap().1, 1);
+        assert!(second.adjacent_window(&first).is_none());
+        assert!(first.adjacent_window(&nested).is_none());
+        assert!(first.adjacent_window(&Buffer::from(vec64![4, 5]).into_shared()).is_none());
+
+        // SAFETY: `i32` has no drop logic.
+        let (owner, offset, len) = unsafe { joined.into_shared_parts() };
+        assert_eq!((offset, len), (1, 4));
+        let rebuilt: Buffer<i32> = Buffer::from_shared_column(owner, offset, len);
+        assert_eq!(rebuilt.as_ptr(), first.as_ptr());
+        assert_eq!(rebuilt, vec64![2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn test_shared_window_over_unaligned_bytes() {
+        // SAFETY: `i32` has no drop logic.
+        let owner = unsafe { SharedBuffer::from_vec64_typed(vec64![1i32, 2, 3, 4, 5]) }.slice(4..);
+        let mut buf: Buffer<i32> = Buffer::from_shared_column(owner.clone(), 1, 3);
+        assert_eq!(buf, vec64![3, 4, 5]);
+        assert_eq!(buf.clone().into_iter().sum::<i32>(), 12);
+        // The offset is relative to the sliced owner
+        let (parts_owner, offset, len) = buf.shared_parts().unwrap();
+        assert_eq!((offset, len), (1, 3));
+        assert!(SharedBuffer::ptr_eq(parts_owner, &owner));
+
+        // `from_shared` copies bytes that are not 64-byte aligned
+        assert!(Buffer::<i32>::from_shared(owner).is_owned());
+
+        buf.push(6);
+        assert!(buf.is_owned());
+        assert_eq!(buf, vec64![3, 4, 5, 6]);
+    }
+
+    #[test]
+    #[should_panic(expected = "is not aligned to 4 bytes")]
+    fn test_from_shared_column_rejects_misaligned_elements() {
+        let owner = SharedBuffer::from_vec64(vec64![0u8; 64]).slice(1..);
+        let _: Buffer<i32> = Buffer::from_shared_column(owner, 0, 3);
+    }
+
+    #[test]
+    fn test_empty_shared_buffers() {
+        let empty = Buffer::from(Vec64::<i64>::new()).into_shared();
+        assert!(empty.is_shared() && empty.is_empty());
+        assert_eq!(empty.shared_parts().unwrap().1, 0);
+        assert!(empty.adjacent_window(&empty).unwrap().is_empty());
+
+        // Splitting at the end returns an empty window at that position in the allocation
+        let mut buf = Buffer::from(vec64![1i64, 2, 3]).into_shared();
+        let end = buf.split_off(3);
+        assert!(end.is_empty());
+        assert_eq!(end.shared_parts().unwrap().1, 3);
+        assert_eq!(buf.adjacent_window(&end).unwrap(), vec64![1, 2, 3]);
+
+    }
+
+    #[test]
+    fn test_empty_shared_buffers_are_aligned() {
+        fn check<T: Copy + PartialEq + fmt::Debug>() {
+            let arc: Arc<[u8]> = Arc::from(&vec64![0u8; 128][..]);
+            // `from_shared_raw` shares memory that starts on a 64-byte boundary
+            let start = arc.as_ptr().align_offset(64);
+            // SAFETY: the boundary is within `arc`.
+            let ptr = unsafe { arc.as_ptr().add(start) }.cast::<T>();
+            // SAFETY: `ptr` is valid for a length of zero.
+            let raw = unsafe { Buffer::from_shared_raw(arc, ptr, 0) };
+
+            let bytes = SharedBuffer::from_vec64(vec64![0u8; 64]);
+            for buf in [
+                raw,
+                Buffer::from_shared_column(SharedBuffer::new(), 0, 0),
+                Buffer::from_shared_column(SharedBuffer::from_static(&[]), 0, 0),
+                Buffer::from_shared_column(SharedBuffer::from(vec![]), 0, 0),
+                Buffer::from_shared_column(SharedBuffer::from_vec64(Vec64::new()), 0, 0),
+                Buffer::from_shared_column(bytes.slice(1..1), 0, 0),
+                Buffer::from_shared_column(bytes.slice(1..), 0, 0),
+            ] {
+                let empty: &[T] = &[];
+                assert!(buf.is_shared());
+                assert_eq!(buf.as_slice(), empty);
+                assert!(buf.as_ptr().is_aligned());
+                assert_eq!(buf.clone(), buf);
+                let (_, offset, len) = buf.shared_parts().unwrap();
+                assert_eq!((offset, len), (0, 0));
+                assert_eq!(buf.into_iter().count(), 0);
+            }
+            assert_eq!(Buffer::<T>::from_shared(SharedBuffer::from_static(&[])).len(), 0);
+        }
+        check::<i32>();
+        check::<i64>();
+        check::<i128>();
     }
 
     #[test]

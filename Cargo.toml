@@ -2,6 +2,7 @@
 name = "minarrow"
 version = "0.20.0"
 edition = "2024"
+rust-version = "1.100"
 authors = ['Peter G. Bower']
 build = "build.rs"
 # Gives dependent build scripts the source root as `DEP_MINARROW_ROOT`, for
@@ -192,7 +193,7 @@ cast_polars = [
 datetime = []
 
 # Adds SIMD for the Bitmask and Arithmetic kernels
-# A much more extensive set of kernels is available under the downstream simd-kernels crate.
+# Requires a nightly toolchain, as `portable_simd` is unstable.
 simd = []
 
 # Adds full datetime functionality with the `time` crate including:
@@ -323,7 +324,6 @@ default = [
     "views",
     "chunked",
     "large_string",
-    "simd",
     "select",
     "log"
 ]
@@ -359,7 +359,7 @@ required-features = ["xarray", "scalar_type", "views", "select"]
 [[bench]]
 name = "hotloop_benchmark_simd"
 harness = false
-required-features = ["cast_arrow"]
+required-features = ["cast_arrow", "simd"]
 
 [[bench]]
 name = "hotloop_benchmark_std"
@@ -369,7 +369,7 @@ required-features = ["cast_arrow"]
 [[bench]]
 name = "hotloop_benchmark_avg_simd"
 harness = false
-required-features = ["cast_arrow"]
+required-features = ["cast_arrow", "simd"]
 
 [[bench]]
 name = "hotloop_benchmark_avg_std"
@@ -379,7 +379,7 @@ required-features = ["cast_arrow"]
 [[bench]]
 name = "benchmark_parallel_simd"
 harness = false
-required-features = ["parallel_proc"]
+required-features = ["parallel_proc", "simd"]
 
 # FFI examples
 [[example]]
@@ -420,3 +420,7 @@ harness = false
 name = "array_views"
 harness = false
 required-features = ["views"]
+
+[[bench]]
+name = "buffer"
+harness = false

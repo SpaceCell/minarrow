@@ -21,6 +21,7 @@
 use ahash::AHashSet as HashSet;
 #[cfg(not(feature = "fast_hash"))]
 use std::collections::HashSet;
+#[cfg(feature = "simd")]
 use std::simd::{Mask, MaskElement};
 use std::{fmt::Display, sync::Arc};
 
@@ -249,6 +250,7 @@ pub fn is_simd_aligned<T>(slice: &[T]) -> bool {
 /// let mask: Mask<i32, 8> = simd_mask(&bitmask, 0, 64);
 /// let result = simd_vector.select(mask, default_vector);
 /// ```
+#[cfg(feature = "simd")]
 #[inline(always)]
 pub fn simd_mask<T: MaskElement, const N: usize>(
     mask: &Bitmask,
@@ -283,6 +285,7 @@ where
 
 /// Writes a SIMD mask's packed bits directly into the output bitmask at the given offset.
 /// This is the write-side complement to `simd_mask`, avoiding per-lane `set_unchecked` calls.
+#[cfg(feature = "simd")]
 #[inline(always)]
 pub fn write_simd_mask_bits<T: MaskElement, const N: usize>(
     out_mask: &mut Bitmask,

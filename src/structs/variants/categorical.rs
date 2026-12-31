@@ -119,6 +119,14 @@ pub struct CategoricalArray<T: Integer> {
     pub null_mask: Option<Bitmask>,
 }
 
+// Fail the build if the array exceeds three 64-byte cache lines on
+// 64-bit platforms, or two with a shared dictionary.
+#[cfg(all(target_pointer_width = "64", not(feature = "shared_dict")))]
+const _: () = assert!(size_of::<CategoricalArray<u32>>() == 192);
+#[cfg(feature = "shared_dict")]
+const _: () = assert!(size_of::<CategoricalArray<u32>>() == 128);
+const _: () = assert!(align_of::<CategoricalArray<u32>>() == 64);
+
 impl<T: Integer> CategoricalArray<T> {
     /// Constructs a new CategoricalArray
     ///
