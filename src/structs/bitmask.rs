@@ -74,7 +74,7 @@ pub struct Bitmask {
     len: usize,
 }
 
-// Confirm at compile time that the bitmask occupies one 64-byte cache line.
+// Fail the build if the bitmask exceeds one 64-byte cache line.
 const _: () = assert!(size_of::<Bitmask>() == 64);
 const _: () = assert!(align_of::<Bitmask>() == 64);
 

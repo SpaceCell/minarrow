@@ -119,7 +119,7 @@ pub struct BooleanArray<T> {
     pub _phantom: PhantomData<T>,
 }
 
-// Confirm at compile time that the array occupies three 64-byte cache lines.
+// Fail the build if the array exceeds three 64-byte cache lines.
 const _: () = assert!(size_of::<BooleanArray<()>>() == 192);
 const _: () = assert!(align_of::<BooleanArray<()>>() == 64);
 

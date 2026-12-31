@@ -127,8 +127,8 @@ use crate::traits::print::{MAX_PREVIEW, preview_len};
 /// - The Arrow specification confirms both are valid, with 64-byte being the optimal format for SIMD.
 ///
 /// ### Layout
-/// The layout is fixed, which allows C programs to read the elements in place. The pointer
-/// and length are in the same position for owned and shared buffers.
+/// The layout is C-ABI compatible. The pointer and length are in the same position for
+/// owned and shared buffers.
 #[repr(C)]
 pub struct Buffer<T> {
     storage: Storage<T>,
@@ -137,9 +137,8 @@ pub struct Buffer<T> {
 /// Internal memory ownership tracking store
 /// for `Buffer`
 ///
-/// The pointer and length are in the same position for every variant, which allows C programs
-/// to find the elements without checking the type of storage. The variant numbers are part of
-/// the layout.
+/// The layout is C-ABI compatible, with the pointer and length in the same position for every
+/// variant below. The variant numbers are part of the layout.
 ///
 /// Buffers of references cannot be converted to a shorter lifetime, as this would allow
 /// short-lived references to be written to memory that outlives them:
@@ -175,7 +174,7 @@ enum Storage<T> {
     } = 3,
 }
 
-// Compile-time checks for the size and field positions that C programs rely on.
+// Compile-time checks for the C-ABI compatible layout.
 const _: () = {
     const WORD: usize = size_of::<usize>();
     assert!(size_of::<Buffer<i64>>() == 7 * WORD);
@@ -185,8 +184,8 @@ const _: () = {
     const fn check(storage: Storage<()>, number: u8, ptr: NonNull<()>, len: usize) {
         let buffer = Buffer { storage };
         let start = std::ptr::from_ref(&buffer).cast::<u8>();
-        // SAFETY: every read is within `buffer`. `ptr` is dangling and does not refer to an
-        // allocation, which allows it to be read as an integer at compile time.
+        // SAFETY: every read is within `buffer`. `ptr` is dangling, and can therefore be
+        // read as an integer at compile time.
         unsafe {
             assert!(start.read() == number);
             let expected = std::ptr::from_ref(&ptr).cast::<usize>().read();
@@ -354,8 +353,8 @@ impl<T> Buffer<T> {
             "from_shared_column: pointer {:p} is not aligned to {} bytes",
             ptr, std::mem::align_of::<T>()
         );
-        // Empty shared buffers can have an unaligned pointer, for example those from
-        // `from_static(&[])`. Use an aligned empty buffer instead.
+        // Replace the pointer when an empty window is unaligned, as Rust requires an aligned
+        // pointer even for empty slices.
         if len == 0 && !ptr.is_aligned() {
             let owner = SharedBuffer::new();
             let ptr = NonNull::from(owner.as_slice()).cast();

@@ -1,7 +1,7 @@
 /*
  * Buffer layout integration tests
  *
- * Reads the values of Rust arrays in place through the C layout of `Buffer`.
+ * Reads the values of Rust arrays.
  *
  * Compiled to a static archive by build.rs.
  */
@@ -27,7 +27,7 @@ typedef struct Buffer {
     };
 } Buffer;
 
-/* The null mask is omitted, as it does not have a fixed C layout. */
+/* The null mask is omitted, as its layout is not C-ABI compatible. */
 typedef struct IntegerArray {
     Buffer data;
 } IntegerArray;
