@@ -803,6 +803,15 @@ impl ArrayV {
         }
     }
 
+    /// Returns the value at logical index `i` within the window as display text,
+    /// or `"null"` if null.
+    ///
+    /// Delegates to `Array::value_to_string` with the view's offset applied.
+    #[inline]
+    pub(crate) fn value_to_string(&self, i: usize) -> String {
+        self.array.value_to_string(self.offset + i)
+    }
+
     /// Returns the value at logical index `i` as a `Scalar`, respecting nulls.
     ///
     /// Delegates to `Array::get_scalar` with the view's offset applied.

@@ -68,9 +68,7 @@ use crate::ArrayV;
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 use crate::traits::concatenate::Concatenate;
-use crate::traits::print::{
-    preview_rows, print_ellipsis_row, print_header_row, print_rule, value_to_string,
-};
+use crate::traits::print::{preview_rows, print_ellipsis_row, print_header_row, print_rule};
 #[cfg(feature = "select")]
 use crate::traits::selection::{ColumnSelection, DataSelector, FieldSelector, RowSelection};
 use crate::traits::shape::Shape;
@@ -588,11 +586,14 @@ impl Display for TableV {
         // Determine which rows to display
         let row_indices = preview_rows(f, n_rows);
 
+        // Respect the active column selection and its order
+        let col_indices = self.active_col_indices();
+
         // Build column headers and track widths
         let mut headers: Vec<String> = Vec::with_capacity(n_cols);
         let mut widths: Vec<usize> = Vec::with_capacity(n_cols);
 
-        for col_idx in 0..n_cols {
+        for &col_idx in &col_indices {
             if let Some(_col_view) = self.cols.get(col_idx) {
                 let hdr = if let Some(f) = self.fields.get(col_idx) {
                     format!("{}:{}", f.name, f.dtype)
@@ -610,10 +611,10 @@ impl Display for TableV {
         for &row_idx in &row_indices {
             let mut row: Vec<String> = Vec::with_capacity(n_cols);
 
-            for col_idx in 0..n_cols {
+            for (pos, &col_idx) in col_indices.iter().enumerate() {
                 if let Some(col_view) = self.cols.get(col_idx) {
-                    let val = value_to_string(&col_view.array, row_idx);
-                    widths[col_idx] = widths[col_idx].max(val.len());
+                    let val = col_view.value_to_string(row_idx);
+                    widths[pos] = widths[pos].max(val.len());
                     row.push(val);
                 } else {
                     row.push("·".to_string());
@@ -850,12 +851,12 @@ impl std::ops::Index<&str> for TableV {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fa_i32;
     use crate::structs::table::Table;
+    use crate::{fa_i32, fa_i32_opt, tbl};
     #[cfg(feature = "select")]
     use crate::traits::selection::ColumnSelection;
     #[cfg(feature = "select")]
-    use crate::{arr_i32, tbl};
+    use crate::arr_i32;
 
     #[test]
     fn test_table_slice_from_table_and_access() {
@@ -1211,5 +1212,73 @@ mod tests {
         let concatenated = first.concat(second).unwrap();
         assert_eq!((concatenated.offset, concatenated.len), (0, 5));
         assert!(concatenated.cols[1].array.ptr_eq(&table.cols[1].array));
+    }
+
+    /// Returns the header and row cells of a printed table.
+    fn printed_cells(table: &impl Display) -> Vec<Vec<String>> {
+        table
+            .to_string()
+            .lines()
+            .filter(|line| line.starts_with('|'))
+            .map(|line| line.trim_matches('|').split('|').map(|cell| cell.trim().into()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn test_display_row_window() {
+        let table = tbl!(
+            "t",
+            fa_i32!("id", 0, 1, 2, 3),
+            fa_i32_opt!("x", Some(10), Some(20), None::<i32>, Some(40)),
+        );
+        let view = table.slice(2, 2);
+        let printed = printed_cells(&view);
+        assert_eq!(printed, [["#", "id:Int32", "x:Int32"], ["0", "2", "null"], ["1", "3", "40"]]);
+        assert_eq!(printed, printed_cells(&view.to_table()));
+    }
+
+    #[test]
+    fn test_display_long_row_window() {
+        let ids: Vec<i32> = (0..100).collect();
+        let view = tbl!("t", fa_i32!("id", @slice ids.as_slice())).slice(20, 60);
+        let printed = printed_cells(&view);
+
+        // The header, the first ten rows, the ellipsis and the last ten rows.
+        assert_eq!(printed.len(), 22);
+        assert_eq!(printed[1], ["0", "20"]);
+        assert_eq!(printed[10..13], [["9", "29"], ["…", "…"], ["50", "70"]]);
+        assert_eq!(printed[21], ["59", "79"]);
+        assert_eq!(printed, printed_cells(&view.to_table()));
+    }
+
+    #[cfg(feature = "select")]
+    #[test]
+    fn test_display_column_selection() {
+        let view = tbl!(
+            "t",
+            fa_i32!("a", 0, 1, 2),
+            fa_i32!("b", 10, 11, 12),
+            fa_i32!("c", 20, 21, 22),
+        )
+        .slice(0, 3);
+
+        let one = view.c(&["b"]);
+        assert_eq!(printed_cells(&one), [["#", "b:Int32"], ["0", "10"], ["1", "11"], ["2", "12"]]);
+
+        let reordered = view.c(&["c", "a"]);
+        assert_eq!(
+            printed_cells(&reordered),
+            [["#", "c:Int32", "a:Int32"], ["0", "20", "0"], ["1", "21", "1"], ["2", "22", "2"]]
+        );
+
+        let windowed = view.from_self(1, 2).c(&["c", "a"]);
+        assert_eq!(
+            printed_cells(&windowed),
+            [["#", "c:Int32", "a:Int32"], ["0", "21", "1"], ["1", "22", "2"]]
+        );
+
+        for view in [one, reordered, windowed] {
+            assert_eq!(printed_cells(&view), printed_cells(&view.to_table()));
+        }
     }
 }
