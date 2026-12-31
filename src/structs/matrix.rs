@@ -120,9 +120,8 @@ impl Matrix {
     pub fn new(n_rows: usize, n_cols: usize, name: Option<impl Into<String>>) -> Self {
         let stride = aligned_stride(n_rows);
         let len = stride * n_cols;
-        // SAFETY: Zero bits are a valid `f64`, and the allocator's zeroed path hands
-        // back untouched zero pages
-        let vec = unsafe { Vec64::zeroed(len) };
+        // The allocator's zeroed path hands back untouched zero pages
+        let vec = Vec64::zeros(len);
         let data = Arc::new(Buffer::from_vec64(vec));
         Matrix {
             n_rows,
@@ -197,8 +196,7 @@ impl Matrix {
             };
         }
         // Re-layout with padding between columns
-        let mut vec = Vec64::with_capacity(stride * n_cols);
-        vec.resize(stride * n_cols, 0.0);
+        let mut vec = Vec64::<f64>::zeros(stride * n_cols);
         for col in 0..n_cols {
             let src_start = col * n_rows;
             let dst_start = col * stride;

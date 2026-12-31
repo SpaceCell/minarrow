@@ -632,8 +632,7 @@ impl Array {
                         let zero = <$t>::default();
                         let n_bytes = (len + 7) / 8;
                         let mask_bytes = bm.bits.as_slice();
-                        let mut bytes = Vec64::<u8>::with_capacity(n_bytes);
-                        bytes.resize(n_bytes, 0);
+                        let mut bytes = Vec64::<u8>::zeros(n_bytes);
                         for (w, chunk) in $a.data[..len].chunks(64).enumerate() {
                             let mut word = 0u64;
                             for (j, v) in chunk.iter().enumerate() {
@@ -2895,41 +2894,41 @@ impl Array {
             ))),
             #[cfg(feature = "extended_numeric_types")]
             ArrowType::Int8 => Array::from_int8(IntegerArray::new(
-                Vec64::from_slice(&vec![0i8; n_rows]),
+                Vec64::<i8>::zeros(n_rows),
                 Some(mask),
             )),
             #[cfg(feature = "extended_numeric_types")]
             ArrowType::Int16 => Array::from_int16(IntegerArray::new(
-                Vec64::from_slice(&vec![0i16; n_rows]),
+                Vec64::<i16>::zeros(n_rows),
                 Some(mask),
             )),
             ArrowType::Int32 => Array::from_int32(IntegerArray::new(
-                Vec64::from_slice(&vec![0i32; n_rows]),
+                Vec64::<i32>::zeros(n_rows),
                 Some(mask),
             )),
             ArrowType::Int64 => Array::from_int64(IntegerArray::new(
-                Vec64::from_slice(&vec![0i64; n_rows]),
+                Vec64::<i64>::zeros(n_rows),
                 Some(mask),
             )),
             #[cfg(feature = "extended_numeric_types")]
             ArrowType::UInt8 => Array::NumericArray(NumericArray::UInt8(Arc::new(
-                IntegerArray::new(Vec64::from_slice(&vec![0u8; n_rows]), Some(mask)),
+                IntegerArray::new(Vec64::<u8>::zeros(n_rows), Some(mask)),
             ))),
             #[cfg(feature = "extended_numeric_types")]
             ArrowType::UInt16 => Array::NumericArray(NumericArray::UInt16(Arc::new(
-                IntegerArray::new(Vec64::from_slice(&vec![0u16; n_rows]), Some(mask)),
+                IntegerArray::new(Vec64::<u16>::zeros(n_rows), Some(mask)),
             ))),
             ArrowType::UInt32 => Array::NumericArray(NumericArray::UInt32(Arc::new(
-                IntegerArray::new(Vec64::from_slice(&vec![0u32; n_rows]), Some(mask)),
+                IntegerArray::new(Vec64::<u32>::zeros(n_rows), Some(mask)),
             ))),
             ArrowType::UInt64 => Array::NumericArray(NumericArray::UInt64(Arc::new(
-                IntegerArray::new(Vec64::from_slice(&vec![0u64; n_rows]), Some(mask)),
+                IntegerArray::new(Vec64::<u64>::zeros(n_rows), Some(mask)),
             ))),
             ArrowType::Float32 => Array::NumericArray(NumericArray::Float32(Arc::new(
-                FloatArray::new(Vec64::from_slice(&vec![0.0f32; n_rows]), Some(mask)),
+                FloatArray::new(Vec64::<f32>::zeros(n_rows), Some(mask)),
             ))),
             ArrowType::Float64 => Array::from_float64(FloatArray::new(
-                Vec64::from_slice(&vec![0.0f64; n_rows]),
+                Vec64::<f64>::zeros(n_rows),
                 Some(mask),
             )),
             ArrowType::String => {
@@ -2969,7 +2968,7 @@ impl Array {
                 | Dt::Time32(_)),
             ) => Array::TemporalArray(crate::TemporalArray::Datetime32(Arc::new(
                 crate::DatetimeArray::new(
-                    Vec64::from_slice(&vec![0i32; n_rows]),
+                    Vec64::<i32>::zeros(n_rows),
                     Some(mask),
                     dtype.clone(),
                 ),
@@ -2982,7 +2981,7 @@ impl Array {
                 | Dt::Timestamp(_, _)),
             ) => Array::TemporalArray(crate::TemporalArray::Datetime64(Arc::new(
                 crate::DatetimeArray::new(
-                    Vec64::from_slice(&vec![0i64; n_rows]),
+                    Vec64::<i64>::zeros(n_rows),
                     Some(mask),
                     dtype.clone(),
                 ),
@@ -2998,21 +2997,21 @@ impl Array {
             #[cfg(feature = "decimal")]
             ArrowType::Decimal32(p, s) => {
                 let arr = crate::DecimalArray::<i32>::new(
-                    Vec64::from_slice(&vec![0i32; n_rows]), Some(mask), *p, *s,
+                    Vec64::<i32>::zeros(n_rows), Some(mask), *p, *s,
                 );
                 Array::NumericArray(NumericArray::Decimal32(Arc::new(arr)))
             }
             #[cfg(feature = "decimal")]
             ArrowType::Decimal64(p, s) => {
                 let arr = crate::DecimalArray::<i64>::new(
-                    Vec64::from_slice(&vec![0i64; n_rows]), Some(mask), *p, *s,
+                    Vec64::<i64>::zeros(n_rows), Some(mask), *p, *s,
                 );
                 Array::NumericArray(NumericArray::Decimal64(Arc::new(arr)))
             }
             #[cfg(feature = "decimal")]
             ArrowType::Decimal128(p, s) => {
                 let arr = crate::DecimalArray::<i128>::new(
-                    Vec64::from_slice(&vec![0i128; n_rows]), Some(mask), *p, *s,
+                    Vec64::<i128>::zeros(n_rows), Some(mask), *p, *s,
                 );
                 Array::NumericArray(NumericArray::Decimal128(Arc::new(arr)))
             }
@@ -6614,6 +6613,87 @@ mod tests {
         assert!(array.try_num().is_err());
         assert!(array.try_str().is_err());
         assert!(array.try_bool().is_err());
+    }
+
+    #[test]
+    fn test_null_array_data_is_zeroed_and_masked() {
+        let n = 70;
+        let array = Array::null_array(&ArrowType::Int32, n);
+        assert_eq!(array.num().i32().data.as_slice(), &[0i32; 70]);
+        assert_eq!(array.null_count(), n);
+
+        let array = Array::null_array(&ArrowType::Int64, n);
+        assert_eq!(array.num().i64().data.as_slice(), &[0i64; 70]);
+        assert_eq!(array.null_count(), n);
+
+        let array = Array::null_array(&ArrowType::UInt32, n);
+        assert_eq!(array.num().u32().data.as_slice(), &[0u32; 70]);
+        assert_eq!(array.null_count(), n);
+
+        let array = Array::null_array(&ArrowType::UInt64, n);
+        assert_eq!(array.num().u64().data.as_slice(), &[0u64; 70]);
+        assert_eq!(array.null_count(), n);
+
+        let array = Array::null_array(&ArrowType::Float32, n);
+        assert_eq!(array.num().f32().data.as_slice(), &[0.0f32; 70]);
+        assert_eq!(array.null_count(), n);
+
+        let array = Array::null_array(&ArrowType::Float64, n);
+        assert_eq!(array.num().f64().data.as_slice(), &[0.0f64; 70]);
+        assert_eq!(array.null_count(), n);
+
+        assert_eq!(Array::null_array(&ArrowType::Int64, 0).len(), 0);
+    }
+
+    #[cfg(feature = "extended_numeric_types")]
+    #[test]
+    fn test_null_array_extended_numeric_data_is_zeroed_and_masked() {
+        let n = 70;
+        let array = Array::null_array(&ArrowType::Int8, n);
+        assert!(matches!(&array, Array::NumericArray(NumericArray::Int8(a)) if a.data.as_slice() == [0i8; 70]));
+        assert_eq!(array.null_count(), n);
+
+        let array = Array::null_array(&ArrowType::Int16, n);
+        assert!(matches!(&array, Array::NumericArray(NumericArray::Int16(a)) if a.data.as_slice() == [0i16; 70]));
+        assert_eq!(array.null_count(), n);
+
+        let array = Array::null_array(&ArrowType::UInt8, n);
+        assert!(matches!(&array, Array::NumericArray(NumericArray::UInt8(a)) if a.data.as_slice() == [0u8; 70]));
+        assert_eq!(array.null_count(), n);
+
+        let array = Array::null_array(&ArrowType::UInt16, n);
+        assert!(matches!(&array, Array::NumericArray(NumericArray::UInt16(a)) if a.data.as_slice() == [0u16; 70]));
+        assert_eq!(array.null_count(), n);
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn test_null_array_datetime_data_is_zeroed_and_masked() {
+        let n = 70;
+        let array = Array::null_array(&ArrowType::DateTime(Dt::Date32), n);
+        assert_eq!(array.dt().dt32().data.as_slice(), &[0i32; 70]);
+        assert_eq!(array.null_count(), n);
+
+        let array = Array::null_array(&ArrowType::DateTime(Dt::Date64), n);
+        assert_eq!(array.dt().dt64().data.as_slice(), &[0i64; 70]);
+        assert_eq!(array.null_count(), n);
+    }
+
+    #[cfg(feature = "decimal")]
+    #[test]
+    fn test_null_array_decimal_data_is_zeroed_and_masked() {
+        let n = 70;
+        let array = Array::null_array(&ArrowType::Decimal32(9, 2), n);
+        assert_eq!(array.num().dec32().data.as_slice(), &[0i32; 70]);
+        assert_eq!(array.null_count(), n);
+
+        let array = Array::null_array(&ArrowType::Decimal64(18, 2), n);
+        assert_eq!(array.num().dec64().data.as_slice(), &[0i64; 70]);
+        assert_eq!(array.null_count(), n);
+
+        let array = Array::null_array(&ArrowType::Decimal128(38, 2), n);
+        assert_eq!(array.num().dec128().data.as_slice(), &[0i128; 70]);
+        assert_eq!(array.null_count(), n);
     }
 
     // ── value_to_string tests ─────────────────────────────────────────

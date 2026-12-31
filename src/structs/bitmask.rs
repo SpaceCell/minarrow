@@ -186,9 +186,13 @@ impl Bitmask {
     #[inline]
     pub fn new_set_all(len: usize, set: bool) -> Self {
         let n_bytes = (len + 7) / 8;
-        let mut data = Vec64::with_capacity(n_bytes);
-        let fill = if set { 0xFF } else { 0 };
-        data.resize(n_bytes, fill);
+        let data = if set {
+            let mut data = Vec64::with_capacity(n_bytes);
+            data.resize(n_bytes, 0xFF);
+            data
+        } else {
+            Vec64::<u8>::zeros(n_bytes)
+        };
         let mut mask = Self {
             bits: data.into(),
             len,
@@ -201,8 +205,7 @@ impl Bitmask {
     #[inline]
     pub fn with_capacity(bits: usize) -> Self {
         let n_bytes = (bits + 7) / 8;
-        let mut data = Vec64::with_capacity(n_bytes);
-        data.resize(n_bytes, 0);
+        let data = Vec64::<u8>::zeros(n_bytes);
         let mut mask = Self {
             bits: data.into(),
             len: bits,
@@ -515,8 +518,7 @@ impl Bitmask {
     pub fn from_bools(bits: &[bool]) -> Self {
         let len = bits.len();
         let n_bytes = (len + 7) / 8;
-        let mut data = Vec64::with_capacity(n_bytes);
-        data.resize(n_bytes, 0);
+        let mut data = Vec64::<u8>::zeros(n_bytes);
         for (i, &b) in bits.iter().enumerate() {
             if b {
                 data[i >> 3] |= 1u8 << (i & 7);
@@ -655,8 +657,7 @@ impl Bitmask {
 
         // Non-byte-aligned, or shared and off a 64-byte boundary - need to shift bits into a new buffer
         let after_bytes_needed = (new_len + 7) / 8;
-        let mut after_buf = Vec64::with_capacity(after_bytes_needed);
-        after_buf.resize(after_bytes_needed, 0);
+        let mut after_buf = Vec64::<u8>::zeros(after_bytes_needed);
 
         // Copy and reposition bits from [at..len) to [0..new_len) in new buffer
         let original_bytes = self.bits.as_slice();
@@ -1341,6 +1342,18 @@ mod tests {
         assert_eq!(m.len(), 12);
         for i in 0..12 {
             assert!(m.get(i), "bit {} should be set after resize(12, true)", i);
+        }
+    }
+
+    #[test]
+    fn test_split_off_within_a_byte() {
+        let bits: Vec<bool> = (0..45).map(|i| i % 3 == 0).collect();
+        for at in [1, 5, 11, 38, 44] {
+            let mut left = Bitmask::from_bools(&bits);
+            let right = left.split_off(at);
+            assert_eq!(left, Bitmask::from_bools(&bits[..at]), "left of {at}");
+            assert_eq!(right, Bitmask::from_bools(&bits[at..]), "right of {at}");
+            assert_eq!(right.bits.len(), (bits.len() - at).div_ceil(8));
         }
     }
 

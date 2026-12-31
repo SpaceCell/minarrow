@@ -1389,11 +1389,11 @@ impl<T: Integer> MaskedArray for StringArray<T> {
     /// and builds the array with consistent offset spacing.
     fn fill(value: Self::LogicalType, count: usize) -> Self {
         let total_bytes = value.len() * count;
-        let mut array = StringArray::<T>::with_capacity(count, total_bytes, false);
-
-        // Extend data and offsets to proper length
-        array.data.resize(total_bytes, 0);
-        array.offsets.resize(count + 1, T::from_usize(0));
+        let mut array = StringArray::<T> {
+            offsets: Vec64::<T>::zeros(count + 1).into(),
+            data: Vec64::<u8>::zeros(total_bytes).into(),
+            null_mask: None,
+        };
 
         let string_bytes = value.as_bytes();
         let string_len = string_bytes.len();
