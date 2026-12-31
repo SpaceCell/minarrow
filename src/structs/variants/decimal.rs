@@ -715,6 +715,12 @@ impl<T: Integer> MaskedArray for DecimalArray<T> {
         let values: Vec<T> = iter.collect();
         let start_len = self.len();
         self.data.resize(start_len + values.len(), Default::default());
+        // Extend the null mask to cover the new rows, as `set_unchecked` does not extend it.
+        if let Some(mask) = &mut self.null_mask
+            && mask.len() < start_len + values.len()
+        {
+            mask.resize(start_len + values.len(), true);
+        }
         for (i, value) in values.iter().enumerate() {
             unsafe { self.set_unchecked(start_len + i, *value) };
         }
@@ -724,6 +730,12 @@ impl<T: Integer> MaskedArray for DecimalArray<T> {
         let start_len = self.len();
         self.data.reserve(slice.len());
         self.data.resize(start_len + slice.len(), Default::default());
+        // Extend the null mask to cover the new rows, as `set_unchecked` does not extend it.
+        if let Some(mask) = &mut self.null_mask
+            && mask.len() < start_len + slice.len()
+        {
+            mask.resize(start_len + slice.len(), true);
+        }
         for (i, value) in slice.iter().enumerate() {
             unsafe { self.set_unchecked(start_len + i, *value) };
         }
