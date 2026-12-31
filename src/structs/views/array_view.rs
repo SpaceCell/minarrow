@@ -122,9 +122,9 @@ pub struct ArrayV {
     null_count: AtomicUsize,
 }
 
-// C reads the view by field position, which these checks hold in place.
+// Compile-time checks for the size and field positions that C programs rely on.
 const _: () = {
-    // The alignment of the array pads the end of the view.
+    // Includes the padding required by the alignment of the array.
     assert!(
         size_of::<ArrayV>()
             == (size_of::<Array>() + 3 * size_of::<usize>()).next_multiple_of(align_of::<Array>())
@@ -1779,7 +1779,7 @@ impl ArrayV {
             Some(mask) => mask.view(self.offset, self.len).count_zeros(),
             None => 0,
         };
-        // Return the cached value when another thread has set one in the meantime.
+        // Use the cached value if another thread stored it first.
         match self.null_count.compare_exchange(
             UNCACHED_NC,
             count,
@@ -2942,7 +2942,7 @@ mod tests {
         assert_eq!(view.set_null_count(2), Err(2));
         assert_eq!(view.null_count(), 1);
 
-        // A count that is set first is returned without counting
+        // Counts set by the caller are returned without recounting
         let view = ArrayV::new(array, 1, 3);
         assert_eq!(view.set_null_count(99), Ok(()));
         assert_eq!(view.null_count(), 99);
@@ -2993,7 +2993,7 @@ mod tests {
                 (counts, setter.join().unwrap())
             });
 
-            // Every reader returns the value that was cached first
+            // All readers agree on the cached value
             let expected = if set.is_ok() { 99 } else { 1 };
             assert_eq!(counts, [expected; 3]);
             assert_eq!(view.null_count(), expected);

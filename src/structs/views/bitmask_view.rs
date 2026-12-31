@@ -97,7 +97,7 @@ pub struct BitmaskV<'a> {
     len: usize,
 }
 
-// C reads the view by field position, which these checks hold in place.
+// Compile-time checks for the size and field positions that C programs rely on.
 const _: () = {
     assert!(size_of::<BitmaskV<'static>>() == 3 * size_of::<usize>());
     assert!(offset_of!(BitmaskV<'static>, bitmask) == 0);

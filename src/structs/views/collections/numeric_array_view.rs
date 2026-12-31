@@ -87,9 +87,9 @@ pub struct NumericArrayV {
     null_count: AtomicUsize,
 }
 
-// C reads the view by field position, which these checks hold in place.
+// Compile-time checks for the size and field positions that C programs rely on.
 const _: () = {
-    // The alignment of the array pads the end of the view.
+    // Includes the padding required by the alignment of the array.
     assert!(
         size_of::<NumericArrayV>()
             == (size_of::<NumericArray>() + 3 * size_of::<usize>()).next_multiple_of(align_of::<NumericArray>())
@@ -112,8 +112,7 @@ impl Clone for NumericArrayV {
     }
 }
 
-/// Compares the backing array, offset and length. The cached null count is not
-/// part of equality.
+/// Compares the backing array, offset and length, ignoring the cached null count.
 impl PartialEq for NumericArrayV {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
@@ -326,7 +325,7 @@ impl NumericArrayV {
             Some(mask) => mask.view(self.offset, self.len).count_zeros(),
             None => 0,
         };
-        // Return the cached value when another thread has set one in the meantime.
+        // Use the cached value if another thread stored it first.
         match self.null_count.compare_exchange(
             UNCACHED_NC,
             count,
@@ -951,7 +950,7 @@ mod tests {
         assert_eq!(view.set_null_count(2), Err(2));
         assert_eq!(view.null_count(), 1);
 
-        // A count that is set first is returned without counting
+        // Counts set by the caller are returned without recounting
         let view = NumericArrayV::new(array, 1, 3);
         assert_eq!(view.set_null_count(99), Ok(()));
         assert_eq!(view.null_count(), 99);

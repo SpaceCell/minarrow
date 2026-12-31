@@ -14,9 +14,9 @@
 
 //! Array view benchmark.
 //!
-//! Measures creating, cloning and slicing each view type, along with the first
-//! null count and a cached null count. Creating, cloning and slicing include
-//! the reference count updates on the backing array.
+//! Measures the cost of creating, cloning and slicing array views, and of reading
+//! their null counts before and after caching. Timings include the reference count
+//! updates on the backing array.
 //!
 //! # Running
 //!
@@ -34,7 +34,7 @@ use minarrow::{
 #[cfg(feature = "datetime")]
 use minarrow::{Dt, TemporalArrayV, arr_dt64_opt};
 
-/// Benchmarks one view type over a window of six rows that includes one null.
+/// Defines the benchmark group for a view type.
 macro_rules! bench_view {
     ($c:expr, $view:ident, $array:expr) => {{
         let array = $array;

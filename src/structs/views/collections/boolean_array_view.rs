@@ -85,7 +85,7 @@ pub struct BooleanArrayV {
     null_count: AtomicUsize,
 }
 
-// C reads the view by field position, which these checks hold in place.
+// Compile-time checks for the size and field positions that C programs rely on.
 const _: () = {
     assert!(size_of::<BooleanArrayV>() == size_of::<Arc<BooleanArray<()>>>() + 3 * size_of::<usize>());
     assert!(offset_of!(BooleanArrayV, array) == 0);
@@ -106,8 +106,7 @@ impl Clone for BooleanArrayV {
     }
 }
 
-/// Compares the backing array, offset and length. The cached null count is not
-/// part of equality.
+/// Compares the backing array, offset and length, ignoring the cached null count.
 impl PartialEq for BooleanArrayV {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
@@ -263,7 +262,7 @@ impl BooleanArrayV {
             Some(mask) => mask.view(self.offset, self.len).count_zeros(),
             None => 0,
         };
-        // Return the cached value when another thread has set one in the meantime.
+        // Use the cached value if another thread stored it first.
         match self.null_count.compare_exchange(
             UNCACHED_NC,
             count,
@@ -705,7 +704,7 @@ mod tests {
         assert_eq!(view.set_null_count(2), Err(2));
         assert_eq!(view.null_count(), 1);
 
-        // A count that is set first is returned without counting
+        // Counts set by the caller are returned without recounting
         let view = BooleanArrayV::new(array, 1, 3);
         assert_eq!(view.set_null_count(99), Ok(()));
         assert_eq!(view.null_count(), 99);

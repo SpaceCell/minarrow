@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Windowed datetime and dictionary arithmetic reads null masks from the window's own rows
 * Dictionary string arithmetic with nulls returns the correct row count
 * `CategoricalArray::insert_rows` fixed to accept null rows with categorical codes
-* `NumericArrayV`, `TextArrayV`, `TemporalArrayV` and `BooleanArrayV` equality ignores the cached null count, consistent with `ArrayV`. Previously, two views of the same data compared unequal when only one had cached its count.
+* `NumericArrayV`, `TextArrayV`, `TemporalArrayV` and `BooleanArrayV` equality ignores the cached null count, consistent with `ArrayV`. Previously, views of the same data could compare unequal depending on whether their null counts were cached.
 
 ## Breaking
 * As part of a repository cleanup to restore compilation times, improve maintainability and keep the repo focused (i.e., removing experimental layers that aren't really appropriate for the generalised Arrow spec), Value and broadcasting have been removed from Minarrow. If this causes you or your organisation any particular issues, please file an issue or reach out directly.

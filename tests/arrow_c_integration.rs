@@ -247,7 +247,7 @@ mod arrow_c_integration {
             let array_size = size_of_val(&array);
             let view = $view::new(array, 1, 3);
             let ptr = (&raw const view).cast();
-            // An uncounted view reads as -1
+            // Uncounted views read as -1
             assert_eq!(unsafe { c_view_check_window(ptr, array_size, 1, 3, -1) }, 1);
             assert_eq!(view.null_count(), 1);
             assert_eq!(unsafe { c_view_check_window(ptr, array_size, 1, 3, 1) }, 1);
