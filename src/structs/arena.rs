@@ -326,6 +326,9 @@ impl Arena {
             + num_traits::ToPrimitive
             + num_traits::NumCast,
     {
+        // Offsets count up to the total text length, therefore it must fit the offset type.
+        num_traits::cast::<usize, T>(total_data_bytes)
+            .expect("overflow casting usize -> offset type");
         let offsets_region = self.reserve_slice::<T>(total_rows + 1);
         let data_region = self.reserve_slice::<u8>(total_data_bytes);
         let mask_region = if has_nulls {
@@ -1841,6 +1844,13 @@ pub(crate) fn consolidate_windows_arena<'a>(
 mod tests {
     use super::*;
     use crate::{FloatArray, IntegerArray, MaskedArray, StringArray};
+
+    #[test]
+    #[should_panic(expected = "overflow casting usize -> offset type")]
+    fn test_write_string_slices_rejects_text_over_the_offset_limit() {
+        let mut arena = Arena::with_capacity(64);
+        arena.write_string_slices::<u32>(&[], 0, u32::MAX as usize + 1, false);
+    }
 
     #[test]
     fn test_basic_i64_roundtrip() {

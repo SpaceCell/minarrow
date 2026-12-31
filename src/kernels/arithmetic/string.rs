@@ -143,7 +143,7 @@ where
 
         // Push offset regardless of the null mask to keep offsets aligned
         // This ensures we can still slice [a..b] intuitively.
-        let new_offset = O::from(data.len()).expect("offset conversion overflow");
+        let new_offset = O::try_from_usize(data.len())?;
         offsets.push(new_offset);
     }
 
@@ -282,7 +282,7 @@ where
         }
 
         if !valid {
-            offsets[out_idx + 1] = T::from(cursor).unwrap();
+            offsets[out_idx + 1] = T::try_from_usize(cursor)?;
             continue;
         }
 
@@ -351,7 +351,7 @@ where
             }
             _ => unreachable!(),
         }
-        offsets[out_idx + 1] = T::from(cursor).unwrap();
+        offsets[out_idx + 1] = T::try_from_usize(cursor)?;
     }
 
     // Trim the unused bytes of the new output buffer, as `total_bytes` is an upper bound
@@ -790,7 +790,7 @@ where
             }
             unsafe { out_mask.set_unchecked(idx, true) };
         }
-        offsets.push(T::from_usize(data.len()));
+        offsets.push(T::try_from_usize(data.len())?);
     }
 
     Ok(StringArray {
@@ -1112,7 +1112,7 @@ where
             .as_ref()
             .map_or(true, |m| unsafe { m.get_unchecked(local_idx) });
         if !valid {
-            offsets[offset_idx] = T::from_usize(cursor);
+            offsets[offset_idx] = T::try_from_usize(cursor)?;
             offset_idx += 1;
             continue;
         }
@@ -1129,7 +1129,7 @@ where
                 for part in l.split(r) {
                     data.extend_from_slice(part.as_bytes());
                     cursor += part.len();
-                    offsets[offset_idx] = T::from_usize(cursor);
+                    offsets[offset_idx] = T::try_from_usize(cursor)?;
                     offset_idx += 1;
                 }
                 if let Some(mask) = &mut piece_mask {
@@ -1140,7 +1140,7 @@ where
                 data.extend_from_slice(l.as_bytes());
                 data.extend_from_slice(r.as_bytes());
                 cursor += l.len() + r.len();
-                offsets[offset_idx] = T::from_usize(cursor);
+                offsets[offset_idx] = T::try_from_usize(cursor)?;
                 offset_idx += 1;
             }
             ArithmeticOperator::Subtract => {
@@ -1155,13 +1155,13 @@ where
                     data.extend_from_slice(l.as_bytes());
                     cursor += l.len();
                 }
-                offsets[offset_idx] = T::from_usize(cursor);
+                offsets[offset_idx] = T::try_from_usize(cursor)?;
                 offset_idx += 1;
             }
             ArithmeticOperator::Multiply => {
                 data.extend_from_slice(l.as_bytes());
                 cursor += l.len();
-                offsets[offset_idx] = T::from_usize(cursor);
+                offsets[offset_idx] = T::try_from_usize(cursor)?;
                 offset_idx += 1;
             }
             _ => unreachable!(),
@@ -1360,6 +1360,18 @@ mod tests {
             super::apply_str_num::<u32, i32, u32>(input_slice, nums, ArithmeticOperator::Multiply)
                 .unwrap();
         assert_str(&out, &["hihihi", "byebye", ""], None);
+    }
+
+    #[test]
+    fn str_num_text_over_the_offset_limit() {
+        // `i8` offsets reach their limit at 127 bytes, therefore the string can be short
+        let input = StringArray::<i8>::from_slice(&[&"x".repeat(64)]);
+        let result = super::apply_str_num::<i8, u32, i8>(
+            (&input, 0, 1, 64),
+            &[2],
+            ArithmeticOperator::Multiply,
+        );
+        assert!(matches!(result, Err(KernelError::Overflow(_))));
     }
 
     #[test]

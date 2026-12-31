@@ -183,7 +183,7 @@ let df = table.to_polars();                   // DataFrame
 
 // FFI via the Arrow C Data Interface
 use minarrow::ffi::arrow_c_ffi::export_to_c;
-let (array_ptr, schema_ptr) = export_to_c(array, schema);
+let (array_ptr, schema_ptr) = export_to_c(array, schema)?;
 ```
 
 ## Architecture
@@ -295,7 +295,7 @@ See [Cargo.toml](Cargo.toml) for the full list with detailed notes on each.
 
 | Project | Purpose |
 |---------|---------|
-| [SpaceCell Lightning](https://spacecell.com) | Completely Insane Live Data Streaming Engine |
+| [SpaceCell Lightning](https://spacecell.com) | Live Data Stream Processing |
 | [`minarrow-py`](py/README.md) | Minarrow Python |
 | [`minarrow-pyo3`](pyo3/README.md) | Zero-copy Rust <-> Python interop |
 | [`vec64`](https://crates.io/crates/vec64) | 64-byte aligned SIMD Vec |
