@@ -126,7 +126,9 @@ impl From<Utf8> for String {
 }
 
 impl From<&str> for Utf8 {
-    #[inline]
+    // Inline into every caller, as the text otherwise returns through memory, which
+    // slows down the move into a `Scalar`.
+    #[inline(always)]
     fn from(text: &str) -> Self {
         Utf8::from(String::from(text))
     }
