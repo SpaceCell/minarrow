@@ -89,8 +89,11 @@ pub struct SharedBuffer {
 impl SharedBuffer {
     /// Constructs a new, empty `SharedBuffer`
     pub const fn new() -> Self {
-        const EMPTY: &[u8] = &[];
-        Self::from_static(EMPTY)
+        // Align to 64 bytes, as typed buffers require an aligned pointer even when empty.
+        #[repr(align(64))]
+        struct Empty([u8; 0]);
+        const EMPTY: &Empty = &Empty([]);
+        Self::from_static(&EMPTY.0)
     }
 
     /// Constructs a `SharedBuffer` from a static slice
@@ -159,15 +162,15 @@ impl SharedBuffer {
             .checked_mul(size_of_t)
             .expect("from_vec64_typed: len * size_of::<T> overflow");
         let byte_cap =
-            v.0.capacity()
+            v.capacity()
                 .checked_mul(size_of_t)
                 .expect("from_vec64_typed: capacity * size_of::<T> overflow");
-        let ptr = v.0.as_ptr() as *mut u8;
+        let ptr = v.as_ptr() as *mut u8;
         std::mem::forget(v);
         let raw_vec = unsafe {
             Vec::from_raw_parts_in(ptr, byte_len, byte_cap, vec64::Vec64Alloc::default())
         };
-        Self::from_vec64(Vec64(raw_vec))
+        Self::from_vec64(Vec64::from(raw_vec))
     }
 
     /// Constructs a `SharedBuffer` from an `Arc<M>` where `M: AsRef<[u8]>`.
@@ -640,6 +643,16 @@ mod tests {
             assert!(!dropped.load(AtomicOrdering::SeqCst));
             assert_eq!(convert(slice), [2, 3]);
             assert!(dropped.load(AtomicOrdering::SeqCst));
+        }
+    }
+
+    #[test]
+    fn empty_buffers_are_aligned() {
+        let buffer = SharedBuffer::from_vec(vec![1, 2, 3]);
+        for empty in [SharedBuffer::new(), SharedBuffer::default(), buffer.slice(1..1)] {
+            assert!(empty.is_empty());
+            assert_eq!(empty.as_ptr() as usize % 64, 0);
+            assert_eq!(empty.clone().as_ptr(), empty.as_ptr());
         }
     }
 

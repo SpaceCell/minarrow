@@ -61,6 +61,48 @@ jobs:
 
       - run: cargo +nightly test ${{ steps.flags.outputs.args }} -- --quiet ${{ steps.flags.outputs.skip }}
 
+  stable:
+    name: stable • ${{ matrix.config }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [default, all-except-simd]
+    env:
+      # The `simd` feature requires nightly. Every other feature is tested here
+      # on stable.
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: none
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          key: stable-${{ matrix.config }}
+
+      - name: Set feature flags
+        id: flags
+        run: |
+          case "${{ matrix.config }}" in
+            default)         echo "args=" >> "$GITHUB_OUTPUT" ;;
+            all-except-simd)
+              # The feature list comes from Cargo.toml, which includes new
+              # features automatically.
+              features=$(cargo +stable metadata --no-deps --format-version 1 \
+                | jq -r '.packages[0].features | keys - ["default", "simd"] | join(",")')
+              echo "args=--features $features" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+      - run: cargo +stable test ${{ steps.flags.outputs.args }} -- --quiet
+
   cross-arm:
     name: cross-check • ${{ matrix.target }} • ${{ matrix.config }} (nightly)
     runs-on: ubuntu-latest

@@ -119,6 +119,10 @@ pub struct BooleanArray<T> {
     pub _phantom: PhantomData<T>,
 }
 
+// Fail the build if the array exceeds three 64-byte cache lines.
+const _: () = assert!(size_of::<BooleanArray<()>>() == 192);
+const _: () = assert!(align_of::<BooleanArray<()>>() == 64);
+
 impl<T> BooleanArray<T> {
     /// Constructs a new BoolArray.
     #[inline]

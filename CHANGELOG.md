@@ -12,10 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Added
 * Added `arr_dt32_opt!`, `arr_dt64_opt!`, `fa_dt32_opt!` and `fa_dt64_opt!`, and null mask support in the existing datetime macros
 * Added `try_new` constructors to the array, view, `Bitmask`, `XArray` and `Cube` types, which return an error on invalid input
+* Minarrow now builds on stable Rust from version 1.100
 * Added `Utf8`, which holds the same text as a `String` with a fixed C layout, and converts to and from `String` without copying. Whilst this looks painful on paper, ergonomically it provides penalty free access to `&str` and `String` (via ownership) outside of its storage on the actual object.
 * Added `MetaMap`, an ordered map of text keys and values for metadata, with a C-ABI compatible layout. It converts to and from `BTreeMap<String, String>` without copying the text.
 * `ArrayV`, `NumericArrayV`, `TextArrayV`, `TemporalArrayV`, `BooleanArrayV` and `BitmaskV` now have a fixed C field order. The views that cache a null count store it as an atomic number, which is interpreted as `-1` from C until it is counted. This change also reduces the size of `BooleanArrayV` from 40 to 32 bytes.
 * `IntegerArray` and `DecimalArray` now have a fixed C layout, consistent with the other array types. Their size and alignment are unchanged.
+* `Buffer` now has a C-ABI compatible layout, with the pointer and length of its elements in the same position for owned and shared memory. The sizes of `Buffer`, `Bitmask` and the array types are unchanged.
 
 ## Optimisations
 * `Bitmask::window_bytes` performance enhancements leveraging adjacency.
@@ -41,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Added a length check to `Bitmask::new`. This panics when the length is larger than the buffer. `try_new` variants can avoid this using `Result` if preferred.
 * `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` now support multiple input collection variants, consistent with the other macros 
 * Removes `Duration32`, as the Arrow spec durations are always 64-bit. Also completes time unit support for `Duration64`.
+* The `simd` feature requires nightly, and given the crate now runs on stable is therefore `features = ["simd"]` is no longer enabled by default.
 
 ## 0.20.0 - 2026-12-20
 

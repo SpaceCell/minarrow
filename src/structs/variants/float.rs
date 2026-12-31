@@ -115,6 +115,10 @@ pub struct FloatArray<T> {
     pub null_mask: Option<Bitmask>,
 }
 
+// Fail the build if the array exceeds two 64-byte cache lines.
+const _: () = assert!(size_of::<FloatArray<f64>>() == 128);
+const _: () = assert!(align_of::<FloatArray<f64>>() == 64);
+
 impl_numeric_array_constructors!(FloatArray, Float);
 impl_masked_array!(FloatArray, Float, Buffer<T>, T);
 impl_from_vec_primitive!(FloatArray);

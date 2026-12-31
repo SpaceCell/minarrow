@@ -30,6 +30,7 @@
 use std::fmt::Debug;
 
 use num_traits::{Float as NumFloat, Num, NumCast, PrimInt, ToPrimitive};
+use vec64::ZeroBits;
 
 use crate::enums::error::KernelError;
 use crate::impl_usize_conversions;
@@ -39,13 +40,13 @@ use crate::impl_usize_conversions;
 /// Useful when specifying `my_fn::<T: Float>() {}`.
 ///
 /// Extends and constrains the *num-traits* `Float` implementation to fit the crate's type universe.
-pub trait Float: NumFloat + Copy + Default + ToPrimitive + PartialEq + 'static {}
+pub trait Float: NumFloat + Copy + Default + ToPrimitive + PartialEq + ZeroBits + 'static {}
 impl Float for f32 {}
 impl Float for f64 {}
 
 /// Trait for types valid as integer elements in columnar arrays.
 pub trait Integer:
-    PrimInt + TryFrom<usize> + Default + Debug + ToPrimitive + std::hash::Hash + 'static
+    PrimInt + TryFrom<usize> + Default + Debug + ToPrimitive + std::hash::Hash + ZeroBits + 'static
 {
     /// Lossless cast to `usize`
     fn to_usize(self) -> usize;

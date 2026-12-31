@@ -56,7 +56,7 @@ use crate::{
     Bitmask, Buffer, Length, MaskedArray, Offset, StringArray, impl_arc_masked_array,
     impl_array_ref_deref,
 };
-use ::vec64::{Vec64, Vec64Alloc};
+use ::vec64::Vec64;
 
 /// # CategoricalArray
 ///
@@ -118,6 +118,14 @@ pub struct CategoricalArray<T: Integer> {
     /// Optional null mask (bit-packed; 1=valid, 0=null).
     pub null_mask: Option<Bitmask>,
 }
+
+// Fail the build if the array exceeds three 64-byte cache lines on
+// 64-bit platforms, or two with a shared dictionary.
+#[cfg(all(target_pointer_width = "64", not(feature = "shared_dict")))]
+const _: () = assert!(size_of::<CategoricalArray<u32>>() == 192);
+#[cfg(feature = "shared_dict")]
+const _: () = assert!(size_of::<CategoricalArray<u32>>() == 128);
+const _: () = assert!(align_of::<CategoricalArray<u32>>() == 64);
 
 impl<T: Integer> CategoricalArray<T> {
     /// Constructs a new CategoricalArray
@@ -333,9 +341,9 @@ impl<T: Integer> CategoricalArray<T> {
             }),
             "All indices must be valid for unique_values"
         );
-        let dict_values: Vec64<String> = Vec64(unique_values.to_vec_in(Vec64Alloc::default()));
+        let dict_values: Vec64<String> = Vec64::from_slice_clone(unique_values);
         Self {
-            data: Vec64(indices.to_vec_in(Vec64Alloc::default())).into(),
+            data: Vec64::from_slice(indices).into(),
             #[cfg(not(feature = "shared_dict"))]
             unique_values: dict_values,
             #[cfg(feature = "shared_dict")]
@@ -930,13 +938,13 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
             "slice window out of bounds"
         );
 
-        let data = self.data[offset..offset + len].to_vec_in(Vec64Alloc::default());
+        let data = Vec64::from_slice(&self.data[offset..offset + len]);
         let null_mask = self
             .null_mask
             .as_ref()
             .map(|nm| nm.slice_clone(offset, len));
         Self {
-            data: Vec64(data).into(),
+            data: data.into(),
             #[cfg(not(feature = "shared_dict"))]
             unique_values: self.unique_values.clone(),
             #[cfg(feature = "shared_dict")]

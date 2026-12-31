@@ -111,7 +111,7 @@ pub struct DecimalArray<T> {
     pub null_mask: Option<Bitmask>,
 }
 
-// Confirm at compile time that the array occupies two 64-byte cache lines.
+// Fail the build if the array exceeds two 64-byte cache lines.
 const _: () = assert!(size_of::<DecimalArray<i128>>() == 128);
 const _: () = assert!(align_of::<DecimalArray<i128>>() == 64);
 
@@ -198,7 +198,7 @@ impl<T: Integer> DecimalArray<T> {
     #[inline]
     pub fn from_slice(slice: &[T], precision: u8, scale: i8) -> Self {
         Self {
-            data: Vec64(slice.to_vec_in(vec64::Vec64Alloc::default())).into(),
+            data: Vec64::from_slice(slice).into(),
             null_mask: None,
             precision,
             scale,
