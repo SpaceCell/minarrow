@@ -47,6 +47,11 @@ use super::field_array::FieldArray;
 #[cfg(all(feature = "views", feature = "select"))]
 use crate::ArrayV;
 use crate::Array;
+#[cfg(all(
+    feature = "views",
+    any(feature = "select", all(feature = "chunked", feature = "size"))
+))]
+use crate::CVec;
 use crate::Field;
 #[cfg(feature = "scalar_type")]
 use crate::Scalar;
@@ -508,13 +513,13 @@ impl Table {
         let rows = self.n_rows;
         if rows == 0 {
             return SuperTableV {
-                slices: vec![self.slice(0, 0)],
+                slices: vec![self.slice(0, 0)].into(),
                 len: 0,
             };
         }
         let per_row = (self.est_bytes() / rows).max(1);
         let stride = (target_bytes / per_row).clamp(1, rows);
-        let mut slices = Vec::with_capacity(rows.div_ceil(stride));
+        let mut slices = CVec::with_capacity(rows.div_ceil(stride));
         let mut offset = 0;
         while offset < rows {
             let len = stride.min(rows - offset);
@@ -1273,7 +1278,7 @@ impl ColumnSelection for Table {
     type ColumnOwned = FieldArray;
 
     fn c<S: FieldSelector>(&self, selection: S) -> TableV {
-        let all_fields: Vec<Arc<Field>> = self.cols.iter().map(|fa| fa.field.clone()).collect();
+        let all_fields: CVec<Arc<Field>> = self.cols.iter().map(|fa| fa.field.clone()).collect();
         let col_indices = selection.resolve_fields(&all_fields);
 
         // If selecting all columns in table order, create a full view without filtering
@@ -1293,7 +1298,7 @@ impl ColumnSelection for Table {
         }
 
         // Create a view with only the selected columns
-        let selected_fields: Vec<Arc<Field>> = col_indices
+        let selected_fields: CVec<Arc<Field>> = col_indices
             .iter()
             .filter_map(|&i| self.cols.get(i).map(|fa| fa.field.clone()))
             .collect();

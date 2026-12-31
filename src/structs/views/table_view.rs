@@ -72,7 +72,7 @@ use crate::traits::print::{preview_rows, print_ellipsis_row, print_header_row, p
 #[cfg(feature = "select")]
 use crate::traits::selection::{ColumnSelection, DataSelector, FieldSelector, RowSelection};
 use crate::traits::shape::Shape;
-use crate::{Field, FieldArray, Table};
+use crate::{CVec, Field, FieldArray, Table};
 
 /// # TableView
 ///
@@ -101,7 +101,7 @@ pub struct TableV {
     /// Table name
     pub name: String,
     /// Full schema - one entry per column in the parent table
-    pub fields: Vec<Arc<Field>>,
+    pub fields: CVec<Arc<Field>>,
     /// Full column windows - one ArrayV per column, all with the same (offset, len)
     pub cols: Vec<ArrayV>,
     /// Row offset from start of parent table
@@ -112,7 +112,7 @@ pub struct TableV {
     /// are considered active. Access methods, iteration, and materialisation
     /// all filter through this selection transparently.
     #[cfg(feature = "select")]
-    pub active_col_selection: Option<Vec<usize>>,
+    pub active_col_selection: Option<CVec<usize>>,
 }
 
 impl TableV {
@@ -137,7 +137,7 @@ impl TableV {
             .collect::<Option<Vec<ArrayV>>>()?;
         Some(TableV {
             name: self.name.clone(),
-            fields: self.fields.clone(),
+            fields: self.fields.clone().into(),
             cols,
             offset: self.offset,
             len: self.len + other.len,
@@ -150,7 +150,7 @@ impl TableV {
     /// Provides a non-owning view into a subrange of the table.
     #[inline]
     pub fn from_table(table: Table, offset: usize, len: usize) -> Self {
-        let mut fields = Vec::with_capacity(table.cols.len());
+        let mut fields = CVec::with_capacity(table.cols.len());
         let mut cols = Vec::with_capacity(table.cols.len());
 
         for fa in &table.cols {
@@ -173,7 +173,7 @@ impl TableV {
     /// Provides a non-owning view into a subrange of the table.
     #[inline]
     pub fn from_arc_table(table: Arc<Table>, offset: usize, len: usize) -> Self {
-        let mut fields = Vec::with_capacity(table.cols.len());
+        let mut fields = CVec::with_capacity(table.cols.len());
         let mut cols = Vec::with_capacity(table.cols.len());
 
         for fa in &table.cols {
@@ -202,7 +202,7 @@ impl TableV {
             self.len
         );
 
-        let mut fields = Vec::with_capacity(self.cols.len());
+        let mut fields = CVec::with_capacity(self.cols.len());
         let mut cols = Vec::with_capacity(self.cols.len());
 
         for (field, array_window) in self.fields.iter().zip(self.cols.iter()) {
@@ -224,6 +224,19 @@ impl TableV {
             #[cfg(feature = "select")]
             active_col_selection: self.active_col_selection.clone(),
         }
+    }
+
+    /// Replaces the schema, which has one field per column.
+    #[inline]
+    pub fn set_fields(&mut self, fields: impl Into<CVec<Arc<Field>>>) {
+        self.fields = fields.into();
+    }
+
+    /// Sets the active columns, using their indices in `fields` and `cols`.
+    #[cfg(feature = "select")]
+    #[inline]
+    pub fn set_col_selection(&mut self, indices: impl Into<CVec<usize>>) {
+        self.active_col_selection = Some(indices.into());
     }
 
     /// Clear the active column selection, making all columns active again.
@@ -697,7 +710,7 @@ impl Concatenate for TableV {
 /// Table -> TableV conversion
 impl From<Table> for TableV {
     fn from(table: Table) -> Self {
-        let fields: Vec<Arc<Field>> = table.cols.iter().map(|fa| fa.field.clone()).collect();
+        let fields: CVec<Arc<Field>> = table.cols.iter().map(|fa| fa.field.clone()).collect();
 
         let cols: Vec<ArrayV> = table.cols.into_iter().map(|fa| ArrayV::from(fa)).collect();
 
@@ -716,7 +729,7 @@ impl From<Table> for TableV {
 /// Arc<Table> -> TableV conversion. Creates a zero-copy view over the Arc'd table.
 impl From<Arc<Table>> for TableV {
     fn from(table: Arc<Table>) -> Self {
-        let fields: Vec<Arc<Field>> = table.cols.iter().map(|fa| fa.field.clone()).collect();
+        let fields: CVec<Arc<Field>> = table.cols.iter().map(|fa| fa.field.clone()).collect();
         let cols: Vec<ArrayV> = table.cols.iter().map(|fa| ArrayV::from(fa)).collect();
         let len = table.n_rows;
 
@@ -766,11 +779,11 @@ impl ColumnSelection for TableV {
 
         TableV {
             name: self.name.clone(),
-            fields: self.fields.clone(),
+            fields: self.fields.clone().into(),
             cols: self.cols.clone(),
             offset: self.offset,
             len: self.len,
-            active_col_selection: Some(new_selection),
+            active_col_selection: Some(new_selection.into()),
         }
     }
 

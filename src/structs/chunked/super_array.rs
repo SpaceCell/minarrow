@@ -75,7 +75,7 @@ use crate::structs::dictionary::CategoryManagerT;
 use crate::traits::byte_size::ByteSize;
 use crate::traits::consolidate::Consolidate;
 use crate::traits::{concatenate::Concatenate, print::nested_text, shape::Shape};
-use crate::{Array, Field, FieldArray};
+use crate::{Array, CVec, Field, FieldArray};
 
 /// Strategy for rechunking arrays and tables.
 ///
@@ -133,7 +133,7 @@ pub struct SuperArray {
     /// Optional field metadata, shared by all chunks.
     pub field: Option<Arc<Field>>,
     /// Optional null counts per chunk. If present, must have same length as `chunks`.
-    pub null_counts: Option<Vec<usize>>,
+    pub null_counts: Option<CVec<usize>>,
     /// Shared category dictionary for this column when its type is
     /// categorical and the `shared_dict` feature is on. Sibling chunks
     /// pushed into the same `SuperArray` all share this manager's
@@ -289,7 +289,7 @@ impl SuperArray {
         let mut sa = Self {
             chunks,
             field: None,
-            null_counts: Some(null_counts),
+            null_counts: Some(null_counts.into()),
             #[cfg(feature = "shared_dict")]
             category_manager: None,
         };
@@ -360,7 +360,7 @@ impl SuperArray {
             }
         }
 
-        let null_counts: Vec<usize> = chunks.iter().map(|fa| fa.null_count).collect();
+        let null_counts: CVec<usize> = chunks.iter().map(|fa| fa.null_count).collect();
         let arrays = chunks.into_iter().map(|fa| fa.array).collect();
 
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
@@ -415,7 +415,7 @@ impl SuperArray {
         }
 
         let mut arrays = Vec::with_capacity(slices.len());
-        let mut null_counts = Vec::with_capacity(slices.len());
+        let mut null_counts = CVec::with_capacity(slices.len());
         for (i, view) in slices.iter().enumerate() {
             if view.array.arrow_type() != field.dtype {
                 return Err(MinarrowError::IncompatibleTypeError {
@@ -648,7 +648,7 @@ impl SuperArray {
         if let Some(ref mut nc) = self.null_counts {
             nc.push(null_count);
         } else {
-            self.null_counts = Some(vec![null_count]);
+            self.null_counts = Some(vec![null_count].into());
         }
     }
 
@@ -729,7 +729,7 @@ impl SuperArray {
         if let Some(ref mut nc) = self.null_counts {
             nc.push(chunk.null_count);
         } else {
-            self.null_counts = Some(vec![chunk.null_count]);
+            self.null_counts = Some(vec![chunk.null_count].into());
         }
         Ok(())
     }
@@ -1263,7 +1263,7 @@ impl From<FieldArray> for SuperArray {
         let mut sa = SuperArray {
             chunks: vec![fa.array],
             field: Some(fa.field),
-            null_counts: Some(vec![fa.null_count]),
+            null_counts: Some(vec![fa.null_count].into()),
             #[cfg(feature = "shared_dict")]
             category_manager: None,
         };

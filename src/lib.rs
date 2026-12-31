@@ -120,7 +120,7 @@
 
 #![cfg_attr(feature = "simd", feature(portable_simd))]
 
-pub use ::vec64::{Vec64, Vec64Alloc, vec64};
+pub use ::vec64::{CVec, Vec64, Vec64Alloc, vec64};
 
 /// **Array**, **TextArray**, **NumericArray**...- *All the *High-Level Array containers* are here.*
 pub mod enums {

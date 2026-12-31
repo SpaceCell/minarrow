@@ -52,7 +52,7 @@ use crate::aliases::CubeV;
 use crate::enums::{error::MinarrowError, shape_dim::ShapeDim};
 use crate::ffi::arrow_dtype::ArrowType;
 use crate::traits::{concatenate::Concatenate, print::nested_text, shape::Shape};
-use crate::{Field, Table};
+use crate::{CVec, Field, Table};
 
 // Global counter for unnamed cube instances
 static UNNAMED_COUNTER: AtomicUsize = AtomicUsize::new(1);
@@ -78,7 +78,7 @@ static UNNAMED_COUNTER: AtomicUsize = AtomicUsize::new(1);
 #[derive(Default, PartialEq, Clone, Debug)]
 pub struct Cube {
     /// Table entries forming the cube (rectangular prism)
-    pub tables: Vec<Arc<Table>>,
+    pub tables: CVec<Arc<Table>>,
 
     /// Cube name
     pub name: String,
@@ -110,7 +110,7 @@ impl Cube {
             name
         };
 
-        let mut tables = Vec::new();
+        let mut tables = CVec::new();
         let mut resolver = HashMap::new();
 
         if let Some(cols) = cols {
@@ -155,7 +155,7 @@ impl Cube {
     ///
     /// `index_by` specifies which column names form the third-dimension index,
     pub fn from_tables(tables: Vec<Table>, name: String, index_by: Option<Vec<String>>) -> Self {
-        let arc_tables: Vec<Arc<Table>> = tables.into_iter().map(Arc::new).collect();
+        let arc_tables: CVec<Arc<Table>> = tables.into_iter().map(Arc::new).collect();
         let mut resolver = HashMap::new();
         for (i, t) in arc_tables.iter().enumerate() {
             resolver.insert(t.name.clone(), i);
@@ -213,7 +213,7 @@ impl Cube {
 
         // The name each group resolves on is built once per group, from its
         // first row.
-        let mut tables = Vec::with_capacity(rows.len());
+        let mut tables = CVec::with_capacity(rows.len());
         let mut resolver: HashMap<String, usize> = HashMap::with_capacity(rows.len());
         for (at, group_rows) in rows.iter().enumerate() {
             let value = values
@@ -240,7 +240,7 @@ impl Cube {
         let id = UNNAMED_COUNTER.fetch_add(1, Ordering::Relaxed);
         let name = format!("UnnamedCube{}", id);
         Self {
-            tables: Vec::new(),
+            tables: CVec::new(),
             name,
             third_dim_index: None,
             resolver: HashMap::new(),
@@ -379,8 +379,8 @@ impl Cube {
         &self.tables
     }
 
-    /// Returns a mutable reference to the tables vec.
-    pub fn tables_mut(&mut self) -> &mut Vec<Arc<Table>> {
+    /// Returns a mutable reference to the list of tables.
+    pub fn tables_mut(&mut self) -> &mut CVec<Arc<Table>> {
         &mut self.tables
     }
 
@@ -552,7 +552,7 @@ impl Cube {
                 "slice window out of bounds for one or more tables"
             );
         }
-        let tables: Vec<Arc<Table>> = self
+        let tables: CVec<Arc<Table>> = self
             .tables
             .iter()
             .map(|t| Arc::new(t.slice_clone(offset, len)))
@@ -800,7 +800,7 @@ impl crate::traits::selection::ColumnSelection for Cube {
         }
 
         // Build new Cube with only selected columns from each sub-table
-        let tables: Vec<Arc<Table>> = self
+        let tables: CVec<Arc<Table>> = self
             .tables
             .iter()
             .map(|t| {
@@ -999,7 +999,7 @@ impl From<Cube> for crate::SuperTable {
     /// Presents the cube's tables as the batches of a chunked table,
     /// keeping the cube's name.
     fn from(value: Cube) -> Self {
-        crate::SuperTable::from_batches(value.tables, Some(value.name))
+        crate::SuperTable::from_batches(value.tables.into(), Some(value.name))
     }
 }
 
@@ -1229,7 +1229,7 @@ mod tests {
         ];
         let table = Table::new("single".to_string(), Some(cols.clone()));
         let cube = Cube {
-            tables: vec![Arc::new(table)],
+            tables: vec![Arc::new(table)].into(),
             name: "test".to_string(),
             third_dim_index: Some(vec!["timestamp".to_string()]),
             resolver: HashMap::from([("single".to_string(), 0)]),

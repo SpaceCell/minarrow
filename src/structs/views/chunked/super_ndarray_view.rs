@@ -50,6 +50,7 @@ use crate::traits::consolidate::Consolidate;
 use crate::traits::print::nested_text;
 use crate::traits::shape::Shape;
 use crate::traits::type_unions::Float;
+use crate::CVec;
 use crate::Vec64;
 
 /// Borrowed view over an arbitrary `[offset .. offset + len)` axis-0 window
@@ -62,9 +63,9 @@ use crate::Vec64;
 ///   window keeps its dimensionality and identity.
 #[derive(Clone)]
 pub struct SuperNdArrayV<T> {
-    pub slices: Vec<NdArrayV<T>>,
+    pub slices: CVec<NdArrayV<T>>,
     ndim: usize,
-    inner_shape: Vec<usize>,
+    inner_shape: CVec<usize>,
     name: String,
 }
 
@@ -87,7 +88,7 @@ impl<T: Float> SuperNdArrayV<T> {
                 "SuperNdArrayV: slice {} inner shape mismatch", i
             );
         }
-        SuperNdArrayV { slices, ndim, inner_shape, name }
+        SuperNdArrayV { slices: slices.into(), ndim, inner_shape: inner_shape.into(), name }
     }
 
     /// The parent array's name.
@@ -154,7 +155,7 @@ impl<T: Float> SuperNdArrayV<T> {
             offset, offset + len, self.n_obs()
         );
 
-        let mut slices = Vec::new();
+        let mut slices = CVec::new();
         for view in &self.slices {
             let base_obs = view.shape()[0];
             if offset >= base_obs {
@@ -182,7 +183,7 @@ impl<T: Float> SuperNdArrayV<T> {
         SuperNdArrayV {
             slices,
             ndim: self.ndim,
-            inner_shape: self.inner_shape.clone(),
+            inner_shape: self.inner_shape.clone().into(),
             name: self.name.clone(),
         }
     }
@@ -470,8 +471,8 @@ impl<T: Float + Display> Display for SuperNdArrayV<T> {
 impl<T: Float> From<SuperNdArray<T>> for SuperNdArrayV<T> {
     fn from(super_nd: SuperNdArray<T>) -> Self {
         let ndim = super_nd.ndim();
-        let inner_shape = super_nd.inner_shape().to_vec();
-        let slices: Vec<NdArrayV<T>> = super_nd
+        let inner_shape = super_nd.inner_shape().into();
+        let slices: CVec<NdArrayV<T>> = super_nd
             .batches
             .iter()
             .map(|b| NdArrayV::from_ndarray(b.clone()))

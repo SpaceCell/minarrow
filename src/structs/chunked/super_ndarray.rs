@@ -42,6 +42,7 @@ use crate::traits::shape::Shape;
 use crate::traits::print::nested_text;
 use crate::traits::type_unions::Float;
 use crate::structs::ndarray::NdArrayIter;
+use crate::CVec;
 #[cfg(feature = "views")]
 use crate::Vec64;
 #[cfg(all(feature = "views", feature = "select"))]
@@ -64,9 +65,9 @@ use rayon::prelude::*;
 /// corresponding batch internally.
 #[derive(Clone)]
 pub struct SuperNdArray<T> {
-    pub batches: Vec<NdArray<T>>,
+    pub batches: CVec<NdArray<T>>,
     ndim: usize,
-    inner_shape: Vec<usize>,
+    inner_shape: CVec<usize>,
     pub name: String,
 }
 
@@ -74,9 +75,9 @@ impl<T: Float> SuperNdArray<T> {
     /// Create an empty SuperNdArray.
     pub fn new(name: impl Into<String>) -> Self {
         SuperNdArray {
-            batches: Vec::new(),
+            batches: CVec::new(),
             ndim: 0,
-            inner_shape: Vec::new(),
+            inner_shape: CVec::new(),
             name: name.into(),
         }
     }
@@ -102,7 +103,7 @@ impl<T: Float> SuperNdArray<T> {
                 message: "SuperNdArray batches require an axis 0".to_string(),
             });
         }
-        let inner_shape: Vec<usize> = batches[0].shape()[1..].to_vec();
+        let inner_shape: CVec<usize> = batches[0].shape()[1..].into();
         for (index, batch) in batches.iter().enumerate().skip(1) {
             if batch.ndim() != ndim {
                 return Err(MinarrowError::ShapeError {
@@ -120,7 +121,7 @@ impl<T: Float> SuperNdArray<T> {
                 });
             }
         }
-        Ok(SuperNdArray { batches, ndim, inner_shape, name })
+        Ok(SuperNdArray { batches: batches.into(), ndim, inner_shape, name })
     }
 
     /// Append a batch. Validates shape compatibility.
@@ -128,7 +129,7 @@ impl<T: Float> SuperNdArray<T> {
         assert!(chunk.ndim() > 0, "SuperNdArray batches require an axis 0");
         if self.batches.is_empty() {
             self.ndim = chunk.ndim();
-            self.inner_shape = chunk.shape()[1..].to_vec();
+            self.inner_shape = chunk.shape()[1..].into();
         } else {
             assert_eq!(
                 chunk.ndim(), self.ndim,
@@ -184,7 +185,7 @@ impl<T: Float> SuperNdArray<T> {
 
     /// Consume into the constituent batches.
     #[inline]
-    pub fn into_batches(self) -> Vec<NdArray<T>> { self.batches }
+    pub fn into_batches(self) -> Vec<NdArray<T>> { self.batches.into() }
 
     /// Logical shape as if consolidated. Returns a temporary vec, not a
     /// slice reference, since the full shape doesn't exist as a contiguous
@@ -547,7 +548,7 @@ impl<T: Float> SuperNdArray<T> {
         let strides = consolidated.strides().to_vec();
         let buf = consolidated.as_slice();
 
-        let mut new_batches = Vec::with_capacity(total_obs.div_ceil(chunk_size));
+        let mut new_batches = CVec::with_capacity(total_obs.div_ceil(chunk_size));
         let mut row_offset = 0;
 
         while row_offset < total_obs {
@@ -574,7 +575,7 @@ impl<T: Float> SuperNdArray<T> {
             row_offset += n;
         }
 
-        *self = SuperNdArray { ndim, inner_shape, batches: new_batches, name };
+        *self = SuperNdArray { ndim, inner_shape: inner_shape.into(), batches: new_batches, name };
         Ok(())
     }
 }

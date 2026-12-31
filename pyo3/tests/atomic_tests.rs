@@ -1078,8 +1078,8 @@ fn test_capsule_super_table_stream(py: Python<'_>) -> Result<(), String> {
 
     let super_table = SuperTable {
         name: "test".to_string(),
-        batches: vec![Arc::new(batch1), Arc::new(batch2)],
-        schema: vec![Arc::new(Field::new("id", ArrowType::Int32, false, None))],
+        batches: vec![Arc::new(batch1), Arc::new(batch2)].into(),
+        schema: vec![Arc::new(Field::new("id", ArrowType::Int32, false, None))].into(),
         n_rows: 4,
     };
 

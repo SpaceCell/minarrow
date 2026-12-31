@@ -78,7 +78,9 @@ use crate::traits::print::print_ndarray_body;
 use crate::traits::selection::{AxisSelection, DataSelector, RowSelection};
 use crate::traits::type_unions::Float;
 use crate::traits::{concatenate::Concatenate, shape::Shape};
-use crate::{Array, ArrowType, Bitmask, Field, FieldArray, FloatArray, NumericArray, Table, Vec64};
+use crate::{
+    Array, ArrowType, Bitmask, CVec, Field, FieldArray, FloatArray, NumericArray, Table, Vec64,
+};
 
 #[cfg(feature = "matrix")]
 use crate::structs::matrix::{Matrix, aligned_stride};
@@ -1004,7 +1006,7 @@ impl NdArray<f64> {
 /// Internal storage for shape and strides.
 ///
 /// Inline arrays for 1D-5D to avoid heap allocation; the `Dn` variant
-/// handles 6+ dimensions via boxed slices.
+/// handles 6+ dimensions via `CVec`.
 #[derive(Clone, PartialEq)]
 pub(crate) enum NdDims {
     D1 { shape: [usize; 1], strides: [usize; 1] },
@@ -1012,7 +1014,7 @@ pub(crate) enum NdDims {
     D3 { shape: [usize; 3], strides: [usize; 3] },
     D4 { shape: [usize; 4], strides: [usize; 4] },
     D5 { shape: [usize; 5], strides: [usize; 5] },
-    Dn { shape: Box<[usize]>, strides: Box<[usize]> },
+    Dn { shape: CVec<usize>, strides: CVec<usize> },
 }
 
 impl NdDims {
