@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Bugfixes
 * `SharedBuffer::into_vec` and `into_vec64` now return only the sliced bytes
 * Empty shared buffers are now aligned for every element type. Previously, reading an empty `Buffer<i32>` over shared memory could abort in debug builds.
+* `Buffer::from_shared_column` now panics when its elements are not aligned for their type. Previously, it returned a buffer that was undefined behaviour to read.
 * `FieldArray::refresh_null_count`, and with it `FieldArray::with_array_mut` and the concatenation methods, marks a non-nullable field nullable once its array holds nulls. Arrays that gain nulls through `with_array_mut` now keep their null masks when written to Arrow IPC or Parquet.
 * `Table::new` and `Table::n_rows` ignore `Array::Null` columns when counting rows.
 * `ArrayV::new` and `ArrayV::new_nc` now accept any window over `Array::Null`.
