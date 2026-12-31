@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Added `arr_dt32_opt!`, `arr_dt64_opt!`, `fa_dt32_opt!` and `fa_dt64_opt!`, and null mask support in the existing datetime macros
 * Added `try_new` constructors to the array, view, `Bitmask`, `XArray` and `Cube` types, which return an error on invalid input
 * Added `Utf8`, which holds the same text as a `String` with a fixed C layout, and converts to and from `String` without copying
+* Added `MetaMap`, an ordered map of text keys and values with a fixed C layout. It has the same methods for metadata as `BTreeMap<String, String>`, and converts to and from it without copying the text
 
 ## Optimisations
 * `Bitmask::window_bytes` performance enhancements leveraging adjacency.

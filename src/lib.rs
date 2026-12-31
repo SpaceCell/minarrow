@@ -215,6 +215,7 @@ pub mod structs {
     pub mod field_array;
     #[cfg(feature = "matrix")]
     pub mod matrix;
+    pub mod meta_map;
     #[cfg(feature = "ndarray")]
     pub mod ndarray;
     pub mod shared_buffer;
@@ -329,6 +330,7 @@ pub use structs::field::Field;
 pub use structs::field_array::{FieldArray, field_array};
 #[cfg(feature = "matrix")]
 pub use structs::matrix::Matrix;
+pub use structs::meta_map::MetaMap;
 #[cfg(feature = "ndarray")]
 pub use structs::ndarray::NdArray;
 #[cfg(feature = "xarray")]
