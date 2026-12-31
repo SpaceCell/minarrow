@@ -422,7 +422,7 @@ pub enum Dt {
     Interval(IntervalUnit) = 7,
 }
 
-// Check that the `Option` around the timezone takes up no extra space, which allows
+// Check that the `Option` around the timezone adds no space, which allows
 // C programs to read `None` as a null pointer.
 #[cfg(feature = "datetime")]
 const _: () = assert!(size_of::<Option<Utf8>>() == size_of::<Utf8>());

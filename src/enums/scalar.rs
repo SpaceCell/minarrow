@@ -2103,14 +2103,31 @@ impl Add for Scalar {
             (Boolean(a), b) => Int32((if a { 1 } else { 0 }) + b.i32()),
             (a, Boolean(b)) => Int32(a.i32() + if b { 1 } else { 0 }),
 
-            // String concatenation
-            (String32(a), String32(b)) => String32((String::from(a) + &b).into()),
+            // String concatenation. Append in place rather than with `+`, which returns the
+            // text through memory and slows down the conversion into `Utf8`.
+            (String32(a), String32(b)) => {
+                let mut text = String::from(a);
+                text.push_str(&b);
+                String32(text.into())
+            }
             #[cfg(feature = "large_string")]
-            (String64(a), String64(b)) => String64((String::from(a) + &b).into()),
+            (String64(a), String64(b)) => {
+                let mut text = String::from(a);
+                text.push_str(&b);
+                String64(text.into())
+            }
 
             // String + number coercion
-            (String32(a), b) => String32((String::from(a) + &b.str()).into()),
-            (a, String32(b)) => String32((a.str() + &b).into()),
+            (String32(a), b) => {
+                let mut text = String::from(a);
+                text.push_str(&b.str());
+                String32(text.into())
+            }
+            (a, String32(b)) => {
+                let mut text = a.str();
+                text.push_str(&b);
+                String32(text.into())
+            }
 
             // Datetime as arithmetic (int-based)
             #[cfg(feature = "datetime")]
