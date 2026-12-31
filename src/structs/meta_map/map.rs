@@ -453,6 +453,8 @@ impl Drop for IntoIter {
 impl IntoIter {
     /// Core of a `next` method returning a dying KV handle,
     /// invalidated by further calls to this function and some others.
+    // Inlined to avoid a function call for every entry when a map is dropped.
+    #[inline(always)]
     fn dying_next(
         &mut self,
     ) -> Option<Handle<NodeRef<marker::Dying, marker::LeafOrInternal>, marker::KV>> {

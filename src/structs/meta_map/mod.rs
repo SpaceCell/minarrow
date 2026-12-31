@@ -86,6 +86,8 @@
 //!   occupied entry.
 //!
 //! *Added*
+//! - `#[inline(always)]` on `IntoIter::dying_next`, to avoid a function call for every
+//!   entry when a map is dropped.
 //! - Conversion to and from `BTreeMap<String, String>`.
 //! - Compile-time checks on the size and field positions of the map and its nodes.
 
