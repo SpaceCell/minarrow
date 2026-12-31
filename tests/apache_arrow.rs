@@ -19,11 +19,13 @@
 use std::sync::Arc;
 
 use arrow::array::{
-    Array, ArrayData, ArrayRef, Date32Array, Date64Array, DurationMicrosecondArray,
+    Array, ArrayData, ArrayRef, Date32Array, Date64Array, DictionaryArray, DurationMicrosecondArray,
     DurationMillisecondArray, DurationNanosecondArray, DurationSecondArray, Int32Array, Int64Array,
-    StringArray, StringViewArray, Time32SecondArray, TimestampNanosecondArray, UInt32Array,
+    LargeStringArray, StringArray, StringViewArray, Time32SecondArray, TimestampNanosecondArray,
+    UInt32Array,
 };
-use arrow::datatypes::{DataType as ADataType, TimeUnit as ATimeUnit};
+use arrow::buffer::Buffer;
+use arrow::datatypes::{DataType as ADataType, TimeUnit as ATimeUnit, UInt32Type};
 use arrow::ffi::{FFI_ArrowArray, FFI_ArrowSchema, to_ffi};
 use arrow::record_batch::RecordBatch;
 
@@ -496,6 +498,63 @@ fn rt_arrow_categorical32() {
         &["red".to_string(), "green".to_string(), "blue".to_string()],
     ));
     round_trip_array(MArray::TextArray(TextArray::Categorical32(arr)), "cat32");
+}
+
+#[test]
+fn categorical_import_with_null_dictionary_values() {
+    let values: ArrayRef = Arc::new(StringArray::from(vec![Some("a"), None, Some("b"), Some("c")]));
+    for codes in [
+        vec![Some(0), Some(1), Some(2), Some(3), Some(3), Some(2), Some(1), Some(0), Some(3), Some(1)],
+        vec![Some(3), None, Some(1), Some(2), None, Some(0), Some(1), None, Some(2), Some(3)],
+    ] {
+        let source = DictionaryArray::<UInt32Type>::new(UInt32Array::from(codes.clone()), values.clone());
+        for (offset, len) in [(0, 10), (3, 6), (9, 1), (4, 0)] {
+            let sliced: ArrayRef = Arc::new(source.slice(offset, len));
+            let imported = MArray::from_apache_arrow(&sliced);
+            assert_eq!(imported.len(), len);
+            for row in 0..len {
+                let expected = [Some("a"), None, Some("b"), Some("c")];
+                let expected = codes[offset + row].and_then(|code: u32| expected[code as usize]);
+                assert_eq!(imported.get_str(row), expected, "{codes:?} row {row} of {offset}");
+            }
+        }
+    }
+}
+
+#[cfg(feature = "large_string")]
+#[test]
+fn categorical_import_with_null_large_string_dictionary_values() {
+    let values = LargeStringArray::from(vec![Some("a"), None, Some("b")]);
+    let codes = UInt32Array::from(vec![0, 1, 2, 1]);
+    let source: ArrayRef = Arc::new(DictionaryArray::<UInt32Type>::new(codes, Arc::new(values)));
+    let imported = MArray::from_apache_arrow(&source);
+    let rows: Vec<_> = (0..4).map(|row| imported.get_str(row)).collect();
+    assert_eq!(rows, [Some("a"), None, Some("b"), None]);
+    assert_eq!(imported.null_count(), 2);
+}
+
+#[test]
+fn categorical_import_ignores_codes_under_null_rows() {
+    // Code 9 is out of range for the dictionary, and its row is null
+    let codes = UInt32Array::new(vec![0, 9, 1, 2].into(), Some(vec![true, false, true, true].into()));
+    let values = Arc::new(StringArray::from(vec![Some("a"), None, Some("b")]));
+    let source: ArrayRef = Arc::new(DictionaryArray::<UInt32Type>::new(codes, values));
+    let imported = MArray::from_apache_arrow(&source);
+    let rows: Vec<_> = (0..4).map(|row| imported.get_str(row)).collect();
+    assert_eq!(rows, [Some("a"), None, None, Some("b")]);
+}
+
+#[test]
+fn categorical_import_with_null_dictionary_values_shares_the_codes() {
+    // `from_slice_ref` allocates on a 64-byte boundary, which Minarrow requires to share memory
+    let codes = UInt32Array::new(Buffer::from_slice_ref([0u32, 1, 2, 1]).into(), None);
+    let values = Arc::new(StringArray::from(vec![Some("a"), None, Some("b")]));
+    let source: ArrayRef = Arc::new(DictionaryArray::<UInt32Type>::new(codes.clone(), values));
+    let MArray::TextArray(TextArray::Categorical32(imported)) = MArray::from_apache_arrow(&source) else {
+        panic!("expected a Categorical32 array");
+    };
+    assert_eq!(imported.data.as_ptr(), codes.values().as_ptr());
+    assert_eq!(imported.data.as_slice(), [0, 1, 2, 1]);
 }
 
 // ----- Datetime logical types (via FieldArray) -----
