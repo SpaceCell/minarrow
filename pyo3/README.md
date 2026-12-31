@@ -129,7 +129,7 @@ The `Array::from_*` factory methods wrap inner arrays in `Arc`, so subsequent cl
 
 - Python 3.9+
 - PyArrow 14+
-- Rust nightly (for MinArrow)
+- Rust 1.100 or later
 - maturin
 
 ```bash

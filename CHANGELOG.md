@@ -12,9 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Added
 * Added `arr_dt32_opt!`, `arr_dt64_opt!`, `fa_dt32_opt!` and `fa_dt64_opt!`, and null mask support in the existing datetime macros
 * Added `try_new` constructors to the array, view, `Bitmask`, `XArray` and `Cube` types, which return an error on invalid input
+* Minarrow now builds on stable Rust from version 1.100
 * Added `Utf8`, which holds the same text as a `String` with a fixed C layout, and converts to and from `String` without copying. Whilst this looks painful on paper, ergonomically it provides penalty free access to `&str` and `String` (via ownership) outside of its storage on the actual object.
 * `ArrayV`, `NumericArrayV`, `TextArrayV`, `TemporalArrayV`, `BooleanArrayV` and `BitmaskV` now have a fixed C field order. The views that cache a null count store it as an atomic number, which is interpreted as `-1` from C until it is counted. This change also reduces the size of `BooleanArrayV` from 40 to 32 bytes.
 * `IntegerArray` and `DecimalArray` now have a fixed C layout, consistent with the other array types. Their size and alignment are unchanged.
+* `Buffer` now has a C-ABI compatible layout, with the pointer and length of its elements in the same position for owned and shared memory. The sizes of `Buffer`, `Bitmask` and the array types are unchanged.
 
 ## Optimisations
 * `Bitmask::window_bytes` performance enhancements leveraging adjacency.
@@ -41,8 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` now support multiple input collection variants, consistent with the other macros 
 * Removes `Duration32`, as the Arrow spec durations are always 64-bit. Also completes time unit support for `Duration64`.
 * `Array`, `NumericArray`, `TextArray`, `TemporalArray`, `ArrowType`, `Dt`, `CategoricalIndexType`, `TimeUnit`, `IntervalUnit` and `Scalar` now have fixed variant numbers and a C-ABI compatible layout. The number of a variant is the same with any features enabled, and variants keep their feature gates. Hash values of these types, other than the arrays, differ from earlier versions.
-* The timezone in `Dt::Timestamp` is now an `Option<Utf8>`. `Some("UTC".into())` works as before, and a `String` now needs `.into()`. `ArrowType` increases from 32 to 48 bytes with the `datetime` feature.
-* `Scalar::String32` and `Scalar::String64` now hold a `Utf8`, and `Scalar::Decimal128` holds an `I128`, which stores an `i128` with 8-byte alignment. `Scalar::String32("abc".into())` works as before. A `String` or an `i128` now needs `.into()`, and `get()` reads the `i128` back.
+* The timezone in `Dt::Timestamp` now has a C-ABI compatible layout. `Some("UTC".into())` works as before, and a `String` now needs `.into()`. `ArrowType` increases from 32 to 48 bytes with the `datetime` feature.
+* The text in `Scalar::String32` and `Scalar::String64` now has a C-ABI compatible layout, and `Scalar::Decimal128` holds an `I128`, which stores an `i128` with 8-byte alignment. `Scalar::String32("abc".into())` works as before. A `String` or an `i128` now needs `.into()`, and `get()` reads the `i128` back.
+* The `simd` feature requires nightly, and given the crate now runs on stable is therefore `features = ["simd"]` is no longer enabled by default.
 
 ## 0.20.0 - 2026-12-20
 

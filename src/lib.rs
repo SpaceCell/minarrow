@@ -68,7 +68,7 @@
 //! from `Arrow2` and `Polars`.
 //!
 //! ## Requirements
-//! Requires Rust nightly for features such as `allocator_api`.
+//! Requires Rust 1.100 or later. The `simd` feature requires Rust nightly.
 //!
 //! ## Benchmarks
 //!
@@ -118,8 +118,7 @@
 //!
 //! _Construction time for Vec<i64> (87 ns) and Vec64<i64> (84 ns) excluded from benchmarks._
 
-#![feature(allocator_ext)]
-#![feature(portable_simd)]
+#![cfg_attr(feature = "simd", feature(portable_simd))]
 
 pub use ::vec64::{Vec64, Vec64Alloc, vec64};
 
