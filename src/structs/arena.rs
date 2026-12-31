@@ -125,9 +125,8 @@ impl Arena {
     /// within this allocation.
     #[inline]
     pub fn with_capacity(bytes: usize) -> Self {
-        let mut buffer = Vec64::with_capacity(bytes);
-        // Pre-fill to capacity so we can write into it via ptr::copy
-        buffer.resize(bytes, 0);
+        // The buffer is zeroed at its full length, allowing writes into it via ptr::copy.
+        let buffer = Vec64::<u8>::zeros(bytes);
         Self { buffer, cursor: 0 }
     }
 
