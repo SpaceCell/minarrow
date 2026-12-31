@@ -714,7 +714,8 @@ impl Table {
     /// Splits the Table at the specified row index, consuming self and returning a SuperTable
     /// with two Table batches.
     ///
-    /// Splits the underlying buffers, allocating new storage for the second half.
+    /// Splits the underlying buffers, allocating new storage for the second half of owned
+    /// buffers. Shared buffers split into windows over the same allocation, see [`Array::split`].
     #[cfg(feature = "chunked")]
     pub fn split(self, index: usize) -> Result<SuperTable, MinarrowError> {
         if index == 0 || index >= self.n_rows {

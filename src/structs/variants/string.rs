@@ -2216,17 +2216,8 @@ mod tests {
             ("set_str at the end", |arr, _| arr.set_str(2, "longer")),
             ("delete_range at the start", |arr, _| arr.delete_range(0, 1)),
             ("delete_range at the end", |arr, _| arr.delete_range(1, 3)),
-            // `split` does not support shared buffers
-            ("split, first half", |arr, _| {
-                if arr.data.is_owned() {
-                    *arr = arr.clone().split(2).unwrap().0;
-                }
-            }),
-            ("split, second half", |arr, _| {
-                if arr.data.is_owned() {
-                    *arr = arr.clone().split(1).unwrap().1;
-                }
-            }),
+            ("split, first half", |arr, _| *arr = arr.clone().split(2).unwrap().0),
+            ("split, second half", |arr, _| *arr = arr.clone().split(1).unwrap().1),
         ];
 
         // The strings are "p", "qr" and "s", with "qr" null when there is a mask

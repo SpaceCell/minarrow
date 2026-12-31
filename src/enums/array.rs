@@ -4386,8 +4386,10 @@ impl Array {
     /// Splits the Array at the specified index, consuming self and returning a SuperArray
     /// with two FieldArray chunks.
     ///
-    /// Splits the underlying buffers (via vec `.split_off()`), allocating new storage for the second half.
-    /// More efficient than cloning the entire array but requires allocation.
+    /// Splits the underlying buffers (via `Buffer::split_off`). Owned buffers allocate new storage for
+    /// the second half, which is more efficient than cloning the entire array. Shared buffers split into
+    /// windows over the same allocation, except for string offsets, and for Boolean values and null masks
+    /// that would start off a 64-byte boundary, which are copied.
     #[cfg(feature = "chunked")]
     pub fn split(self, index: usize, field: &Arc<Field>) -> Result<SuperArray, MinarrowError> {
         match self {

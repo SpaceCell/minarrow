@@ -1333,3 +1333,116 @@ fn table_view_export_sets_nullable_flag_on_columns() {
     let flags: Vec<_> = sch.children().map(|c| (c.nullable(), c.dictionary_ordered())).collect();
     assert_eq!(flags, [(true, false), (false, false), (true, false), (false, false)]);
 }
+
+// ----- splitting shared arrays -----
+
+#[cfg(feature = "chunked")]
+mod split_shared {
+    use super::*;
+    use minarrow::{
+        RechunkStrategy, SuperArray, SuperTable, Vec64, arr_bool_opt, arr_cat32_opt, arr_f64_opt,
+        arr_i32_opt, tbl,
+    };
+
+    /// Sixteen rows of each type, first without nulls and then with a null every third row.
+    fn sixteen_rows() -> Vec<MArray> {
+        let mut arrays = vec![];
+        for nulls in [false, true] {
+            let rows = (0..16usize).map(|i| (!nulls || i % 3 != 0).then_some(i));
+            let words = rows.clone().map(|row| row.map(|i| ["a", "bcd", "", "ef"][i % 4]));
+            arrays.extend([
+                arr_i32_opt!(rows.clone().map(|row| row.map(|i| i as i32)).collect::<Vec64<_>>()),
+                arr_f64_opt!(rows.clone().map(|row| row.map(|i| i as f64)).collect::<Vec64<_>>()),
+                arr_bool_opt!(rows.clone().map(|row| row.map(|i| i % 4 < 2)).collect::<Vec64<_>>()),
+                arr_str32_opt!(words.clone().collect::<Vec64<_>>()),
+                arr_cat32_opt!(words.collect::<Vec64<_>>()),
+                #[cfg(feature = "datetime")]
+                arr_dt64_opt!(
+                    Dt::Date64;
+                    rows.map(|row| row.map(|i| i as i64)).collect::<Vec64<_>>()
+                ),
+            ]);
+        }
+        arrays
+    }
+
+    /// Splits every array from Arrow, and after `into_shared`, at a byte boundary of the
+    /// null mask and part way through a byte. The chunks must have the rows of the array
+    /// in order, over the memory of the array, which must not change.
+    fn check_split(split: impl Fn(MArray, usize) -> Vec<MArray>) {
+        for array in sixteen_rows() {
+            let expected = array.slice_clone(0, 16);
+            let from_arrow = MArray::from_apache_arrow(&array.to_apache_arrow("x"));
+            for shared in [from_arrow, array.into_shared()] {
+                for at in [8, 5] {
+                    let (mut ptr, mut row) = (shared.data_ptr_and_byte_len().0, 0);
+                    for chunk in split(shared.clone(), at) {
+                        assert_eq!(chunk, expected.slice_clone(row, chunk.len()));
+                        row += chunk.len();
+                        // Boolean values are only shared from a 64-byte boundary
+                        if !matches!(chunk, MArray::BooleanArray(_)) {
+                            let (chunk_ptr, len, size) = chunk.data_ptr_and_byte_len();
+                            assert_eq!(chunk_ptr, ptr, "the values are not copied");
+                            ptr = ptr.wrapping_add(len * size);
+                        }
+                    }
+                    assert_eq!(row, 16);
+                    assert_eq!(shared, expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rechunk_shares_the_values() {
+        check_split(|array, at| {
+            let mut chunks = SuperArray::from_arrays(vec![array]);
+            chunks.rechunk(RechunkStrategy::Count(at)).unwrap();
+            assert_eq!(chunks.n_chunks(), 16usize.div_ceil(at));
+            chunks.into_chunks()
+        });
+    }
+
+    #[test]
+    fn rechunked_booleans_count_their_set_bits() {
+        use minarrow::arr_bool;
+        use minarrow::kernels::bitmask::popcount_bits;
+
+        // Row 520 is on a byte boundary of the values, but not on a 64-byte boundary
+        let array = arr_bool!((0..1024).map(|i| i % 3 == 0).collect::<Vec64<bool>>());
+        let from_arrow = MArray::from_apache_arrow(&array.to_apache_arrow("x"));
+        let mut chunks = SuperArray::from_arrays(vec![from_arrow]);
+        chunks.rechunk(RechunkStrategy::Count(520)).unwrap();
+
+        let values = chunks.into_chunks().remove(1).bool().data.clone();
+        assert_eq!(popcount_bits((&values, 0, 504)), (520..1024).filter(|i| i % 3 == 0).count());
+    }
+
+    #[test]
+    fn insert_rows_shares_the_values() {
+        check_split(|array, at| {
+            let other = array.slice_clone(0, 3);
+            let mut chunks = SuperArray::from_arrays(vec![array]);
+            chunks.insert_rows(at, other.clone()).unwrap();
+            let mut chunks = chunks.into_chunks();
+            assert_eq!(chunks.remove(1), other);
+            chunks
+        });
+    }
+
+    #[test]
+    fn table_split_and_rechunk_share_the_values() {
+        let column = |tables: SuperTable| -> Vec<MArray> {
+            tables.batches().iter().map(|table| table.cols[0].array.clone()).collect()
+        };
+        check_split(|array, at| {
+            column(tbl!("t", FieldArray::from_arr("x", array)).split(at).unwrap())
+        });
+        check_split(|array, at| {
+            let table = tbl!("t", FieldArray::from_arr("x", array));
+            let mut tables = SuperTable::from_batches(vec![Arc::new(table)], None);
+            tables.rechunk(RechunkStrategy::Count(at)).unwrap();
+            column(tables)
+        });
+    }
+}
