@@ -183,7 +183,7 @@ typedef struct ViewWindow {
     intptr_t null_count;   /* -1 means not counted yet, as in Arrow */
 } ViewWindow;
 
-// Reads a live view in place. array_size is the size of the view's array field.
+// Checks the window and null count of an array view. array_size is the size of its array field.
 // Returns 1 if every field matches the expected value, 0 otherwise.
 int c_view_check_window(const void* view, size_t array_size, size_t offset, size_t len, intptr_t null_count)
 {

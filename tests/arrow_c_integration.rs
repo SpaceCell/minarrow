@@ -239,7 +239,7 @@ mod arrow_c_integration {
         );
     }
 
-    /// Reads a live view from C before and after its null count is cached.
+    /// Checks that C reads a view correctly before and after its null count is cached.
     #[cfg(feature = "views")]
     macro_rules! check_view_window {
         ($view:ident, $array:expr) => {{
@@ -256,7 +256,7 @@ mod arrow_c_integration {
 
     #[cfg(feature = "views")]
     #[test]
-    fn c_reads_live_array_views() {
+    fn c_reads_array_views() {
         let ints = arr_i32_opt![Some(1), None::<i32>, Some(3), Some(4)];
         check_view_window!(NumericArrayV, ints.num());
         check_view_window!(ArrayV, ints);
@@ -276,7 +276,7 @@ mod arrow_c_integration {
     }
 
     #[test]
-    fn c_reads_live_bitmask_views() {
+    fn c_reads_bitmask_views() {
         let mask = Bitmask::from_bools(&[true, false, true, true]);
         let view = BitmaskV::new(&mask, 1, 3);
         let read = unsafe {
