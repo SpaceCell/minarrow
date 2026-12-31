@@ -774,10 +774,10 @@ impl ColumnSelection for TableV {
     }
 
     fn get(&self, field: &str) -> Option<FieldArray> {
-        let idx = self.fields.iter().position(|f| f.name == field)?;
+        let idx = self.col_name_index(field)?;
         let raw = self.resolve_col_index(idx)?;
         let col = self.cols.get(raw)?;
-        let field_ref = self.fields.get(idx)?;
+        let field_ref = self.fields.get(raw)?;
         // If the view covers the full array, use it without copying
         if col.offset == 0 && col.len() == col.array.len() {
             Some(FieldArray::new_arc(field_ref.clone(), col.array.clone()))
@@ -854,6 +854,8 @@ mod tests {
     use crate::structs::table::Table;
     #[cfg(feature = "select")]
     use crate::traits::selection::ColumnSelection;
+    #[cfg(feature = "select")]
+    use crate::{arr_i32, tbl};
 
     #[test]
     fn test_table_slice_from_table_and_access() {
@@ -894,6 +896,74 @@ mod tests {
         // Test ColumnSelection trait methods
         assert_eq!(slice.col("a").n_cols(), 1);
         assert_eq!(slice.col("nonexistent").n_cols(), 0);
+    }
+
+    #[cfg(feature = "select")]
+    fn three_col_view() -> TableV {
+        TableV::from(tbl!(
+            "t",
+            fa_i32!("a", 1, 2, 3),
+            fa_i32!("b", 10, 20, 30),
+            fa_i32!("c", 100, 200, 300),
+        ))
+    }
+
+    #[cfg(feature = "select")]
+    #[test]
+    fn get_returns_first_selected_column() {
+        let col = three_col_view().c(&["b", "c"]).get("b").unwrap();
+        assert_eq!(col.field.name, "b");
+        assert_eq!(col.array, arr_i32!(10, 20, 30));
+    }
+
+    #[cfg(feature = "select")]
+    #[test]
+    fn get_returns_last_selected_column() {
+        let col = three_col_view().c(&["b", "c"]).get("c").unwrap();
+        assert_eq!(col.field.name, "c");
+        assert_eq!(col.array, arr_i32!(100, 200, 300));
+    }
+
+    #[cfg(feature = "select")]
+    #[test]
+    fn get_returns_none_outside_the_selection() {
+        assert!(three_col_view().c(&["b", "c"]).get("a").is_none());
+    }
+
+    #[cfg(feature = "select")]
+    #[test]
+    fn get_without_a_selection_shares_the_array() {
+        let view = three_col_view();
+        let col = view.get("b").unwrap();
+        assert_eq!(col.field.name, "b");
+        assert_eq!(col.array, arr_i32!(10, 20, 30));
+        assert!(col.array.ptr_eq(&view.cols[1].array));
+    }
+
+    #[cfg(feature = "select")]
+    #[test]
+    fn get_with_a_reordered_selection() {
+        let view = three_col_view().c(&["c", "a"]);
+        assert_eq!(view.col_names(), vec!["c", "a"]);
+
+        let c = view.get("c").unwrap();
+        assert_eq!(c.field.name, "c");
+        assert_eq!(c.array, arr_i32!(100, 200, 300));
+
+        let a = view.get("a").unwrap();
+        assert_eq!(a.field.name, "a");
+        assert_eq!(a.array, arr_i32!(1, 2, 3));
+    }
+
+    #[cfg(feature = "select")]
+    #[test]
+    fn get_from_a_window_above_row_zero() {
+        let window = three_col_view().from_self(1, 2);
+        assert_eq!(window.get("b").unwrap().array, arr_i32!(20, 30));
+
+        let selected = window.c(&["b", "c"]);
+        assert_eq!(selected.get("b").unwrap().array, arr_i32!(20, 30));
+        assert_eq!(selected.get("c").unwrap().array, arr_i32!(200, 300));
     }
 
     #[test]
