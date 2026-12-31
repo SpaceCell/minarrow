@@ -74,7 +74,7 @@ use crate::utils::{try_validate_null_mask_len, validate_null_mask_len};
 use crate::{
     Bitmask, Length, Offset, impl_arc_masked_array, impl_array_ref_deref, impl_masked_array,
 };
-use ::vec64::{Vec64, Vec64Alloc};
+use ::vec64::Vec64;
 
 pub mod datetime_ops;
 pub mod parse;
@@ -248,7 +248,7 @@ impl<T: Integer> DatetimeArray<T> {
     pub fn from_slice(slice: &[T], dtype: Dt) -> Self {
         Self::validate_dtype(&dtype);
         Self {
-            data: Vec64(slice.to_vec_in(Vec64Alloc::default())).into(),
+            data: Vec64::from_slice(slice).into(),
             null_mask: None,
             dtype,
         }

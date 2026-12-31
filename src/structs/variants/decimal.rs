@@ -193,7 +193,7 @@ impl<T: Integer> DecimalArray<T> {
     #[inline]
     pub fn from_slice(slice: &[T], precision: u8, scale: i8) -> Self {
         Self {
-            data: Vec64(slice.to_vec_in(vec64::Vec64Alloc::default())).into(),
+            data: Vec64::from_slice(slice).into(),
             null_mask: None,
             precision,
             scale,

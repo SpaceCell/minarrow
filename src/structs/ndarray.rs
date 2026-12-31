@@ -129,7 +129,7 @@ impl<T: Float> NdArray<T> {
         let dims = NdDims::from_shape(shape);
         let total = buffer_len(dims.shape(), dims.strides());
         let mut v = Vec64::with_capacity(total);
-        v.0.resize(total, T::default());
+        v.resize(total, T::default());
         NdArray { data: Arc::new(Buffer::from_vec64(v)), dims, name: None }
     }
 
@@ -201,7 +201,7 @@ impl<T: Float> NdArray<T> {
         let dims = NdDims::from_shape(shape);
         let total = buffer_len(dims.shape(), dims.strides());
         let mut v = Vec64::with_capacity(total);
-        v.0.resize(total, value);
+        v.resize(total, value);
         NdArray { data: Arc::new(Buffer::from_vec64(v)), dims, name: None }
     }
 
@@ -1401,7 +1401,7 @@ impl<T: Float> Concatenate for NdArray<T> {
             let new_stride = new_dims.strides()[1];
             let total = buffer_len(&new_shape, new_dims.strides());
             let mut buf = Vec64::with_capacity(total);
-            buf.0.resize(total, T::default());
+            buf.resize(total, T::default());
             let dst = buf.as_mut_slice();
             for c in 0..s1[1] {
                 let dst_start = c * new_stride;
@@ -1424,7 +1424,7 @@ impl<T: Float> Concatenate for NdArray<T> {
         let new_dims = NdDims::from_shape(&new_shape);
         let total = buffer_len(&new_shape, new_dims.strides());
         let mut buf = Vec64::with_capacity(total);
-        buf.0.resize(total, T::default());
+        buf.resize(total, T::default());
         let dst = buf.as_mut_slice();
         let mut it_a = (&self).into_iter();
         let mut it_b = (&other).into_iter();
@@ -1882,7 +1882,7 @@ impl<T: Float> From<&[Vec<T>]> for NdArray<T> {
         let stride = dims.strides()[1];
         let total = buffer_len(&shape, dims.strides());
         let mut buf = Vec64::with_capacity(total);
-        buf.0.resize(total, T::default());
+        buf.resize(total, T::default());
         for (c, col) in columns.iter().enumerate() {
             let start = c * stride;
             buf.as_mut_slice()[start..start + n_rows].copy_from_slice(col);
@@ -1907,7 +1907,7 @@ impl<T: Float> From<&[FloatArray<T>]> for NdArray<T> {
         let stride = dims.strides()[1];
         let total = buffer_len(&shape, dims.strides());
         let mut buf = Vec64::with_capacity(total);
-        buf.0.resize(total, T::default());
+        buf.resize(total, T::default());
         for (c, col) in columns.iter().enumerate() {
             let start = c * stride;
             buf.as_mut_slice()[start..start + n_rows].copy_from_slice(col.data.as_slice());
@@ -1948,7 +1948,7 @@ impl TryFrom<&Table> for NdArray<f64> {
         let stride = dims.strides()[1];
         let total = buffer_len(&shape, dims.strides());
         let mut buf = Vec64::with_capacity(total);
-        buf.0.resize(total, 0.0);
+        buf.resize(total, 0.0);
 
         for (col_idx, fa) in table.cols.iter().enumerate() {
             let numeric = fa.array.try_num().map_err(|_| MinarrowError::TypeError {
@@ -2842,7 +2842,7 @@ mod tests {
     #[test]
     fn from_buffer_explicit_strides() {
         let mut buf = Vec64::with_capacity(16);
-        buf.0.resize(16, 0.0);
+        buf.resize(16, 0.0);
         buf[0] = 1.0; buf[1] = 2.0; buf[2] = 3.0;
         buf[8] = 4.0; buf[9] = 5.0; buf[10] = 6.0;
         let a = NdArray::from_buffer(Buffer::from_vec64(buf), &[3, 2], &[1, 8]);
@@ -3530,7 +3530,7 @@ mod tests {
     fn fill_with_non_contiguous_logical_only() {
         // Padded column stride leaves gaps between columns in the buffer.
         let mut buf = Vec64::with_capacity(11);
-        buf.0.resize(11, 0.0);
+        buf.resize(11, 0.0);
         let mut a = NdArray::from_buffer(Buffer::from_vec64(buf), &[3, 2], &[1, 8]);
         assert!(!a.is_contiguous());
         a.fill_with(7.0);
