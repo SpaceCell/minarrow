@@ -127,7 +127,7 @@ use crate::traits::print::{MAX_PREVIEW, preview_len};
 /// - The Arrow specification confirms both are valid, with 64-byte being the optimal format for SIMD.
 ///
 /// ### Layout
-/// The layout is C-ABI compatible. The pointer and length are in the same position for
+/// The layout is C-ABI compatible, and pointer and length are in the same position for
 /// owned and shared buffers.
 #[repr(C)]
 pub struct Buffer<T> {
@@ -462,9 +462,13 @@ impl<T> Buffer<T> {
     /// Linux only - `memfd_create` is a Linux-specific syscall
     #[cfg(all(target_os = "linux", feature = "memfd"))]
     pub fn from_memfd(name: &str, len: usize) -> std::io::Result<Self> {
+        use std::io::{Error, ErrorKind};
+
         use crate::structs::shared_buffer::MemfdBuffer;
 
-        let byte_size = len * std::mem::size_of::<T>();
+        let byte_size = len.checked_mul(std::mem::size_of::<T>()).ok_or_else(|| {
+            Error::new(ErrorKind::InvalidInput, "len * size_of::<T>() overflows")
+        })?;
         let memfd = MemfdBuffer::new(name, byte_size)?;
         // Use from_memfd_owner to preserve fd extraction capability
         let shared = SharedBuffer::from_memfd_owner(memfd);
@@ -504,9 +508,13 @@ impl<T> Buffer<T> {
         fd: std::os::unix::io::RawFd,
         len: usize,
     ) -> std::io::Result<Self> {
+        use std::io::{Error, ErrorKind};
+
         use crate::structs::shared_buffer::MemfdBuffer;
 
-        let byte_size = len * std::mem::size_of::<T>();
+        let byte_size = len.checked_mul(std::mem::size_of::<T>()).ok_or_else(|| {
+            Error::new(ErrorKind::InvalidInput, "len * size_of::<T>() overflows")
+        })?;
         let memfd = MemfdBuffer::reopen(creator_pid, fd, byte_size)?;
         // Use from_memfd_owner to preserve fd extraction capability
         let shared = SharedBuffer::from_memfd_owner(memfd);

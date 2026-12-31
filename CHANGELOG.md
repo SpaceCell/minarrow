@@ -43,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Added a length check to `Bitmask::new`. This panics when the length is larger than the buffer. `try_new` variants can avoid this using `Result` if preferred.
 * `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` now support multiple input collection variants, consistent with the other macros 
 * Removes `Duration32`, as the Arrow spec durations are always 64-bit. Also completes time unit support for `Duration64`.
-* The `simd` feature still requires nightly, and is therefore no longer enabled by default. Add `features = ["simd"]` to keep using it. `utils::simd_mask` and `utils::write_simd_mask_bits` are only available with this feature.
+* The `simd` feature requires nightly, and given the crate now runs on stable is therefore `features = ["simd"]` is no longer enabled by default.
 
 ## 0.20.0 - 2026-12-20
 
