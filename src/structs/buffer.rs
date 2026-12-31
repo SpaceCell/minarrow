@@ -137,8 +137,8 @@ pub struct Buffer<T> {
 /// Internal memory ownership tracking store
 /// for `Buffer`
 ///
-/// The pointer and length come first in every variant, giving C programs one place to
-/// find the elements. The variant numbers are part of the layout.
+/// The pointer and length come first in every variant, which allows C programs to find the
+/// elements in the same position. The variant numbers are part of the layout.
 ///
 /// Buffers of references cannot be converted to a shorter lifetime, as this would allow
 /// short-lived references to be written to memory that outlives them:
