@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Arrow stream imports free the stream struct once the import completes.
 - Imports that use `_export_to_c` free their structs when the export raises an error.
 - Removes `Duration32`, as the Arrow spec durations are always 64-bit. Also completes time unit support for `Duration64`.
+- Minarrow's `simd` feature is no longer enabled by default, as it requires nightly. Add `minarrow` with `features = ["simd"]` to keep using it.
 
 ## [0.20.0] - 2026-12-20
 - Versions aligned with minarrow 0.20.0.

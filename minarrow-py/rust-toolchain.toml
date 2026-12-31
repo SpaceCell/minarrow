@@ -1,5 +1,5 @@
-# minarrow (through vec64) uses allocator_ext and portable_simd, which are only
-# available on the nightly toolchain. cargo selects it automatically here, so
+# The `simd` feature of minarrow uses portable_simd, which is only available
+# on the nightly toolchain. cargo selects it automatically here, so
 # local builds, CI, and source installs all use the right channel.
 [toolchain]
 channel = "nightly"

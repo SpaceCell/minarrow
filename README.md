@@ -26,7 +26,7 @@
 - **Minimal Dependencies**: Small security surface - built from foundations. Only `log`, `num-traits` _(and custom-built `Vec64`)_ in the base build.
 - **Fully typed**: no guessing types or raging at lack of typed access -> Enum dispatch enables strong compiler feedback loop for you and AI. Errors that might slip through a dynamic dispatch boundary into run-time errors are caught at compile-time instead.
 - **Ergonomics**: Convenient dot syntax, composable opt-up abstractions, and flexible signatures via liberal `From` trait implementations. Rust that more or less feels like Python.
-- **Speed**: builds on the `Vec64` crate so data is fast and SIMD compatible. Out of the box numeric, bitmask and string SIMD kernels help get you going.
+- **Speed**: builds on the `Vec64` crate so data is fast and SIMD compatible. Numeric, bitmask and string SIMD kernels are available through the `simd` feature.
 
 Try it!
 
@@ -36,10 +36,13 @@ Try it!
 cargo add minarrow
 ```
 
-Minarrow uses the nightly toolchain for `allocator_api` and `portable_simd`:
+Minarrow builds on stable Rust from version 1.100.
+
+The optional `simd` feature uses `portable_simd`, which requires the nightly toolchain:
 
 ```bash
 rustup override set nightly
+cargo add minarrow --features simd
 ```
 
 ## Quick Start
@@ -232,14 +235,13 @@ See `minarrow-pyo3/examples`
 
 ## Feature Flags
 
-Default features: `views`, `chunked`, `large_string`, `simd`, `select`, `log`.
+Default features: `views`, `chunked`, `large_string`, `select`, `log`.
 
 | Feature | Description |
 |---------|-------------|
 | `views` | Zero-copy windowed access |
 | `chunked` | SuperArray/SuperTable for streaming |
 | `large_string` | String arrays with 64-bit offsets |
-| `simd` | SIMD kernels for Bitmask and arithmetic |
 | `select` | Pandas-esque `.c()` / `.r()` selection |
 | `log` | Warning output via the `log` crate |
 
@@ -273,6 +275,7 @@ Performance:
 
 | Feature | Description |
 |---------|-------------|
+| `simd` | SIMD kernels for Bitmask, arithmetic and substring search. Requires nightly Rust |
 | `parallel_proc` | Rayon parallel iterators |
 | `fast_dict` | ~30% faster `shared_dict`, at cost of 3 dependencies |
 | `fast_hash` | Swaps hashing to `ahash` |

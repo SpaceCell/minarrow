@@ -14,7 +14,8 @@ This ensures clear and consistent IP ownership and avoids ambiguity when accepti
 
 ### Prerequisites
 
-- Rust 1.89.0-nightly or later
+- Rust 1.100 or later
+- Rust nightly for the `simd` feature, and therefore for `--all-features`
 - Git
 - Familiarity with Apache Arrow and low-level memory concepts (helpful but not required)
 
@@ -47,18 +48,18 @@ This ensures clear and consistent IP ownership and avoids ambiguity when accepti
 3. Add or update tests as appropriate
 4. Run the test suite:
    ```bash
-   cargo test --all-features
+   cargo +nightly test --all-features
    ```
 or, for exhaustive feature-flag checks (requires cargo install cargo-all-features):
    ```base
-   cargo test-all-features
+   cargo +nightly test-all-features
    ```
 The second form is recommended for changes that may affect multiple features.
 It tests combinations of up to two feature flags and takes about five minutes.
 
 5. Run clippy for linting:
    ```bash
-   cargo clippy --all-features -- -D warnings
+   cargo +nightly clippy --all-features -- -D warnings
    ```
 6. Format your code:
    ```bash
@@ -293,8 +294,8 @@ passes, and test-only changes are normally omitted.
 ### Cutting a release
 
 1. **Confirm `main` is green.** All three `features` matrix checks
-   (`default`, `no-default-features`, `all-features`) must pass on the
-   release commit.
+   (`default`, `no-default-features`, `all-features`) and both `stable` checks
+   must pass on the release commit.
 
 2. **Finalise the changelog.** In `CHANGELOG.md`, rename
    `## [Unreleased]` to `## [x.y.z] - YYYY-MM-DD` (today's date), and open a
@@ -309,7 +310,7 @@ passes, and test-only changes are normally omitted.
 3. **Bump the version.** Update `version = "x.y.z"` in `Cargo.toml`, then run
    a build so `Cargo.lock` updates:
    ```bash
-   cargo build --all-features
+   cargo +nightly build --all-features
    ```
 
 4. **Commit the release.** A single commit containing the `Cargo.toml`,
