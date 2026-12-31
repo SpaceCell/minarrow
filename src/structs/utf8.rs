@@ -132,20 +132,6 @@ impl From<&str> for Utf8 {
     }
 }
 
-impl From<String> for Box<Utf8> {
-    #[inline]
-    fn from(text: String) -> Self {
-        Box::new(Utf8::from(text))
-    }
-}
-
-impl From<&str> for Box<Utf8> {
-    #[inline]
-    fn from(text: &str) -> Self {
-        Box::new(Utf8::from(text))
-    }
-}
-
 impl Drop for Utf8 {
     #[inline]
     fn drop(&mut self) {
@@ -369,18 +355,6 @@ mod tests {
         let capacity = text.capacity();
         assert_eq!(Utf8::from(text).capacity(), capacity);
         assert_eq!(Utf8::default().capacity(), 0);
-    }
-
-    #[test]
-    fn test_utf8_boxed_from_text() {
-        let text = String::from(MIXED);
-        let ptr = text.as_ptr();
-        let boxed: Box<Utf8> = text.into();
-        assert_eq!(boxed.as_ptr(), ptr);
-        assert_eq!(*boxed, MIXED);
-
-        let boxed: Box<Utf8> = MIXED.into();
-        assert_eq!(*boxed, MIXED);
     }
 
     #[test]
