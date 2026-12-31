@@ -14,12 +14,12 @@
 
 //! # Map
 //!
-//! The public `MetaMap` type and its iterator.
+//! The public `CTextMap` type and its iterator.
 //!
 //! Lifted from the Rust standard library, `alloc/src/collections/btree/map.rs` in
 //! `nightly-2026-10-04`. Copyright (c) The Rust Project Contributors, used under the
 //! MIT licence, which is reproduced in `NOTICE`. The changes are listed in
-//! [`meta_map`](super).
+//! [`ctext_map`](super).
 
 use std::collections::BTreeMap;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
@@ -53,11 +53,12 @@ pub(super) const MIN_LEN: usize = node::MIN_LEN_AFTER_SPLIT;
 // An empty map is represented either by the absence of a root node or by a
 // root node that is an empty leaf.
 
-/// # MetaMap
+/// # CTextMap
 ///
-/// Ordered map of text keys to text values, for metadata on fields and tables.
+/// Ordered map of text keys to text values with a C-ABI compatible layout.
 ///
-/// Equivalent to a `BTreeMap<String, String>`, with a C-ABI compatible layout.
+/// Equivalent to a `BTreeMap<String, String>`, with [`Utf8`] keys and values. Minarrow
+/// uses it for metadata on fields, tables and schemas.
 ///
 /// ## Behaviour
 /// - Entries are ordered by the bytes of their keys, as they are for `String`.
@@ -67,9 +68,9 @@ pub(super) const MIN_LEN: usize = node::MIN_LEN_AFTER_SPLIT;
 ///
 /// # Example
 /// ```rust
-/// use minarrow::MetaMap;
+/// use minarrow::CTextMap;
 ///
-/// let mut metadata = MetaMap::new();
+/// let mut metadata = CTextMap::new();
 /// metadata.insert("unit", "USD");
 /// metadata.insert("source", "exchange");
 ///
@@ -85,7 +86,7 @@ pub(super) const MIN_LEN: usize = node::MIN_LEN_AFTER_SPLIT;
 /// assert_eq!(metadata.len(), 1);
 /// ```
 #[repr(C)]
-pub struct MetaMap {
+pub struct CTextMap {
     root: Option<NonNull<LeafNode>>,
     height: usize,
     length: usize,
@@ -93,32 +94,32 @@ pub struct MetaMap {
 
 // Compile-time checks for the C-ABI compatible layout.
 const _: () = {
-    assert!(size_of::<MetaMap>() == 3 * size_of::<usize>());
-    assert!(align_of::<MetaMap>() == align_of::<usize>());
-    assert!(offset_of!(MetaMap, root) == 0);
-    assert!(offset_of!(MetaMap, height) == size_of::<usize>());
-    assert!(offset_of!(MetaMap, length) == 2 * size_of::<usize>());
+    assert!(size_of::<CTextMap>() == 3 * size_of::<usize>());
+    assert!(align_of::<CTextMap>() == align_of::<usize>());
+    assert!(offset_of!(CTextMap, root) == 0);
+    assert!(offset_of!(CTextMap, height) == size_of::<usize>());
+    assert!(offset_of!(CTextMap, length) == 2 * size_of::<usize>());
 };
 
 // SAFETY: The map is the only owner of its nodes and of the text inside them, and
 // `Utf8` can be sent to another thread.
-unsafe impl Send for MetaMap {}
+unsafe impl Send for CTextMap {}
 // SAFETY: Shared references to the map only allow the nodes and text to be read.
-unsafe impl Sync for MetaMap {}
+unsafe impl Sync for CTextMap {}
 
-impl MetaMap {
-    /// Makes a new, empty `MetaMap`.
+impl CTextMap {
+    /// Makes a new, empty `CTextMap`.
     ///
     /// Does not allocate anything on its own.
     #[inline]
     #[must_use]
-    pub const fn new() -> MetaMap {
-        MetaMap { root: None, height: 0, length: 0 }
+    pub const fn new() -> CTextMap {
+        CTextMap { root: None, height: 0, length: 0 }
     }
 
     /// Clears the map, removing all elements.
     pub fn clear(&mut self) {
-        drop(MetaMap {
+        drop(CTextMap {
             root: self.root.take(),
             height: replace(&mut self.height, 0),
             length: replace(&mut self.length, 0),
@@ -246,7 +247,7 @@ impl MetaMap {
     }
 }
 
-impl Drop for MetaMap {
+impl Drop for CTextMap {
     fn drop(&mut self) {
         // Skip `into_iter` for an empty map: `dying_next` is too costly to inline, so the
         // empty drop isn't optimised away (see #161375).
@@ -258,14 +259,14 @@ impl Drop for MetaMap {
     }
 }
 
-impl Clone for MetaMap {
-    fn clone(&self) -> MetaMap {
+impl Clone for CTextMap {
+    fn clone(&self) -> CTextMap {
         fn clone_subtree(
             node: NodeRef<marker::Immut<'_>, marker::LeafOrInternal>,
-        ) -> MetaMap {
+        ) -> CTextMap {
             match node.force() {
                 Leaf(leaf) => {
-                    let mut out_tree = MetaMap::new();
+                    let mut out_tree = CTextMap::new();
 
                     {
                         let mut root = Root::new();
@@ -320,29 +321,29 @@ impl Clone for MetaMap {
         }
 
         if self.is_empty() {
-            MetaMap::new()
+            CTextMap::new()
         } else {
             clone_subtree(self.root_node().unwrap()) // unwrap succeeds because not empty
         }
     }
 }
 
-impl Default for MetaMap {
-    /// Creates an empty `MetaMap`.
-    fn default() -> MetaMap {
-        MetaMap::new()
+impl Default for CTextMap {
+    /// Creates an empty `CTextMap`.
+    fn default() -> CTextMap {
+        CTextMap::new()
     }
 }
 
-impl PartialEq for MetaMap {
-    fn eq(&self, other: &MetaMap) -> bool {
+impl PartialEq for CTextMap {
+    fn eq(&self, other: &CTextMap) -> bool {
         self.len() == other.len() && self.iter().zip(other).all(|(a, b)| a == b)
     }
 }
 
-impl Eq for MetaMap {}
+impl Eq for CTextMap {}
 
-impl Hash for MetaMap {
+impl Hash for CTextMap {
     fn hash<H: Hasher>(&self, state: &mut H) {
         state.write_usize(self.len());
         for elt in self {
@@ -351,16 +352,16 @@ impl Hash for MetaMap {
     }
 }
 
-impl Debug for MetaMap {
+impl Debug for CTextMap {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_map().entries(self.iter()).finish()
     }
 }
 
-impl From<BTreeMap<String, String>> for MetaMap {
-    /// Moves the text of every entry into a `MetaMap` without copying it.
+impl From<BTreeMap<String, String>> for CTextMap {
+    /// Moves the text of every entry into a `CTextMap` without copying it.
     fn from(map: BTreeMap<String, String>) -> Self {
-        let mut out = MetaMap::new();
+        let mut out = CTextMap::new();
         for (key, value) in map {
             out.insert_utf8(Utf8::from(key), Utf8::from(value));
         }
@@ -368,23 +369,23 @@ impl From<BTreeMap<String, String>> for MetaMap {
     }
 }
 
-impl From<MetaMap> for BTreeMap<String, String> {
+impl From<CTextMap> for BTreeMap<String, String> {
     /// Moves the text of every entry into a `BTreeMap` without copying it.
-    fn from(map: MetaMap) -> Self {
+    fn from(map: CTextMap) -> Self {
         map.into_iter().map(|(key, value)| (String::from(key), String::from(value))).collect()
     }
 }
 
-/// An iterator over the entries of a `MetaMap`, in key order.
+/// An iterator over the entries of a `CTextMap`, in key order.
 ///
-/// This `struct` is created by the [`iter`](MetaMap::iter) method on [`MetaMap`].
+/// This `struct` is created by the [`iter`](CTextMap::iter) method on [`CTextMap`].
 #[must_use = "iterators are lazy and do nothing unless consumed"]
 pub struct Iter<'a> {
     range: LazyLeafRange<marker::Immut<'a>>,
     length: usize,
 }
 
-impl<'a> IntoIterator for &'a MetaMap {
+impl<'a> IntoIterator for &'a CTextMap {
     type Item = (&'a str, &'a str);
     type IntoIter = Iter<'a>;
 
@@ -420,7 +421,7 @@ impl ExactSizeIterator for Iter<'_> {
     }
 }
 
-/// An owning iterator over the entries of a `MetaMap`, sorted by key.
+/// An owning iterator over the entries of a `CTextMap`, sorted by key.
 struct IntoIter {
     range: LazyLeafRange<marker::Dying>,
     length: usize,
@@ -492,7 +493,7 @@ mod tests {
     const MIN_INSERTS_HEIGHT_1: usize = node::CAPACITY + 1;
     const MIN_INSERTS_HEIGHT_2: usize = 89;
 
-    impl MetaMap {
+    impl CTextMap {
         /// Checks that the tree is valid and its keys are in order.
         fn check(&self) {
             if let Some(root) = self.root_node() {
@@ -518,15 +519,15 @@ mod tests {
         format!("key_{i:05}")
     }
 
-    fn ascending(n: usize) -> MetaMap {
-        let mut map = MetaMap::new();
+    fn ascending(n: usize) -> CTextMap {
+        let mut map = CTextMap::new();
         for i in 0..n {
             assert_eq!(map.insert(key(i), i.to_string()), None);
         }
         map
     }
 
-    fn assert_same(map: &MetaMap, expected: &BTreeMap<String, String>) {
+    fn assert_same(map: &CTextMap, expected: &BTreeMap<String, String>) {
         map.check();
         assert_eq!(map.len(), expected.len());
         assert_eq!(map.is_empty(), expected.is_empty());
@@ -541,7 +542,7 @@ mod tests {
 
     /// Applies the same random inserts and removals to both maps, and compares the results.
     fn random_operations(
-        map: &mut MetaMap,
+        map: &mut CTextMap,
         expected: &mut BTreeMap<String, String>,
         state: &mut u64,
         n_keys: u64,
@@ -567,10 +568,10 @@ mod tests {
     }
 
     #[test]
-    fn test_meta_map_random_operations_match_btree_map() {
+    fn test_ctext_map_random_operations_match_btree_map() {
         for (seed, n_keys) in [(1, 4), (2, 12), (3, 40), (4, 300), (5, 5_000)] {
             let mut state = 0x9E37_79B9_7F4A_7C15 ^ seed;
-            let (mut map, mut expected) = (MetaMap::new(), BTreeMap::new());
+            let (mut map, mut expected) = (CTextMap::new(), BTreeMap::new());
             let n = 4 * n_keys as usize + 500;
             let mut tallest = 0;
             for insert_percent in [90, 50, 10, 70, 0] {
@@ -586,7 +587,7 @@ mod tests {
     }
 
     #[test]
-    fn test_meta_map_levels() {
+    fn test_ctext_map_levels() {
         for (n, height) in [
             (1, 0),
             (MIN_INSERTS_HEIGHT_1 - 1, 0),
@@ -601,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn test_meta_map_remove_all_in_each_order() {
+    fn test_ctext_map_remove_all_in_each_order() {
         let n = 1_000;
         let mut shuffled: Vec<usize> = (0..n).collect();
         let mut state = 0x1234_5678_9ABC_DEF1;
@@ -612,7 +613,7 @@ mod tests {
 
         for insert_order in &orders {
             for remove_order in &orders {
-                let mut map = MetaMap::new();
+                let mut map = CTextMap::new();
                 for &i in insert_order {
                     map.insert(key(i), i.to_string());
                 }
@@ -636,8 +637,8 @@ mod tests {
     }
 
     #[test]
-    fn test_meta_map_insert_replaces_value() {
-        let mut map = MetaMap::new();
+    fn test_ctext_map_insert_replaces_value() {
+        let mut map = CTextMap::new();
         assert_eq!(map.insert("unit", "USD"), None);
         assert_eq!(map.insert("unit", String::from("AUD")), Some("USD".to_string()));
         assert_eq!(map.get("unit"), Some("AUD"));
@@ -654,8 +655,8 @@ mod tests {
     }
 
     #[test]
-    fn test_meta_map_empty() {
-        let mut map = MetaMap::default();
+    fn test_ctext_map_empty() {
+        let mut map = CTextMap::default();
         assert!(map.root.is_none());
         assert!(map.is_empty());
         assert_eq!(map.get("unit"), None);
@@ -663,20 +664,20 @@ mod tests {
         assert_eq!(map.iter().next(), None);
         assert!(map.root.is_none());
         assert!(map.clone().root.is_none());
-        assert!(MetaMap::from(BTreeMap::new()).root.is_none());
-        assert_eq!(map, MetaMap::new());
+        assert!(CTextMap::from(BTreeMap::new()).root.is_none());
+        assert_eq!(map, CTextMap::new());
 
         // Removing the last entry keeps the root node, but cloning an empty map does not allocate
         map.insert("unit", "AUD");
         map.remove("unit");
         assert!(map.root.is_some());
         assert!(map.clone().root.is_none());
-        assert_eq!(map, MetaMap::new());
+        assert_eq!(map, CTextMap::new());
     }
 
     #[test]
-    fn test_meta_map_clear() {
-        let mut map = MetaMap::new();
+    fn test_ctext_map_clear() {
+        let mut map = CTextMap::new();
         map.clear();
         assert!(map.root.is_none());
 
@@ -686,7 +687,7 @@ mod tests {
             map.check();
             assert!(map.root.is_none());
             assert_eq!((map.height, map.len()), (0, 0));
-            assert_eq!(map, MetaMap::new());
+            assert_eq!(map, CTextMap::new());
             assert_eq!(map.get(&key(0)), None);
 
             // The cleared map can still be used
@@ -699,9 +700,9 @@ mod tests {
     }
 
     #[test]
-    fn test_meta_map_keys_ordered_by_bytes() {
+    fn test_ctext_map_keys_ordered_by_bytes() {
         let keys = ["é", "", "b", "a\0", "Z", "ab", "🦀", "a", "東京"];
-        let mut map = MetaMap::new();
+        let mut map = CTextMap::new();
         let mut expected = BTreeMap::new();
         for k in keys {
             map.insert(k, k);
@@ -714,7 +715,7 @@ mod tests {
     }
 
     #[test]
-    fn test_meta_map_clone_is_independent() {
+    fn test_ctext_map_clone_is_independent() {
         for n in [1, 11, 12, 89, 2_000] {
             let map = ascending(n);
             let mut copy = map.clone();
@@ -732,10 +733,10 @@ mod tests {
     }
 
     #[test]
-    fn test_meta_map_equality_and_hash() {
+    fn test_ctext_map_equality_and_hash() {
         // Equality depends on the entries, and not on how the tree was built
         let map = ascending(200);
-        let mut other = MetaMap::new();
+        let mut other = CTextMap::new();
         for i in (0..400).rev() {
             other.insert(key(i), i.to_string());
         }
@@ -756,7 +757,7 @@ mod tests {
     }
 
     #[test]
-    fn test_meta_map_conversion_moves_text() {
+    fn test_ctext_map_conversion_moves_text() {
         fn pointers<'a>(
             entries: impl Iterator<Item = (&'a str, &'a str)>,
         ) -> Vec<(*const u8, *const u8)> {
@@ -769,7 +770,7 @@ mod tests {
             let expected = source.clone();
             let before = pointers(source.iter().map(|(k, v)| (k.as_str(), v.as_str())));
 
-            let map = MetaMap::from(source);
+            let map = CTextMap::from(source);
             assert_same(&map, &expected);
             assert_eq!(pointers(map.iter()), before);
 
@@ -780,7 +781,7 @@ mod tests {
     }
 
     #[test]
-    fn test_meta_map_iterator_length() {
+    fn test_ctext_map_iterator_length() {
         let map = ascending(100);
         let mut iter = map.iter();
         for remaining in (0..100).rev() {
@@ -793,7 +794,7 @@ mod tests {
     }
 
     #[test]
-    fn test_meta_map_partly_consumed_into_iter() {
+    fn test_ctext_map_partly_consumed_into_iter() {
         for taken in [0, 1, 50, 150, 200] {
             let mut iter = ascending(200).into_iter();
             for i in 0..taken {
@@ -804,7 +805,7 @@ mod tests {
     }
 
     #[test]
-    fn test_meta_map_send_and_sync() {
+    fn test_ctext_map_send_and_sync() {
         let map = ascending(300);
         thread::scope(|s| {
             for _ in 0..4 {

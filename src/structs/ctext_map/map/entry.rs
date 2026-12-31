@@ -20,7 +20,7 @@
 //! Lifted from the Rust standard library, `alloc/src/collections/btree/map/entry.rs` in
 //! `nightly-2026-10-04`. Copyright (c) The Rust Project Contributors, used under the
 //! MIT licence, which is reproduced in `NOTICE`. The changes are listed in
-//! [`meta_map`](super::super).
+//! [`ctext_map`](super::super).
 
 use std::mem;
 
@@ -28,7 +28,7 @@ use crate::Utf8;
 
 use super::super::borrow::DormantMutRef;
 use super::super::node::{Handle, NodeRef, marker};
-use super::MetaMap;
+use super::CTextMap;
 
 /// A view into a single entry in a map, which may either be vacant or occupied.
 pub(super) enum Entry<'a> {
@@ -39,20 +39,20 @@ pub(super) enum Entry<'a> {
     Occupied(OccupiedEntry<'a>),
 }
 
-/// A view into a vacant entry in a `MetaMap`.
+/// A view into a vacant entry in a `CTextMap`.
 /// It is part of the [`Entry`] enum.
 pub(super) struct VacantEntry<'a> {
     pub(super) key: Utf8,
     /// `None` for a (empty) map without root
     pub(super) handle: Option<Handle<NodeRef<marker::Mut<'a>, marker::Leaf>, marker::Edge>>,
-    pub(super) dormant_map: DormantMutRef<'a, MetaMap>,
+    pub(super) dormant_map: DormantMutRef<'a, CTextMap>,
 }
 
-/// A view into an occupied entry in a `MetaMap`.
+/// A view into an occupied entry in a `CTextMap`.
 /// It is part of the [`Entry`] enum.
 pub(super) struct OccupiedEntry<'a> {
     pub(super) handle: Handle<NodeRef<marker::Mut<'a>, marker::LeafOrInternal>, marker::KV>,
-    pub(super) dormant_map: DormantMutRef<'a, MetaMap>,
+    pub(super) dormant_map: DormantMutRef<'a, CTextMap>,
 }
 
 impl<'a> VacantEntry<'a> {

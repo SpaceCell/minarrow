@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Compares `MetaMap` with `BTreeMap<String, String>` for the lookups and edits that
+//! Compares `CTextMap` with `BTreeMap<String, String>` for the lookups and edits that
 //! metadata relies on.
 //!
 //! The timings cover the map operations, and exclude preparing the text and dropping
@@ -21,14 +21,14 @@
 //! # Running
 //!
 //! ```sh
-//! cargo bench --bench meta_map
+//! cargo bench --bench ctext_map
 //! ```
 
 use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::time::Instant;
 
-use minarrow::MetaMap;
+use minarrow::CTextMap;
 
 const RUNS: usize = 301;
 const KEYS_PER_RUN: usize = 20_000;
@@ -98,23 +98,23 @@ fn main() {
     println!("ns per key: median (fastest)");
     for n in [1, 10, 100] {
         let entries = entries(n);
-        let (mut btree, mut meta) = (Vec::with_capacity(RUNS), Vec::with_capacity(RUNS));
+        let (mut btree, mut ctext) = (Vec::with_capacity(RUNS), Vec::with_capacity(RUNS));
         for run in 0..RUNS {
             if run % 2 == 0 {
                 btree.push(run_operations!(BTreeMap<String, String>, &entries));
-                meta.push(run_operations!(MetaMap, &entries));
+                ctext.push(run_operations!(CTextMap, &entries));
             } else {
-                meta.push(run_operations!(MetaMap, &entries));
+                ctext.push(run_operations!(CTextMap, &entries));
                 btree.push(run_operations!(BTreeMap<String, String>, &entries));
             }
         }
         for (operation, label) in ["get", "insert", "remove"].into_iter().enumerate() {
             let (btree_median, btree_best) = summarise(&btree, operation);
-            let (meta_median, meta_best) = summarise(&meta, operation);
+            let (ctext_median, ctext_best) = summarise(&ctext, operation);
             println!(
                 "{n:>3} entries  {label:<7} BTreeMap {btree_median:>6.1} ({btree_best:>6.1})   \
-                 MetaMap {meta_median:>6.1} ({meta_best:>6.1})   ratio {:.2}",
-                meta_median / btree_median
+                 CTextMap {ctext_median:>6.1} ({ctext_best:>6.1})   ratio {:.2}",
+                ctext_median / btree_median
             );
         }
     }

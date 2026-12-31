@@ -1,7 +1,7 @@
 /*
- * MetaMap layout integration tests
+ * CTextMap layout integration tests
  *
- * Reads the entries of a Rust `MetaMap` in place through its C layout.
+ * Reads the entries of a Rust `CTextMap` in place through its C layout.
  *
  * Compiled to a static archive by build.rs.
  */
@@ -33,11 +33,11 @@ typedef struct InternalNode {
     const LeafNode *edges[2 * B]; /* the first len + 1 are set */
 } InternalNode;
 
-typedef struct MetaMap {
+typedef struct CTextMap {
     const LeafNode *root; /* NULL when nothing is allocated */
     size_t height;        /* 0 when the root is a leaf */
     size_t length;
-} MetaMap;
+} CTextMap;
 
 typedef struct Text {
     const uint8_t *ptr;
@@ -58,9 +58,9 @@ static const LeafNode *leftmost_leaf(const LeafNode *node, size_t height) {
 }
 
 /* Returns 1 when every entry matches the expected keys and values, in order. */
-int c_meta_map_check(const MetaMap *map, size_t rust_size, const Text *keys,
+int c_ctext_map_check(const CTextMap *map, size_t rust_size, const Text *keys,
                      const Text *vals, size_t n_expected) {
-    if (sizeof(MetaMap) != rust_size) return 0;
+    if (sizeof(CTextMap) != rust_size) return 0;
     if (map->length != n_expected) return 0;
     if (map->root == NULL) return n_expected == 0;
     if (map->root->parent != NULL) return 0;

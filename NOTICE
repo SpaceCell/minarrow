@@ -7,7 +7,7 @@ It is an independent implementation that is compatible with the Apache Arrow for
 
 Third-party source
 ------------------
-src/structs/meta_map contains source from the following project, used under the MIT
+src/structs/ctext_map contains source from the following project, used under the MIT
 licence:
 
 - The Rust standard library (https://github.com/rust-lang/rust), from

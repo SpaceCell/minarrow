@@ -49,11 +49,11 @@ fn main() {
 
     #[cfg(feature = "c_ffi_tests")]
     cc::Build::new()
-        .file("tests/c_inspect_meta_map.c")
-        .compile("cinspect_meta_map");
+        .file("tests/c_inspect_ctext_map.c")
+        .compile("cinspect_ctext_map");
 
     #[cfg(feature = "c_ffi_tests")]
-    println!("cargo:rerun-if-changed=tests/c_inspect_meta_map.c");
+    println!("cargo:rerun-if-changed=tests/c_inspect_ctext_map.c");
 
     #[cfg(feature = "c_ffi_tests")]
     cc::Build::new()

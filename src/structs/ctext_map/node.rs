@@ -19,7 +19,7 @@
 //! Lifted from the Rust standard library, `alloc/src/collections/btree/node.rs` in
 //! `nightly-2026-10-04`. Copyright (c) The Rust Project Contributors, used under the
 //! MIT licence, which is reproduced in `NOTICE`. The changes are listed in
-//! [`meta_map`](super).
+//! [`ctext_map`](super).
 
 // This is an attempt at an implementation following the ideal
 //

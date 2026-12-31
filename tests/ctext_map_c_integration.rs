@@ -12,16 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! End-to-end tests for reading a Rust `MetaMap` from C
+//! End-to-end tests for reading a Rust `CTextMap` from C
 //! Run with:
-//!     cargo test --test meta_map_c_integration --features c_ffi_tests
+//!     cargo test --test ctext_map_c_integration --features c_ffi_tests
 #[cfg(all(feature = "c_ffi_tests", test))]
-mod meta_map_c_integration {
+mod ctext_map_c_integration {
     use std::os::raw::c_int;
     use std::sync::Barrier;
     use std::thread;
 
-    use minarrow::MetaMap;
+    use minarrow::CTextMap;
 
     #[repr(C)]
     struct Text {
@@ -35,10 +35,10 @@ mod meta_map_c_integration {
         }
     }
 
-    #[link(name = "cinspect_meta_map", kind = "static")]
+    #[link(name = "cinspect_ctext_map", kind = "static")]
     unsafe extern "C" {
-        fn c_meta_map_check(
-            map: *const MetaMap,
+        fn c_ctext_map_check(
+            map: *const CTextMap,
             rust_size: usize,
             keys: *const Text,
             vals: *const Text,
@@ -46,15 +46,15 @@ mod meta_map_c_integration {
         ) -> c_int;
     }
 
-    fn c_reads(map: &MetaMap, expected: &[(String, String)]) -> bool {
+    fn c_reads(map: &CTextMap, expected: &[(String, String)]) -> bool {
         let keys: Vec<Text> = expected.iter().map(|(k, _)| k.as_str().into()).collect();
         let vals: Vec<Text> = expected.iter().map(|(_, v)| v.as_str().into()).collect();
         // SAFETY: Every pointer is valid for the duration of the call, and C only
         // reads through them.
         let ok = unsafe {
-            c_meta_map_check(
+            c_ctext_map_check(
                 map,
-                size_of::<MetaMap>(),
+                size_of::<CTextMap>(),
                 keys.as_ptr(),
                 vals.as_ptr(),
                 expected.len(),
@@ -64,10 +64,10 @@ mod meta_map_c_integration {
     }
 
     /// Creates a map, along with the entries that C should read from it.
-    fn sample(n: usize) -> (MetaMap, Vec<(String, String)>) {
+    fn sample(n: usize) -> (CTextMap, Vec<(String, String)>) {
         let expected: Vec<(String, String)> =
             (0..n).map(|i| (format!("key_{i:05}"), format!("東京 {i}"))).collect();
-        let mut map = MetaMap::new();
+        let mut map = CTextMap::new();
         for (key, value) in expected.iter().rev() {
             map.insert(key.as_str(), value.as_str());
         }
