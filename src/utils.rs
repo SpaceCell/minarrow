@@ -322,28 +322,28 @@ pub fn confirm_mask_capacity(cmp_len: usize, mask: Option<&Bitmask>) -> Result<(
     Ok(())
 }
 
-/// Validates that actual capacity matches expected capacity for kernel operations.
+/// Validates that actual capacity covers the expected capacity for kernel operations.
 ///
 /// Validation function used throughout the kernel library to ensure data structure
-/// capacities are correct before performing operations. Prevents buffer overruns and ensures
-/// memory safety by catching capacity mismatches early with descriptive error messages.
+/// capacities are sufficient before performing operations. Prevents buffer overruns and ensures
+/// memory safety by catching capacity shortfalls early with descriptive error messages.
 ///
 /// # Parameters
 /// - `label`: Descriptive label for the validation context (used in error messages)
 /// - `actual`: The actual capacity of the data structure being validated
-/// - `expected`: The expected capacity required for the operation
+/// - `expected`: The minimum capacity required for the operation
 ///
 /// # Returns
-/// `Ok(())` if capacities match, otherwise `KernelError::InvalidArguments` with detailed message.
+/// `Ok(())` if the capacity is sufficient, otherwise `KernelError::InvalidArguments` with detailed message.
 ///
 /// # Error Conditions
-/// Returns `KernelError::InvalidArguments` when `actual != expected`, providing a clear
-/// error message indicating the mismatch and context.
+/// Returns `KernelError::InvalidArguments` when `actual < expected`, providing a clear
+/// error message indicating the shortfall and context.
 #[inline(always)]
 pub fn confirm_capacity(label: &str, actual: usize, expected: usize) -> Result<(), KernelError> {
-    if actual != expected {
+    if actual < expected {
         return Err(KernelError::InvalidArguments(format!(
-            "{}: capacity mismatch (expected {}, got {})",
+            "{}: insufficient capacity (expected at least {}, got {})",
             label, expected, actual
         )));
     }

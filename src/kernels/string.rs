@@ -640,7 +640,7 @@ fn fold_lowercase_into(s: &str, out: &mut Vec<u8>) {
 ///
 /// `offsets` contains one byte offset per row and a terminal offset. The
 /// offsets are nondecreasing and delimit UTF-8 rows in `data`. The optional
-/// validity mask and output buffer must cover all rows starting at
+/// null mask and output buffer must cover all rows starting at
 /// `mask_start` and `out_start`, respectively.
 fn mark_matching_rows<T: Integer>(
     data: &[u8],
@@ -700,8 +700,8 @@ fn mark_matching_rows<T: Integer>(
 /// # Errors
 ///
 /// Returns [`KernelError::OutOfBounds`] if the window exceeds the array bounds
-/// and [`KernelError::InvalidArguments`] if the validity mask capacity differs
-/// from the array length.
+/// and [`KernelError::InvalidArguments`] if the null mask is shorter than
+/// the array.
 pub fn contains_str<T: Integer>(
     input: StringAVT<T>,
     pattern: &str,
@@ -813,8 +813,8 @@ pub fn contains_str<T: Integer>(
 /// # Errors
 ///
 /// Returns [`KernelError::OutOfBounds`] if the window exceeds the array bounds
-/// and [`KernelError::InvalidArguments`] if the validity mask capacity differs
-/// from the array length.
+/// and [`KernelError::InvalidArguments`] if the null mask is shorter than
+/// the array.
 pub fn contains_dict<T: Integer>(
     input: CategoricalAVT<T>,
     pattern: &str,
@@ -2653,7 +2653,9 @@ pub fn cross_tabulate(
 
 #[cfg(test)]
 mod tests {
-    use crate::{CategoricalArray, StringArray, vec64};
+    use crate::{
+        CategoricalArray, StringArray, arr_cat32, arr_cat32_opt, arr_str32, arr_str32_opt, vec64,
+    };
 
     use super::*;
 
@@ -3574,6 +3576,153 @@ mod tests {
         let mut a = str_array::<u32>(&["a", "SKIP", "b"]);
         a.null_mask = Some(bm(&[true, false, true]));
         assert_eq!(join_str((&a, 0, a.len()), ","), Some("a,b".to_owned()));
+    }
+
+    // --- Windowed predicates
+
+    type NamedResult = (&'static str, Result<BooleanArray<()>, KernelError>);
+
+    /// Runs the predicates that check null masks, on windows of `len` rows.
+    ///
+    /// Both sides are the same rows as a string and a categorical array, with
+    /// the offset of the window.
+    fn predicate_results(
+        (text, text_dict, loff): (&StringArray<u32>, &CategoricalArray<u32>, usize),
+        (pattern, pattern_dict, roff): (&StringArray<u32>, &CategoricalArray<u32>, usize),
+        len: usize,
+    ) -> Vec<NamedResult> {
+        let (ls, ld) = ((text, loff, len), (text_dict, loff, len));
+        let (rs, rd) = ((pattern, roff, len), (pattern_dict, roff, len));
+        Vec::from([
+            ("contains_str_dict", contains_str_dict(ls, rd)),
+            ("contains_dict_dict", contains_dict_dict(ld, rd)),
+            ("starts_with_str_dict", starts_with_str_dict(ls, rd)),
+            ("starts_with_dict_dict", starts_with_dict_dict(ld, rd)),
+            ("ends_with_str_dict", ends_with_str_dict(ls, rd)),
+            ("ends_with_dict_dict", ends_with_dict_dict(ld, rd)),
+            ("contains_dict_str", contains_dict_str(ld, rs)),
+            ("starts_with_dict_str", starts_with_dict_str(ld, rs)),
+            ("ends_with_dict_str", ends_with_dict_str(ld, rs)),
+            #[cfg(feature = "regex")]
+            ("regex_str_str", regex_str_str(ls, rs)),
+            #[cfg(feature = "regex")]
+            ("regex_str_dict", regex_str_dict(ls, rd)),
+            #[cfg(feature = "regex")]
+            ("regex_dict_str", regex_dict_str(ld, rs)),
+            #[cfg(feature = "regex")]
+            ("regex_dict_dict", regex_dict_dict(ld, rd)),
+        ])
+    }
+
+    /// Windows that end before the array return the results of their own rows.
+    #[test]
+    fn test_predicates_window_with_nulls() {
+        let text = vec64![Some("apple"), None::<&str>, Some("cherry"), Some("plum")];
+        let pattern = vec64![Some("apple"), Some("fig"), Some("lime"), Some("plum")];
+        let text_dict = arr_cat32_opt!(text.clone()).str().cat32();
+        let pattern_dict = arr_cat32_opt!(pattern.clone()).str().cat32();
+        let text = arr_str32_opt!(text).str().str32();
+        let pattern = arr_str32_opt!(pattern).str().str32();
+
+        for (name, out) in predicate_results(
+            (&text, &text_dict, 0),
+            (&pattern, &pattern_dict, 0),
+            3,
+        ) {
+            let out = out.unwrap_or_else(|e| panic!("{name}: {e}"));
+            let rows = [out.get(0), out.get(1), out.get(2)];
+            assert_eq!(rows, [Some(true), None, Some(false)], "{name}");
+        }
+    }
+
+    /// Windows at the start, middle and end match the same rows copied out.
+    #[test]
+    fn test_predicates_window_matches_copied_rows() {
+        let fruit = ["apple", "banana", "cherry"];
+        let parts = ["apple", "an", "e", "ch", "a"];
+
+        for (text_nulls, pattern_nulls) in [(true, false), (false, true), (true, true)] {
+            let text = (0..12)
+                .map(|i| (!text_nulls || i % 4 != 1).then_some(fruit[i % 3]))
+                .collect::<Vec64<_>>();
+            let pattern = (0..12)
+                .map(|i| (!pattern_nulls || i % 4 != 2).then_some(parts[i % 5]))
+                .collect::<Vec64<_>>();
+            let ld = arr_cat32_opt!(text.clone()).str().cat32();
+            let rd = arr_cat32_opt!(pattern.clone()).str().cat32();
+            let ls = arr_str32_opt!(text).str().str32();
+            let rs = arr_str32_opt!(pattern).str().str32();
+
+            for (loff, roff) in [(0, 0), (4, 4), (8, 8), (0, 8), (8, 0), (3, 6)] {
+                let window = predicate_results((&ls, &ld, loff), (&rs, &rd, roff), 4);
+                let copied = predicate_results(
+                    (&ls.slice_clone(loff, 4), &ld.slice_clone(loff, 4), 0),
+                    (&rs.slice_clone(roff, 4), &rd.slice_clone(roff, 4), 0),
+                    4,
+                );
+                for ((name, window), (_, copied)) in window.into_iter().zip(copied) {
+                    let window = window.unwrap_or_else(|e| panic!("{name} {loff} {roff}: {e}"));
+                    assert_eq!(window, copied.unwrap(), "{name}, offsets {loff} {roff}");
+                }
+            }
+        }
+    }
+
+    /// Null masks that end before the window return an error.
+    #[test]
+    fn test_predicates_short_null_mask() {
+        let text = arr_str32!("a", "b", "c").str().str32();
+        let dict = arr_cat32!("a", "b", "c").str().cat32();
+        let (mut short_text, mut short_dict) = ((*text).clone(), (*dict).clone());
+        short_text.null_mask = Some(bm(&[true, true]));
+        short_dict.null_mask = Some(bm(&[true, true]));
+
+        for (offset, len) in [(0, 3), (1, 2)] {
+            let full = (&*text, &*dict, offset);
+            let short = (&short_text, &short_dict, offset);
+            let left = predicate_results(short, full, len);
+            let right = predicate_results(full, short, len);
+            for (name, out) in left.into_iter().chain(right) {
+                assert!(matches!(out, Err(KernelError::InvalidArguments(_))), "{name}");
+            }
+        }
+    }
+
+    #[cfg(feature = "regex")]
+    #[test]
+    fn test_regex_dict_patterns() {
+        let text = arr_str32!("abc", "abc", "abc").str().str32();
+        let text_dict = arr_cat32!("abc", "abc", "abc").str().cat32();
+        // A match, a non-match and an empty pattern.
+        let pattern = arr_str32!("^a.c$", "^b", "").str().str32();
+        let pattern_dict = arr_cat32!("^a.c$", "^b", "").str().cat32();
+
+        for (name, out) in [
+            ("regex_str_dict", regex_str_dict((&text, 0, 3), (&pattern_dict, 0, 3))),
+            ("regex_dict_str", regex_dict_str((&text_dict, 0, 3), (&pattern, 0, 3))),
+            ("regex_dict_dict", regex_dict_dict((&text_dict, 0, 3), (&pattern_dict, 0, 3))),
+        ] {
+            let out = out.unwrap();
+            let rows = [out.get(0), out.get(1), out.get(2)];
+            assert_eq!(rows, [Some(true), Some(false), Some(false)], "{name}");
+        }
+    }
+
+    #[cfg(feature = "regex")]
+    #[test]
+    fn test_regex_dict_invalid_pattern() {
+        let text = arr_str32!("abc", "abc").str().str32();
+        let text_dict = arr_cat32!("abc", "abc").str().cat32();
+        let pattern = arr_str32!("^a", "[").str().str32();
+        let pattern_dict = arr_cat32!("^a", "[").str().cat32();
+
+        for (name, out) in [
+            ("regex_str_dict", regex_str_dict((&text, 0, 2), (&pattern_dict, 0, 2))),
+            ("regex_dict_str", regex_dict_str((&text_dict, 0, 2), (&pattern, 0, 2))),
+            ("regex_dict_dict", regex_dict_dict((&text_dict, 0, 2), (&pattern_dict, 0, 2))),
+        ] {
+            assert!(matches!(out, Err(KernelError::InvalidArguments(_))), "{name}");
+        }
     }
 
     // --- Single-pattern containment
