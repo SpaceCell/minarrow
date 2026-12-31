@@ -36,7 +36,7 @@
 
 use crate::Bitmask;
 use crate::enums::operators::ArithmeticOperator;
-use num_traits::{Float, PrimInt, ToPrimitive, WrappingAdd, WrappingMul, WrappingSub};
+use num_traits::{Float, PrimInt, ToPrimitive, WrappingAdd, WrappingMul, WrappingSub, Zero};
 
 /// Wrapping integer exponentiation by squaring.
 ///
@@ -114,6 +114,80 @@ pub fn int_dense_body_std<T: PrimInt + ToPrimitive + WrappingAdd + WrappingSub +
     }
 }
 
+/// Runs a masked operation over the whole 64-bit words of the masks, and returns
+/// the number of rows processed.
+///
+/// Every row is computed, and null rows are then replaced with zero. The operation
+/// must therefore be valid on every input. The caller processes the remaining rows.
+///
+/// The function is not inlined, which keeps the row loops of the calling kernels
+/// small for short inputs.
+#[inline(never)]
+pub(crate) fn masked_words<T: Copy + Zero>(
+    lhs: &[T],
+    rhs: &[T],
+    mask: &Bitmask,
+    out: &mut [T],
+    out_mask: &mut Bitmask,
+    op: impl Fn(T, T) -> T,
+) -> usize {
+    let chunk_end = lhs
+        .len()
+        .min(rhs.len())
+        .min(out.len())
+        .min(mask.len())
+        .min(out_mask.len())
+        / 64
+        * 64;
+    for i in (0..chunk_end).step_by(64) {
+        let bytes = i / 8..i / 8 + 8;
+        let word = u64::from_le_bytes(mask.bits[bytes.clone()].try_into().unwrap());
+        let (a, b) = (&lhs[i..i + 64], &rhs[i..i + 64]);
+        let c = &mut out[i..i + 64];
+        for j in 0..64 {
+            let result = op(a[j], b[j]);
+            c[j] = if (word >> j) & 1 != 0 { result } else { T::zero() };
+        }
+        out_mask.bits[bytes].copy_from_slice(&word.to_le_bytes());
+    }
+    chunk_end
+}
+
+/// Runs a masked multiply-add over the whole 64-bit words of the masks, and returns
+/// the number of rows processed. Behaves as [`masked_words`] with a third input.
+#[inline(never)]
+pub(crate) fn fma_masked_words<T: Copy + Zero>(
+    lhs: &[T],
+    rhs: &[T],
+    acc: &[T],
+    mask: &Bitmask,
+    out: &mut [T],
+    out_mask: &mut Bitmask,
+    op: impl Fn(T, T, T) -> T,
+) -> usize {
+    let chunk_end = lhs
+        .len()
+        .min(rhs.len())
+        .min(acc.len())
+        .min(out.len())
+        .min(mask.len())
+        .min(out_mask.len())
+        / 64
+        * 64;
+    for i in (0..chunk_end).step_by(64) {
+        let bytes = i / 8..i / 8 + 8;
+        let word = u64::from_le_bytes(mask.bits[bytes.clone()].try_into().unwrap());
+        let (a, b, c) = (&lhs[i..i + 64], &rhs[i..i + 64], &acc[i..i + 64]);
+        let d = &mut out[i..i + 64];
+        for j in 0..64 {
+            let result = op(a[j], b[j], c[j]);
+            d[j] = if (word >> j) & 1 != 0 { result } else { T::zero() };
+        }
+        out_mask.bits[bytes].copy_from_slice(&word.to_le_bytes());
+    }
+    chunk_end
+}
+
 /// Scalar integer arithmetic kernel with null mask support.
 /// Handles division by zero gracefully by marking results as null instead of panicking.
 /// A cleared input bit, a zero divisor, and a `Power` exponent outside `u32`
@@ -129,30 +203,53 @@ pub fn int_masked_body_std<T: PrimInt + ToPrimitive + WrappingAdd + WrappingSub 
 ) {
     let n = lhs.len();
     macro_rules! run {
-        (|$x:ident, $y:ident| $scalar:expr) => {{
-            for i in 0..n {
-                let valid = unsafe { mask.get_unchecked(i) };
+        (|$x:ident, $y:ident| $scalar:expr) => {
+            run!(0, |$x, $y| $scalar)
+        };
+        ($start:expr, |$x:ident, $y:ident| $scalar:expr) => {{
+            let start = $start;
+            if start == n {
+                return;
+            }
+            // Read both mask buffers once, as each access checks the storage type.
+            let bits = mask.bits.as_slice();
+            let out_bits: &mut [u8] = &mut out_mask.bits;
+            for i in start..n {
+                let bit = 1u8 << (i % 8);
+                let valid = bits[i / 8] & bit != 0;
                 if valid {
                     let $x = lhs[i];
                     let $y = rhs[i];
                     let (result, final_valid) = $scalar;
                     out[i] = result;
-                    unsafe {
-                        out_mask.set_unchecked(i, final_valid);
+                    if final_valid {
+                        out_bits[i / 8] |= bit;
+                    } else {
+                        out_bits[i / 8] &= !bit;
                     }
                 } else {
                     out[i] = T::zero();
-                    unsafe {
-                        out_mask.set_unchecked(i, false);
-                    }
+                    out_bits[i / 8] &= !bit;
                 }
             }
         }};
     }
+    // Runs the whole mask words first for operations that are valid on every
+    // input, then the remaining rows. Short inputs only run the row loop.
+    macro_rules! run_words {
+        (|$x:ident, $y:ident| $scalar:expr) => {{
+            let start = if n < 64 {
+                0
+            } else {
+                masked_words(lhs, rhs, mask, out, out_mask, |$x, $y| $scalar)
+            };
+            run!(start, |$x, $y| ($scalar, true))
+        }};
+    }
     match op {
-        ArithmeticOperator::Add => run!(|x, y| (x.wrapping_add(&y), true)),
-        ArithmeticOperator::Subtract => run!(|x, y| (x.wrapping_sub(&y), true)),
-        ArithmeticOperator::Multiply => run!(|x, y| (x.wrapping_mul(&y), true)),
+        ArithmeticOperator::Add => run_words!(|x, y| x.wrapping_add(&y)),
+        ArithmeticOperator::Subtract => run_words!(|x, y| x.wrapping_sub(&y)),
+        ArithmeticOperator::Multiply => run_words!(|x, y| x.wrapping_mul(&y)),
         // Integer `/` truncates toward zero, so this arm corrects the result
         // to floor towards negative infinity, giving Divide and FloorDiv the
         // same result and letting them share one arm.
@@ -223,30 +320,49 @@ pub fn float_masked_body_std<T: Float>(
 ) {
     let n = lhs.len();
     macro_rules! run {
-        (|$x:ident, $y:ident| $scalar:expr) => {{
-            for i in 0..n {
-                let valid = unsafe { mask.get_unchecked(i) };
+        (|$x:ident, $y:ident| $scalar:expr) => {
+            run!(0, |$x, $y| $scalar)
+        };
+        ($start:expr, |$x:ident, $y:ident| $scalar:expr) => {{
+            let start = $start;
+            if start == n {
+                return;
+            }
+            // Read both mask buffers once, as each access checks the storage type.
+            let bits = mask.bits.as_slice();
+            let out_bits: &mut [u8] = &mut out_mask.bits;
+            for i in start..n {
+                let bit = 1u8 << (i % 8);
+                let valid = bits[i / 8] & bit != 0;
                 if valid {
                     let $x = lhs[i];
                     let $y = rhs[i];
                     out[i] = $scalar;
-                    unsafe {
-                        out_mask.set_unchecked(i, true);
-                    }
+                    out_bits[i / 8] |= bit;
                 } else {
                     out[i] = T::zero();
-                    unsafe {
-                        out_mask.set_unchecked(i, false);
-                    }
+                    out_bits[i / 8] &= !bit;
                 }
             }
         }};
     }
+    // Runs the whole mask words first for operations that are valid on every
+    // input, then the remaining rows. Short inputs only run the row loop.
+    macro_rules! run_words {
+        (|$x:ident, $y:ident| $scalar:expr) => {{
+            let start = if n < 64 {
+                0
+            } else {
+                masked_words(lhs, rhs, mask, out, out_mask, |$x, $y| $scalar)
+            };
+            run!(start, |$x, $y| $scalar)
+        }};
+    }
     match op {
-        ArithmeticOperator::Add => run!(|x, y| x + y),
-        ArithmeticOperator::Subtract => run!(|x, y| x - y),
-        ArithmeticOperator::Multiply => run!(|x, y| x * y),
-        ArithmeticOperator::Divide => run!(|x, y| x / y),
+        ArithmeticOperator::Add => run_words!(|x, y| x + y),
+        ArithmeticOperator::Subtract => run_words!(|x, y| x - y),
+        ArithmeticOperator::Multiply => run_words!(|x, y| x * y),
+        ArithmeticOperator::Divide => run_words!(|x, y| x / y),
         ArithmeticOperator::Remainder => run!(|x, y| x % y),
         ArithmeticOperator::Power => run!(|x, y| (y * x.ln()).exp()),
         ArithmeticOperator::FloorDiv => run!(|x, y| (x / y).floor()),
