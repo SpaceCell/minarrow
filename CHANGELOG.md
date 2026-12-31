@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Added
 * Added `arr_dt32_opt!`, `arr_dt64_opt!`, `fa_dt32_opt!` and `fa_dt64_opt!`, and null mask support in the existing datetime macros
 * Added `try_new` constructors to the array, view, `Bitmask`, `XArray` and `Cube` types, which return an error on invalid input
+* `ArrayV`, `NumericArrayV`, `TextArrayV`, `TemporalArrayV`, `BooleanArrayV` and `BitmaskV` now have a fixed C field order. The views that cache a null count store it as an atomic number, which is interpreted as `-1` from C until it is counted. This change also reduces the size of `BooleanArrayV` from 40 to 32 bytes.
 * `IntegerArray` and `DecimalArray` now have a fixed C layout, consistent with the other array types. Their size and alignment are unchanged.
 
 ## Optimisations
@@ -29,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Windowed datetime and dictionary arithmetic reads null masks from the window's own rows
 * Dictionary string arithmetic with nulls returns the correct row count
 * `CategoricalArray::insert_rows` fixed to accept null rows with categorical codes
+* `NumericArrayV`, `TextArrayV`, `TemporalArrayV` and `BooleanArrayV` equality ignores the cached null count, consistent with `ArrayV`. Previously, views of the same data could compare unequal depending on whether their null counts were cached.
 
 ## Breaking
 * As part of a repository cleanup to restore compilation times, improve maintainability and keep the repo focused (i.e., removing experimental layers that aren't really appropriate for the generalised Arrow spec), Value and broadcasting have been removed from Minarrow. If this causes you or your organisation any particular issues, please file an issue or reach out directly.

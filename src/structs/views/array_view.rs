@@ -26,10 +26,10 @@
 //! - All indices are **relative** to the view's start.
 //! - Internally retains an `Arc` reference to the parent array's buffers.
 //! - Windowing and slicing are O(1) operations (pointer + metadata updates only).
-//! - Cached null counts are stored in an `OnceLock` for thread-safe lazy initialization.
+//! - Cached null counts are stored in an `AtomicUsize` for thread-safe lazy initialization.
 //!
 //! ## Threading
-//! - Thread-safe for sharing across threads (uses `OnceLock` for null count caching).
+//! - Thread-safe for sharing across threads (uses `AtomicUsize` for null count caching).
 //! - Safe to share via `Arc` for parallel processing.
 //!
 //! ## Interop
@@ -42,9 +42,10 @@
 //! - `len` reflects the **logical** number of elements in the view.
 
 use std::fmt::{self, Debug, Display, Formatter};
+use std::mem::offset_of;
 #[cfg(feature = "decimal")]
 use std::sync::Arc;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
@@ -78,6 +79,10 @@ fn prefetch_read<T>(ptr: *const T) {
     }
 }
 
+/// Marks a null count that hasn't been worked out yet.
+/// C reads this field as signed, where the value is -1, as in Arrow.
+pub(crate) const UNCACHED_NC: usize = usize::MAX;
+
 /// # ArrayView
 ///
 /// Logical, windowed view over an `Array`.
@@ -100,7 +105,7 @@ fn prefetch_read<T>(ptr: *const T) {
 /// ## Notes
 /// - Use [`slice`](Self::slice) to derive smaller views without data copy.
 /// - Use [`to_array`](Self::to_array) to materialise as an owned array.
-#[derive(Clone)]
+#[repr(C)]
 pub struct ArrayV {
     /// The **outer array** that this view is derived from - we retain a reference to it.
     /// Importantly, this is the ***full array*** - not the *view*, and thus should not be
@@ -111,10 +116,35 @@ pub struct ArrayV {
     /// The length of the array view
     len: usize,
     /// How many nulls are in the ArrayView
-    /// At construction, this is None, unless constructed via new_nc. When one uses '.null_count()',
+    /// At construction, this is `UNCACHED_NC`, unless constructed via new_nc. When one uses '.null_count()',
     /// the first time it will calculate it (quickly) using Bitmask popcount, and then from that
     /// point onwards the null count is a cached value.
-    null_count: OnceLock<usize>,
+    null_count: AtomicUsize,
+}
+
+// Compile-time checks for the size and field positions that C programs rely on.
+const _: () = {
+    // Includes the padding required by the alignment of the array.
+    assert!(
+        size_of::<ArrayV>()
+            == (size_of::<Array>() + 3 * size_of::<usize>()).next_multiple_of(align_of::<Array>())
+    );
+    assert!(offset_of!(ArrayV, array) == 0);
+    assert!(offset_of!(ArrayV, offset) == size_of::<Array>());
+    assert!(offset_of!(ArrayV, len) == size_of::<Array>() + size_of::<usize>());
+    assert!(offset_of!(ArrayV, null_count) == size_of::<Array>() + 2 * size_of::<usize>());
+};
+
+impl Clone for ArrayV {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self {
+            array: self.array.clone(),
+            offset: self.offset,
+            len: self.len,
+            null_count: AtomicUsize::new(self.null_count.load(Ordering::Relaxed)),
+        }
+    }
 }
 
 impl ArrayV {
@@ -131,7 +161,7 @@ impl ArrayV {
             array,
             offset,
             len,
-            null_count: OnceLock::new(),
+            null_count: AtomicUsize::new(UNCACHED_NC),
         }
     }
 
@@ -154,7 +184,7 @@ impl ArrayV {
             array,
             offset,
             len,
-            null_count: OnceLock::new(),
+            null_count: AtomicUsize::new(UNCACHED_NC),
         })
     }
 
@@ -167,13 +197,11 @@ impl ArrayV {
             matches!(array, Array::Null) || (len <= array_len && offset <= array_len - len),
             "ArrayView: window out of bounds (offset = {offset}, len = {len}, array.len = {array_len})"
         );
-        let lock = OnceLock::new();
-        let _ = lock.set(null_count); // Pre-initialize with the provided count
         Self {
             array,
             offset,
             len,
-            null_count: lock,
+            null_count: AtomicUsize::new(null_count), // Pre-initialize with the provided count
         }
     }
 
@@ -835,7 +863,7 @@ impl ArrayV {
             array: self.array.clone(), // arc clone
             offset: self.offset + offset,
             len,
-            null_count: OnceLock::new(),
+            null_count: AtomicUsize::new(UNCACHED_NC),
         }
     }
 
@@ -1743,12 +1771,24 @@ impl ArrayV {
     /// Returns the null count in the window, caching the result after first calculation.
     #[inline]
     pub fn null_count(&self) -> usize {
-        *self
-            .null_count
-            .get_or_init(|| match self.array.null_mask() {
-                Some(mask) => mask.view(self.offset, self.len).count_zeros(),
-                None => 0,
-            })
+        let cached = self.null_count.load(Ordering::Relaxed);
+        if cached != UNCACHED_NC {
+            return cached;
+        }
+        let count = match self.array.null_mask() {
+            Some(mask) => mask.view(self.offset, self.len).count_zeros(),
+            None => 0,
+        };
+        // Use the cached value if another thread stored it first.
+        match self.null_count.compare_exchange(
+            UNCACHED_NC,
+            count,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => count,
+            Err(cached) => cached,
+        }
     }
 
     /// Returns true when the windowed view holds at least one null.
@@ -1775,7 +1815,10 @@ impl ArrayV {
     /// This is thread-safe and can only succeed once per ArrayV instance.
     #[inline]
     pub fn set_null_count(&self, count: usize) -> Result<(), usize> {
-        self.null_count.set(count).map_err(|_| count)
+        self.null_count
+            .compare_exchange(UNCACHED_NC, count, Ordering::Relaxed, Ordering::Relaxed)
+            .map(|_| ())
+            .map_err(|_| count)
     }
 }
 
@@ -1924,11 +1967,15 @@ impl PartialEq for ArrayV {
 
 impl Debug for ArrayV {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let cached_null_count = match self.null_count.load(Ordering::Relaxed) {
+            UNCACHED_NC => None,
+            count => Some(count),
+        };
         f.debug_struct("ArrayView")
             .field("offset", &self.offset)
             .field("len", &self.len)
             .field("array", &self.array)
-            .field("cached_null_count", &self.null_count.get())
+            .field("cached_null_count", &cached_null_count)
             .finish()
     }
 }
@@ -2879,5 +2926,77 @@ mod tests {
     #[test]
     fn try_new_accepts_any_window_over_null_arrays() {
         assert_eq!(ArrayV::try_new(Array::Null, 2, 5).unwrap(), ArrayV::new(Array::Null, 2, 5));
+    }
+
+    #[test]
+    fn null_count_is_cached_once() {
+        use crate::arr_i32_opt;
+
+        let array = arr_i32_opt![Some(1), None::<i32>, Some(3), Some(4)];
+
+        // The first count is cached and can't be replaced
+        let view = ArrayV::new(array.clone(), 1, 3);
+        assert_eq!(view.null_count.load(Ordering::Relaxed), UNCACHED_NC);
+        assert_eq!(view.null_count(), 1);
+        assert_eq!(view.null_count.load(Ordering::Relaxed), 1);
+        assert_eq!(view.set_null_count(2), Err(2));
+        assert_eq!(view.null_count(), 1);
+
+        // Counts set by the caller are returned without recounting
+        let view = ArrayV::new(array, 1, 3);
+        assert_eq!(view.set_null_count(99), Ok(()));
+        assert_eq!(view.null_count(), 99);
+        assert_eq!(view.set_null_count(1), Err(1));
+    }
+
+    #[test]
+    fn clones_keep_the_cached_null_count() {
+        use crate::arr_i32_opt;
+
+        let view = ArrayV::new(arr_i32_opt![Some(1), None::<i32>, Some(3), Some(4)], 1, 3);
+        assert_eq!(view.clone().null_count.load(Ordering::Relaxed), UNCACHED_NC);
+        assert!(format!("{view:?}").contains("cached_null_count: None"));
+
+        view.set_null_count(99).unwrap();
+        assert_eq!(view.clone().null_count(), 99);
+        assert!(format!("{view:?}").contains("cached_null_count: Some(99)"));
+
+        // Slices cover different rows and start uncounted
+        assert_eq!(view.slice(0, 3).null_count(), 1);
+    }
+
+    #[test]
+    fn threads_agree_on_the_cached_null_count() {
+        use std::sync::Barrier;
+        use std::thread;
+
+        use crate::arr_i32_opt;
+
+        let array = arr_i32_opt![Some(1), None::<i32>, Some(3), Some(4)];
+        for _ in 0..200 {
+            let view = ArrayV::new(array.clone(), 1, 3);
+            let barrier = Barrier::new(4);
+            let (counts, set) = thread::scope(|s| {
+                let readers: Vec<_> = (0..3)
+                    .map(|_| {
+                        s.spawn(|| {
+                            barrier.wait();
+                            view.null_count()
+                        })
+                    })
+                    .collect();
+                let setter = s.spawn(|| {
+                    barrier.wait();
+                    view.set_null_count(99)
+                });
+                let counts: Vec<usize> = readers.into_iter().map(|r| r.join().unwrap()).collect();
+                (counts, setter.join().unwrap())
+            });
+
+            // All readers agree on the cached value
+            let expected = if set.is_ok() { 99 } else { 1 };
+            assert_eq!(counts, [expected; 3]);
+            assert_eq!(view.null_count(), expected);
+        }
     }
 }
