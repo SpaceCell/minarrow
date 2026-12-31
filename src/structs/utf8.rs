@@ -92,6 +92,12 @@ impl Utf8 {
     pub fn clone_utf8(&self) -> Utf8 {
         Utf8::from(&**self)
     }
+
+    /// Returns the number of bytes allocated for the text.
+    #[inline]
+    pub fn capacity(&self) -> usize {
+        self.cap
+    }
 }
 
 impl From<String> for Utf8 {
@@ -123,6 +129,20 @@ impl From<&str> for Utf8 {
     #[inline]
     fn from(text: &str) -> Self {
         Utf8::from(String::from(text))
+    }
+}
+
+impl From<String> for Box<Utf8> {
+    #[inline]
+    fn from(text: String) -> Self {
+        Box::new(Utf8::from(text))
+    }
+}
+
+impl From<&str> for Box<Utf8> {
+    #[inline]
+    fn from(text: &str) -> Self {
+        Box::new(Utf8::from(text))
     }
 }
 
@@ -340,6 +360,27 @@ mod tests {
         assert_ne!(utf8.as_ptr(), source.as_ptr());
         drop(source);
         assert_eq!(utf8, MIXED);
+    }
+
+    #[test]
+    fn test_utf8_capacity_matches_string() {
+        let mut text = String::with_capacity(64);
+        text.push_str("price");
+        let capacity = text.capacity();
+        assert_eq!(Utf8::from(text).capacity(), capacity);
+        assert_eq!(Utf8::default().capacity(), 0);
+    }
+
+    #[test]
+    fn test_utf8_boxed_from_text() {
+        let text = String::from(MIXED);
+        let ptr = text.as_ptr();
+        let boxed: Box<Utf8> = text.into();
+        assert_eq!(boxed.as_ptr(), ptr);
+        assert_eq!(*boxed, MIXED);
+
+        let boxed: Box<Utf8> = MIXED.into();
+        assert_eq!(*boxed, MIXED);
     }
 
     #[test]
