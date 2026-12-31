@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Added a length check to `Bitmask::new`. This panics when the length is larger than the buffer. `try_new` variants can avoid this using `Result` if preferred.
 * `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` now support multiple input collection variants, consistent with the other macros 
 * Removes `Duration32`, as the Arrow spec durations are always 64-bit. Also completes time unit support for `Duration64`.
+* `Array`, `NumericArray`, `TextArray`, `TemporalArray`, `ArrowType`, `Dt`, `CategoricalIndexType`, `TimeUnit`, `IntervalUnit` and `Scalar` now have fixed variant numbers and a C layout. The number of a variant is the same with any features enabled, and variants keep their feature gates. Hash values of these types, other than the arrays, differ from earlier versions.
+* The timezone in `Dt::Timestamp` is now an `Option<Utf8>`. `Some("UTC".into())` works as before, and a `String` now needs `.into()`. `ArrowType` increases from 32 to 48 bytes with the `datetime` feature.
+* `Scalar::String32` and `Scalar::String64` now hold a `Box<Utf8>`, and `Scalar::Decimal128` holds a `Box<i128>`. With the `decimal` feature, `Scalar` reduces from 32 to 24 bytes. `Scalar::String32("abc".into())` works as before, and a `String` now needs `.into()`.
+* `est_bytes` on `Scalar` now includes the boxed text and `Decimal128` values.
 
 ## 0.20.0 - 2026-12-20
 

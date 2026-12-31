@@ -50,7 +50,7 @@ use std::any::TypeId;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 
 #[cfg(feature = "datetime")]
-use crate::DatetimeArray;
+use crate::{DatetimeArray, Utf8};
 #[cfg(feature = "datetime")]
 use crate::enums::time_units::{IntervalUnit, TimeUnit};
 use crate::{BooleanArray, CategoricalArray, Float, FloatArray, Integer, StringArray};
@@ -83,43 +83,44 @@ use crate::{BooleanArray, CategoricalArray, Float, FloatArray, Integer, StringAr
 ///   and `DatetimeArray` hold. Temporal arrays therefore report the same `ArrowType`
 ///   as their Fields.
 /// - Dictionary key widths are defined by the associated `CategoricalIndexType`.
+#[repr(C, u8)]
 #[derive(PartialEq, Eq, Hash, Clone, Debug)]
 pub enum ArrowType {
-    Null,
-    Boolean,
+    Null = 0,
+    Boolean = 1,
     #[cfg(feature = "extended_numeric_types")]
-    Int8,
+    Int8 = 2,
     #[cfg(feature = "extended_numeric_types")]
-    Int16,
-    Int32,
-    Int64,
+    Int16 = 3,
+    Int32 = 4,
+    Int64 = 5,
     #[cfg(feature = "extended_numeric_types")]
-    UInt8,
+    UInt8 = 6,
     #[cfg(feature = "extended_numeric_types")]
-    UInt16,
-    UInt32,
-    UInt64,
-    Float32,
-    Float64,
+    UInt16 = 7,
+    UInt32 = 8,
+    UInt64 = 9,
+    Float32 = 10,
+    Float64 = 11,
     // Dates, times of day, durations, timestamps and intervals.
     #[cfg(feature = "datetime")]
-    DateTime(Dt),
-    String,
+    DateTime(Dt) = 12,
+    String = 13,
     #[cfg(feature = "large_string")]
-    LargeString,
-    Utf8View,
+    LargeString = 14,
+    Utf8View = 15,
 
     #[cfg(feature = "decimal")]
-    Decimal32(u8, i8),
+    Decimal32(u8, i8) = 16,
     #[cfg(feature = "decimal")]
-    Decimal64(u8, i8),
+    Decimal64(u8, i8) = 17,
     #[cfg(feature = "decimal")]
-    Decimal128(u8, i8),
+    Decimal128(u8, i8) = 18,
 
     // Integer size for the categorical dictionary key,
     // and therefore how much storage space for each entry there is,
     // on top of the base string collection.
-    Dictionary(CategoricalIndexType),
+    Dictionary(CategoricalIndexType) = 19,
 }
 
 impl ArrowType {
@@ -408,16 +409,22 @@ impl ArrowType {
 /// "America/New_York". Stored values remain UTC, and the timezone affects only
 /// interpretation and display.
 #[cfg(feature = "datetime")]
+#[repr(C, u8)]
 #[derive(PartialEq, Eq, Hash, Clone, Debug)]
 pub enum Dt {
-    Date32,
-    Date64,
-    Time32(TimeUnit),
-    Time64(TimeUnit),
-    Duration64(TimeUnit),
-    Timestamp(TimeUnit, Option<String>),
-    Interval(IntervalUnit),
+    Date32 = 0,
+    Date64 = 1,
+    Time32(TimeUnit) = 2,
+    Time64(TimeUnit) = 3,
+    // 4 is not in use.
+    Duration64(TimeUnit) = 5,
+    Timestamp(TimeUnit, Option<Utf8>) = 6,
+    Interval(IntervalUnit) = 7,
 }
+
+// A timezone of `None` is a zero pointer, which adds no space.
+#[cfg(feature = "datetime")]
+const _: () = assert!(size_of::<Option<Utf8>>() == size_of::<Utf8>());
 
 /// # CategoricalIndexType
 ///
@@ -436,15 +443,16 @@ pub enum Dt {
 /// - Maps directly to the integer index type in Apache Arrow's `DictionaryType`.
 /// - Preserved when sending categorical arrays over the Arrow C Data Interface.
 
+#[repr(u8)]
 #[derive(PartialEq, Eq, Hash, Clone, Debug)]
 pub enum CategoricalIndexType {
     #[cfg(feature = "default_categorical_8")]
-    UInt8,
+    UInt8 = 0,
     #[cfg(feature = "extended_categorical")]
-    UInt16,
-    UInt32,
+    UInt16 = 1,
+    UInt32 = 2,
     #[cfg(feature = "extended_categorical")]
-    UInt64,
+    UInt64 = 3,
 }
 
 impl CategoricalIndexType {
@@ -633,6 +641,7 @@ impl Display for CategoricalIndexType {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ptr::from_ref;
 
     /// Every numeric type available under the active feature set.
     fn numeric_types() -> Vec<ArrowType> {
@@ -914,5 +923,75 @@ mod tests {
         assert_eq!(d128.upcast(&ArrowType::Null), None);
         assert_eq!(ArrowType::Boolean.upcast(&d128), None);
         assert_eq!(ArrowType::String.upcast(&d128), None);
+    }
+
+    // ---- Variant numbers ----
+
+    #[test]
+    fn arrow_type_variant_numbers() {
+        fn number(dtype: &ArrowType) -> u8 {
+            // SAFETY: `repr(C, u8)` stores the variant number as a `u8` at offset zero.
+            unsafe { from_ref(dtype).cast::<u8>().read() }
+        }
+
+        assert_eq!(number(&ArrowType::Null), 0);
+        assert_eq!(number(&ArrowType::Boolean), 1);
+        #[cfg(feature = "extended_numeric_types")]
+        {
+            assert_eq!(number(&ArrowType::Int8), 2);
+            assert_eq!(number(&ArrowType::Int16), 3);
+            assert_eq!(number(&ArrowType::UInt8), 6);
+            assert_eq!(number(&ArrowType::UInt16), 7);
+        }
+        assert_eq!(number(&ArrowType::Int32), 4);
+        assert_eq!(number(&ArrowType::Int64), 5);
+        assert_eq!(number(&ArrowType::UInt32), 8);
+        assert_eq!(number(&ArrowType::UInt64), 9);
+        assert_eq!(number(&ArrowType::Float32), 10);
+        assert_eq!(number(&ArrowType::Float64), 11);
+        #[cfg(feature = "datetime")]
+        assert_eq!(number(&ArrowType::DateTime(Dt::Date32)), 12);
+        assert_eq!(number(&ArrowType::String), 13);
+        #[cfg(feature = "large_string")]
+        assert_eq!(number(&ArrowType::LargeString), 14);
+        assert_eq!(number(&ArrowType::Utf8View), 15);
+        #[cfg(feature = "decimal")]
+        {
+            assert_eq!(number(&ArrowType::Decimal32(9, 2)), 16);
+            assert_eq!(number(&ArrowType::Decimal64(18, 2)), 17);
+            assert_eq!(number(&ArrowType::Decimal128(38, 2)), 18);
+        }
+        assert_eq!(number(&ArrowType::Dictionary(CategoricalIndexType::UInt32)), 19);
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn dt_variant_numbers() {
+        fn number(dtype: &Dt) -> u8 {
+            // SAFETY: `repr(C, u8)` stores the variant number as a `u8` at offset zero.
+            unsafe { from_ref(dtype).cast::<u8>().read() }
+        }
+
+        assert_eq!(number(&Dt::Date32), 0);
+        assert_eq!(number(&Dt::Date64), 1);
+        assert_eq!(number(&Dt::Time32(TimeUnit::Seconds)), 2);
+        assert_eq!(number(&Dt::Time64(TimeUnit::Nanoseconds)), 3);
+        assert_eq!(number(&Dt::Duration64(TimeUnit::Seconds)), 5);
+        assert_eq!(number(&Dt::Timestamp(TimeUnit::Seconds, None)), 6);
+        assert_eq!(number(&Dt::Timestamp(TimeUnit::Seconds, Some("UTC".into()))), 6);
+        assert_eq!(number(&Dt::Interval(IntervalUnit::YearMonth)), 7);
+    }
+
+    #[test]
+    fn categorical_index_type_variant_numbers() {
+        #[cfg(feature = "default_categorical_8")]
+        assert_eq!(CategoricalIndexType::UInt8 as u8, 0);
+        #[cfg(feature = "extended_categorical")]
+        {
+            assert_eq!(CategoricalIndexType::UInt16 as u8, 1);
+            assert_eq!(CategoricalIndexType::UInt64 as u8, 3);
+        }
+        assert_eq!(CategoricalIndexType::UInt32 as u8, 2);
+        assert_eq!(size_of::<CategoricalIndexType>(), 1);
     }
 }

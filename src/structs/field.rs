@@ -59,7 +59,7 @@ static UNNAMED_FIELD_COUNTER: AtomicUsize = AtomicUsize::new(1);
 ///     `Time32(TimeUnit)`
 ///     `Time64(TimeUnit)`
 ///     `Duration64(TimeUnit)`
-///     `Timestamp(TimeUnit, Option<String>)`
+///     `Timestamp(TimeUnit, Option<Utf8>)`
 ///     `Interval(IntervalUnit)`
 ///
 /// - This ensures that when sent over Arrow C-FFI (or `to_apache_arrow()`),

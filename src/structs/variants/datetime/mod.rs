@@ -447,7 +447,7 @@ impl DatetimeArray<i64> {
         use crate::FieldArray;
         use crate::ffi::arrow_dtype::ArrowType;
 
-        let dtype = Dt::Timestamp(self.time_unit(), Some(tz.to_string()));
+        let dtype = Dt::Timestamp(self.time_unit(), Some(tz.into()));
         let mut timestamps = self.clone();
         timestamps.dtype = dtype.clone();
         let array: crate::Array = timestamps.into();
@@ -1025,7 +1025,7 @@ mod tests {
         for dtype in [
             Dt::Time64(TimeUnit::Microseconds),
             Dt::Duration64(TimeUnit::Microseconds),
-            Dt::Timestamp(TimeUnit::Microseconds, Some("UTC".to_string())),
+            Dt::Timestamp(TimeUnit::Microseconds, Some("UTC".into())),
         ] {
             let other = DatetimeArray::<i64>::from_slice(&[3], dtype);
             assert!(matches!(
@@ -1170,13 +1170,13 @@ mod dtype_tests {
                 TimeUnit::Nanoseconds,
             ),
             (
-                Dt::Timestamp(TimeUnit::Milliseconds, Some("UTC".to_string())),
+                Dt::Timestamp(TimeUnit::Milliseconds, Some("UTC".into())),
                 TimeUnit::Milliseconds,
             ),
             (
                 Dt::Timestamp(
                     TimeUnit::Microseconds,
-                    Some("America/New_York".to_string()),
+                    Some("America/New_York".into()),
                 ),
                 TimeUnit::Microseconds,
             ),
@@ -1267,7 +1267,7 @@ mod dtype_tests {
     #[test]
     fn split_and_concat_keep_the_type() {
         use crate::traits::concatenate::Concatenate;
-        let dtype = Dt::Timestamp(TimeUnit::Seconds, Some("UTC".to_string()));
+        let dtype = Dt::Timestamp(TimeUnit::Seconds, Some("UTC".into()));
         let arr = DatetimeArray::<i64>::from_slice(&[1, 2, 3, 4], dtype.clone());
         let (left, right) = arr.split(2).unwrap();
         assert_eq!(left.dtype, dtype);
@@ -1393,7 +1393,7 @@ mod dtype_tests {
         for dtype in [
             Dt::Date64,
             Dt::Timestamp(TimeUnit::Seconds, None),
-            Dt::Timestamp(TimeUnit::Milliseconds, Some("UTC".to_string())),
+            Dt::Timestamp(TimeUnit::Milliseconds, Some("UTC".into())),
         ] {
             let arr = DatetimeArray::<i64>::from_slice(&[1, 2], dtype);
             assert!(DatetimeArray::<i32>::try_from(&arr).is_err());

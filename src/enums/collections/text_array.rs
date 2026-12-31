@@ -71,21 +71,21 @@ use crate::{Bitmask, CategoricalArray, MaskedArray, StringArray};
 /// - If you use an accessor to a different base type, e.g., `.cat32()` when it's a
 /// `.str32()` already in the enum, it will convert it. Therefore, be mindful
 /// of performance when this occurs.
-#[repr(C, align(64))]
+#[repr(C, u8, align(64))]
 #[derive(PartialEq, Clone, Debug, Default)]
 pub enum TextArray {
-    String32(Arc<StringArray<u32>>),
+    String32(Arc<StringArray<u32>>) = 1,
     #[cfg(feature = "large_string")]
-    String64(Arc<StringArray<u64>>),
+    String64(Arc<StringArray<u64>>) = 2,
     #[cfg(feature = "default_categorical_8")]
-    Categorical8(Arc<CategoricalArray<u8>>),
+    Categorical8(Arc<CategoricalArray<u8>>) = 3,
     #[cfg(feature = "extended_categorical")]
-    Categorical16(Arc<CategoricalArray<u16>>),
-    Categorical32(Arc<CategoricalArray<u32>>),
+    Categorical16(Arc<CategoricalArray<u16>>) = 4,
+    Categorical32(Arc<CategoricalArray<u32>>) = 5,
     #[cfg(feature = "extended_categorical")]
-    Categorical64(Arc<CategoricalArray<u64>>),
+    Categorical64(Arc<CategoricalArray<u64>>) = 6,
     #[default]
-    Null, // Default Marker for mem::take
+    Null = 0, // Default Marker for mem::take
 }
 
 impl TextArray {
@@ -739,3 +739,42 @@ impl Concatenate for TextArray {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[cfg(feature = "default_categorical_8")]
+    use crate::arr_cat8;
+    #[cfg(feature = "large_string")]
+    use crate::arr_str64;
+    use crate::{arr_cat32, arr_str32};
+    #[cfg(feature = "extended_categorical")]
+    use crate::{arr_cat16, arr_cat64};
+    use std::ptr::from_ref;
+
+    #[test]
+    fn test_text_array_variant_numbers() {
+        fn number(array: &TextArray) -> u8 {
+            // SAFETY: `repr(C, u8)` stores the variant number as a `u8` at offset zero.
+            unsafe { from_ref(array).cast::<u8>().read() }
+        }
+
+        assert_eq!(number(&TextArray::Null), 0);
+        assert_eq!(number(&arr_str32!["a", "b"].str()), 1);
+        #[cfg(feature = "large_string")]
+        assert_eq!(number(&arr_str64!["a", "b"].str()), 2);
+        #[cfg(feature = "default_categorical_8")]
+        assert_eq!(number(&arr_cat8!["a", "b"].str()), 3);
+        #[cfg(feature = "extended_categorical")]
+        {
+            assert_eq!(number(&arr_cat16!["a", "b"].str()), 4);
+            assert_eq!(number(&arr_cat64!["a", "b"].str()), 6);
+        }
+        assert_eq!(number(&arr_cat32!["a", "b"].str()), 5);
+        assert_eq!(number(&TextArray::default()), 0);
+    }
+
+    #[test]
+    fn test_text_array_size_and_alignment() {
+        assert_eq!((size_of::<TextArray>(), align_of::<TextArray>()), (64, 64));
+    }
+}

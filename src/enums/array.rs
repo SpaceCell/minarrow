@@ -119,16 +119,16 @@ use crate::{
 /// let wrapped: NumericArray = NumericArray::Int64(std::sync::Arc::new(int));
 /// let array = Array::NumericArray(wrapped);
 /// ```
-#[repr(C, align(64))]
+#[repr(C, u8, align(64))]
 #[derive(PartialEq, Clone, Debug, Default)]
 pub enum Array {
-    NumericArray(NumericArray),
-    TextArray(TextArray),
+    NumericArray(NumericArray) = 1,
+    TextArray(TextArray) = 2,
     #[cfg(feature = "datetime")]
-    TemporalArray(TemporalArray),
-    BooleanArray(Arc<BooleanArray<()>>),
+    TemporalArray(TemporalArray) = 3,
+    BooleanArray(Arc<BooleanArray<()>>) = 4,
     #[default]
-    Null, // Default Marker for mem::take
+    Null = 0, // Default Marker for mem::take
 }
 
 impl Array {
@@ -2854,20 +2854,20 @@ impl Array {
                 #[cfg(feature = "decimal")]
                 NumericArray::Decimal64(a) => Some(Scalar::Decimal64(a.data[idx], a.precision, a.scale)),
                 #[cfg(feature = "decimal")]
-                NumericArray::Decimal128(a) => Some(Scalar::Decimal128(a.data[idx], a.precision, a.scale)),
+                NumericArray::Decimal128(a) => Some(Scalar::Decimal128(Box::new(a.data[idx]), a.precision, a.scale)),
                 NumericArray::Null => Some(Scalar::Null),
             },
             Array::TextArray(text) => match text {
-                TextArray::String32(a) => Some(Scalar::String32(a.get_str(idx)?.to_owned())),
+                TextArray::String32(a) => Some(Scalar::String32(a.get_str(idx)?.into())),
                 #[cfg(feature = "large_string")]
-                TextArray::String64(a) => Some(Scalar::String64(a.get_str(idx)?.to_owned())),
-                TextArray::Categorical32(a) => Some(Scalar::String32(a.get_str(idx)?.to_owned())),
+                TextArray::String64(a) => Some(Scalar::String64(a.get_str(idx)?.into())),
+                TextArray::Categorical32(a) => Some(Scalar::String32(a.get_str(idx)?.into())),
                 #[cfg(feature = "default_categorical_8")]
-                TextArray::Categorical8(a) => Some(Scalar::String32(a.get_str(idx)?.to_owned())),
+                TextArray::Categorical8(a) => Some(Scalar::String32(a.get_str(idx)?.into())),
                 #[cfg(feature = "extended_categorical")]
-                TextArray::Categorical16(a) => Some(Scalar::String32(a.get_str(idx)?.to_owned())),
+                TextArray::Categorical16(a) => Some(Scalar::String32(a.get_str(idx)?.into())),
                 #[cfg(feature = "extended_categorical")]
-                TextArray::Categorical64(a) => Some(Scalar::String32(a.get_str(idx)?.to_owned())),
+                TextArray::Categorical64(a) => Some(Scalar::String32(a.get_str(idx)?.into())),
                 TextArray::Null => Some(Scalar::Null),
             },
             Array::BooleanArray(a) => Some(Scalar::Boolean(a.get(idx)?)),
@@ -3368,9 +3368,9 @@ impl Array {
                 let strs: Vec<String> = scalars
                     .iter()
                     .map(|s| match s {
-                        Scalar::String32(v) => v.clone(),
+                        Scalar::String32(v) => v.as_str().to_string(),
                         #[cfg(feature = "large_string")]
-                        Scalar::String64(v) => v.clone(),
+                        Scalar::String64(v) => v.as_str().to_string(),
                         Scalar::Null => String::new(),
                         _ => String::new(),
                     })
@@ -3394,7 +3394,7 @@ impl Array {
                 let strs: Vec<String> = scalars
                     .iter()
                     .map(|s| match s {
-                        Scalar::String64(v) | Scalar::String32(v) => v.clone(),
+                        Scalar::String64(v) | Scalar::String32(v) => v.as_str().to_string(),
                         Scalar::Null => String::new(),
                         _ => String::new(),
                     })
@@ -3599,7 +3599,7 @@ impl Array {
                 let mut mask = Bitmask::new_set_all(scalars.len(), true);
                 for (i, s) in scalars.iter().enumerate() {
                     match s {
-                        Scalar::Decimal128(v, _, _) => data.push(*v),
+                        Scalar::Decimal128(v, _, _) => data.push(**v),
                         Scalar::Null => {
                             data.push(0);
                             mask.set(i, false);
@@ -6032,6 +6032,7 @@ mod tests {
     use crate::structs::variants::integer::IntegerArray;
     use crate::structs::variants::string::StringArray;
     use crate::traits::masked_array::MaskedArray;
+    use std::ptr::from_ref;
 
     #[test]
     fn test_array_len_and_null() {
@@ -6047,6 +6048,27 @@ mod tests {
             a_mut.push(42);
         }
         assert_eq!(arr.len(), 2);
+    }
+
+    #[test]
+    fn test_array_variant_numbers() {
+        fn number(array: &Array) -> u8 {
+            // SAFETY: `repr(C, u8)` stores the variant number as a `u8` at offset zero.
+            unsafe { from_ref(array).cast::<u8>().read() }
+        }
+
+        assert_eq!(number(&Array::Null), 0);
+        assert_eq!(number(&arr_i32![1, 2]), 1);
+        assert_eq!(number(&arr_str32!["a", "b"]), 2);
+        #[cfg(feature = "datetime")]
+        assert_eq!(number(&arr_dt32![Dt::Date32; 1, 2]), 3);
+        assert_eq!(number(&arr_bool![true, false]), 4);
+        assert_eq!(number(&Array::default()), 0);
+    }
+
+    #[test]
+    fn test_array_size_and_alignment() {
+        assert_eq!((size_of::<Array>(), align_of::<Array>()), (128, 64));
     }
 
     #[test]
@@ -7901,7 +7923,7 @@ mod arr_macro_extensions_tests {
         #[cfg(feature = "scalar_type")]
         #[test]
         fn scalar_decimal_zero_scale() {
-            let s = crate::Scalar::Decimal128(42, 38, 0);
+            let s = crate::Scalar::Decimal128(Box::new(42), 38, 0);
             assert_eq!(format!("{}", s), "42");
         }
 
@@ -8227,7 +8249,7 @@ mod scatter_tests {
         // Same storage width and unit, with a different variant or timezone.
         for dtype in [
             Dt::Time64(TimeUnit::Microseconds),
-            Dt::Timestamp(TimeUnit::Microseconds, Some("UTC".to_string())),
+            Dt::Timestamp(TimeUnit::Microseconds, Some("UTC".into())),
         ] {
             let src = Array::from_datetime_i64(DatetimeArray::<i64>::from_slice(&[9], dtype));
             assert!(dst.scatter_indices(&[0], &src.view(0, 1), &[0]).is_err());
