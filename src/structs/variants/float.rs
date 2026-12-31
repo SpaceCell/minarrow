@@ -115,7 +115,7 @@ pub struct FloatArray<T> {
     pub null_mask: Option<Bitmask>,
 }
 
-// Confirm at compile time that the array occupies two 64-byte cache lines.
+// Fail the build if the array exceeds two 64-byte cache lines.
 const _: () = assert!(size_of::<FloatArray<f64>>() == 128);
 const _: () = assert!(align_of::<FloatArray<f64>>() == 64);
 
