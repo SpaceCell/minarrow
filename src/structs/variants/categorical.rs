@@ -119,46 +119,25 @@ pub struct CategoricalArray<T: Integer> {
     pub null_mask: Option<Bitmask>,
 }
 
+// Confirm at compile time that the array occupies three 64-byte cache lines on
+// 64-bit platforms, or two with a shared dictionary.
+#[cfg(all(target_pointer_width = "64", not(feature = "shared_dict")))]
+const _: () = assert!(size_of::<CategoricalArray<u32>>() == 192);
+#[cfg(feature = "shared_dict")]
+const _: () = assert!(size_of::<CategoricalArray<u32>>() == 128);
+const _: () = assert!(align_of::<CategoricalArray<u32>>() == 64);
+
 impl<T: Integer> CategoricalArray<T> {
     /// Constructs a new CategoricalArray
+    ///
+    /// Panics on invalid input. Use [`try_new`](Self::try_new) for the fallible form.
     #[inline]
     pub fn new(
         data: impl Into<Buffer<T>>,
         unique_values: Vec64<String>,
         null_mask: Option<Bitmask>,
     ) -> Self {
-        let data: Buffer<T> = data.into();
-
-        validate_null_mask_len(data.len(), &null_mask);
-        // Per the Arrow spec, values at null positions are unspecified, so we
-        // skip them here. Pandas, for instance, writes a sentinel (-1, which
-        // wraps to 255 for u8 indices) into null slots when exporting a
-        // Categorical over the C Data Interface.
-        for (i, code) in data.iter().enumerate() {
-            let is_valid = null_mask.as_ref().map_or(true, |m| m.get(i));
-            if !is_valid {
-                continue;
-            }
-            let idx = code
-                .to_usize()
-                .unwrap_or_else(|| panic!("Failed to convert code to usize at position {}", i));
-            assert!(
-                idx < unique_values.len(),
-                "Index {} out of bounds for unique_values (len = {}) at position {}",
-                idx,
-                unique_values.len(),
-                i
-            );
-        }
-
-        Self {
-            data,
-            #[cfg(not(feature = "shared_dict"))]
-            unique_values,
-            #[cfg(feature = "shared_dict")]
-            dictionary: Dictionary::from(unique_values),
-            null_mask,
-        }
+        Self::try_new(data, unique_values, null_mask).unwrap_or_else(|error| panic!("{error}"))
     }
 
     /// Constructs a CategoricalArray, returning an error on invalid input.
@@ -173,23 +152,45 @@ impl<T: Integer> CategoricalArray<T> {
         unique_values: Vec64<String>,
         null_mask: Option<Bitmask>,
     ) -> Result<Self, MinarrowError> {
-        let data: Buffer<T> = data.into();
+        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
+        let mut data: Buffer<T> = data.into();
         try_validate_null_mask_len(data.len(), &null_mask)?;
-        for (i, code) in data.iter().enumerate() {
-            let is_valid = null_mask.as_ref().map_or(true, |m| m.get(i));
-            if is_valid && !code.to_usize().is_some_and(|idx| idx < unique_values.len()) {
-                return Err(MinarrowError::IndexError(format!(
-                    "code {code:?} at position {i} is out of bounds for {} unique values",
-                    unique_values.len()
-                )));
+        // Per the Arrow spec, values at null positions are unspecified, so we
+        // skip them here. Pandas, for instance, writes a sentinel (-1, which
+        // wraps to 255 for u8 indices) into null slots when exporting a
+        // Categorical over the C Data Interface.
+        let n_values = unique_values.len();
+        let out_of_bounds = |code: &T| !code.to_usize().is_some_and(|idx| idx < n_values);
+        let invalid = match &null_mask {
+            Some(mask) => {
+                data.iter().enumerate().position(|(i, code)| out_of_bounds(code) && mask.get(i))
             }
+            None => data.iter().position(out_of_bounds),
+        };
+        if let Some(i) = invalid {
+            return Err(MinarrowError::IndexError(format!(
+                "code {:?} at position {i} is out of bounds for {n_values} unique values",
+                data[i]
+            )));
         }
 
         #[cfg(feature = "shared_dict")]
         let dictionary = Dictionary::default();
         #[cfg(feature = "shared_dict")]
-        for value in &unique_values {
-            dictionary.add_cat(value)?;
+        {
+            let mut codes = Vec64::with_capacity(unique_values.len());
+            for value in &unique_values {
+                codes.push(dictionary.add_cat(value)?);
+            }
+            // The dictionary only stores repeated values once, therefore the values after it
+            // have new codes.
+            if dictionary.len() < unique_values.len() {
+                for code in data.as_mut_slice() {
+                    if let Some(&new_code) = codes.get(Integer::to_usize(*code)) {
+                        *code = new_code;
+                    }
+                }
+            }
         }
         Ok(Self {
             data,
@@ -1881,7 +1882,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Index 255 out of bounds")]
+    #[should_panic(expected = "code 255 at position 2 is out of bounds for 2 unique values")]
     fn new_still_rejects_out_of_range_indices_at_valid_positions() {
         // Same shape as above, but the offending slot is marked valid -
         // construction must still fail loudly.
@@ -2463,6 +2464,31 @@ mod tests {
             Array::from_categorical32(arr),
             arr_cat32_opt![Some("a"), None::<&str>, Some("b")]
         );
+    }
+
+    #[test]
+    fn new_maps_repeated_values_to_one_code() {
+        let unique = vec64!["a", "b", "a", "c", "b"].iter().map(|v| v.to_string()).collect::<Vec64<_>>();
+        let codes = vec64![4u32, 3, 2, 1, 0, 9];
+        let mask = Some(bm(&[true, true, true, true, true, false]));
+        let expected = [Some("b"), Some("c"), Some("a"), Some("b"), Some("a"), None];
+
+        let shared = Buffer::from(codes.clone()).into_shared();
+        for data in [Buffer::from(codes.clone()), shared.clone()] {
+            let arr = CategoricalArray::new(data, unique.clone(), mask.clone());
+            let rows: Vec<_> = (0..arr.len()).map(|i| arr.get(i)).collect();
+            assert_eq!(rows, expected);
+        }
+        // Codes shared with other owners are unchanged
+        assert_eq!(shared, codes);
+    }
+
+    #[test]
+    fn new_shares_the_codes_when_no_value_is_repeated() {
+        let codes = Buffer::from(vec64![0u32, 1, 0]).into_shared();
+        let unique = vec64!["a".to_string(), "b".to_string()];
+        let arr = CategoricalArray::new(codes.clone(), unique, None);
+        assert_eq!(arr.data.as_ptr(), codes.as_ptr());
     }
 
     #[test]

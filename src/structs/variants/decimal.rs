@@ -97,18 +97,23 @@ use vec64::Vec64;
 /// assert_eq!(arr.precision, 10);
 /// assert_eq!(arr.scale, 2);
 /// ```
+#[repr(C, align(64))]
 #[derive(PartialEq, Clone, Debug)]
 pub struct DecimalArray<T> {
     /// Backing buffer of unscaled integer values (Arrow-compatible).
     pub data: Buffer<T>,
-    /// Optional null mask (bit-packed, 1=valid, 0=null).
-    pub null_mask: Option<Bitmask>,
     /// Total number of significant digits.
     pub precision: u8,
     /// Digits after the decimal point. Positive shifts the point left,
     /// negative appends trailing zeros.
     pub scale: i8,
+    /// Optional null mask (bit-packed, 1=valid, 0=null).
+    pub null_mask: Option<Bitmask>,
 }
+
+// Confirm at compile time that the array occupies two 64-byte cache lines.
+const _: () = assert!(size_of::<DecimalArray<i128>>() == 128);
+const _: () = assert!(align_of::<DecimalArray<i128>>() == 64);
 
 impl<T: Default> Default for DecimalArray<T> {
     fn default() -> Self {

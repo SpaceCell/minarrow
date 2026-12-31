@@ -314,7 +314,7 @@ pub fn concat_str_dict<T: Integer, U: Integer>(
             }
         }
 
-        offsets[i + 1] = T::from_usize(cur);
+        offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
     Ok(StringArray {
@@ -1397,7 +1397,7 @@ macro_rules! unary_str_transform {
                     data.extend_from_slice(t.as_bytes());
                     cur += t.len();
                 }
-                offsets[i + 1] = T::from_usize(cur);
+                offsets[i + 1] = T::try_from_usize(cur)?;
             }
 
             Ok(StringArray {
@@ -1863,7 +1863,7 @@ pub fn substring_str<T: Integer>(
             data.extend_from_slice(t.as_bytes());
             cur += t.len();
         }
-        offsets[i + 1] = T::from_usize(cur);
+        offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
     Ok(StringArray {
@@ -1993,7 +1993,7 @@ pub fn replace_str<T: Integer>(
             data.extend_from_slice(t.as_bytes());
             cur += t.len();
         }
-        offsets[i + 1] = T::from_usize(cur);
+        offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
     Ok(StringArray {
@@ -2120,7 +2120,7 @@ pub fn repeat_str<T: Integer>(
             }
             cur += bytes.len() * n;
         }
-        offsets[i + 1] = T::from_usize(cur);
+        offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
     Ok(StringArray {
@@ -2262,7 +2262,7 @@ pub fn pad_str<T: Integer>(
                 cur += s.len() + padding * pad_bytes;
             }
         }
-        offsets[i + 1] = T::from_usize(cur);
+        offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
     Ok(StringArray {
@@ -2468,7 +2468,7 @@ pub fn regex_replace_str<T: Integer>(
             data.extend_from_slice(t.as_bytes());
             cur += t.len();
         }
-        offsets[i + 1] = T::from_usize(cur);
+        offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
     Ok(StringArray {
@@ -2622,7 +2622,7 @@ pub fn cross_tabulate(
             // Rebuild flat buffer with wider stride
             let mut new_counts = Vec64::<u64>::with_capacity(nrows * n_cols_seen);
             new_counts.resize(nrows * n_cols_seen, 0);
-            for r in 0..nrows.min(ri + 1) {
+            for r in 0..nrows {
                 for c in 0..old_cols {
                     if r * old_cols + c < counts.len() {
                         new_counts[r * n_cols_seen + c] = counts[r * old_cols + c];
@@ -4036,5 +4036,103 @@ mod tests {
         let a = dict_array::<u64>(&["skip", "203", "x", "a2034"]);
         let out = contains_dict((&a, 1, 3), "203", false).unwrap();
         assert_eq!(bools(&out), vec![true, false, true]);
+    }
+
+    // --- Cross tabulation
+
+    #[cfg(feature = "views")]
+    #[test]
+    fn test_cross_tabulate_new_column_on_an_earlier_row() {
+        // "q" first appears on row "a", after "b" already has a count
+        let x = TextArrayV::from(arr_str32!["a", "b", "a"]);
+        let y = TextArrayV::from(arr_str32!["p", "p", "q"]);
+        let (counts, rows, cols, total) = cross_tabulate(&x, &y).unwrap();
+        assert_eq!(rows, vec64!["a".to_string(), "b".to_string()]);
+        assert_eq!(cols, vec64!["p".to_string(), "q".to_string()]);
+        assert_eq!(counts, vec64![vec64![1u64, 1], vec64![1u64, 0]]);
+        assert_eq!(total, 3);
+    }
+
+    #[cfg(feature = "views")]
+    #[test]
+    fn test_cross_tabulate_matches_counted_pairs() {
+        // Every sequence of four pairs, including nulls, read from a window that starts at row 1
+        let values = [None, Some("a"), Some("b"), Some("c")];
+        for sequence in 0..16usize.pow(4) {
+            let pairs: Vec<_> = (0..4)
+                .map(|i| sequence >> (4 * i) & 15)
+                .map(|pair| (values[pair & 3], values[pair >> 2]))
+                .collect();
+            let column = |rows: Vec64<Option<&str>>| {
+                TextArrayV::from(arr_str32_opt!(rows)).slice(1, 4)
+            };
+            let skipped = std::iter::once(Some("skipped"));
+            let x = column(skipped.clone().chain(pairs.iter().map(|p| p.0)).collect());
+            let y = column(skipped.chain(pairs.iter().map(|p| p.1)).collect());
+
+            let Ok((counts, rows, cols, total)) = cross_tabulate(&x, &y) else {
+                assert!(pairs.iter().all(|(x, y)| x.is_none() || y.is_none()));
+                continue;
+            };
+            for (r, row) in rows.iter().enumerate() {
+                for (c, col) in cols.iter().enumerate() {
+                    let pair = (Some(row.as_str()), Some(col.as_str()));
+                    let expected = pairs.iter().filter(|p| **p == pair).count() as u64;
+                    assert_eq!(counts[r][c], expected, "{pairs:?}, row {row}, column {col}");
+                }
+            }
+            assert_eq!(counts.iter().flatten().sum::<u64>(), total as u64);
+        }
+    }
+
+    #[cfg(feature = "views")]
+    #[test]
+    fn test_cross_tabulate_categorical_and_string_columns() {
+        // Empty strings are counted as a category, and the row with a null is skipped
+        let x = TextArrayV::from(arr_cat32_opt!(Some("a"), Some(""), None::<&str>, Some("a"), Some("")));
+        let y = TextArrayV::from(arr_str32!["p", "p", "p", "", "p"]);
+        let (counts, rows, cols, total) = cross_tabulate(&x, &y).unwrap();
+        assert_eq!(rows, vec64!["a".to_string(), "".to_string()]);
+        assert_eq!(cols, vec64!["p".to_string(), "".to_string()]);
+        assert_eq!(counts, vec64![vec64![1u64, 1], vec64![2u64, 0]]);
+        assert_eq!(total, 4);
+    }
+
+    #[cfg(feature = "views")]
+    #[test]
+    fn test_cross_tabulate_many_categories() {
+        // New values of `x` and `y` appear throughout the first 1,500 rows
+        let labels: Vec<String> = (0..50).map(|i| format!("label {i}")).collect();
+        let x: Vec64<&str> = (0..2000).map(|i| labels[i * 7 % (i / 30 + 1) % 50].as_str()).collect();
+        let y: Vec64<&str> = (0..2000).map(|i| labels[i * 3 % (i / 30 + 1) % 50].as_str()).collect();
+        let (counts, rows, cols, total) =
+            cross_tabulate(&arr_cat32!(x.clone()).into(), &arr_cat32!(y.clone()).into()).unwrap();
+        assert_eq!((rows.len(), cols.len(), total), (50, 50, 2000));
+        for (r, row) in rows.iter().enumerate() {
+            for (c, col) in cols.iter().enumerate() {
+                let pairs = x.iter().zip(&y).filter(|(x, y)| *x == row && *y == col);
+                assert_eq!(counts[r][c], pairs.count() as u64, "row {row}, column {col}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_text_over_the_offset_limit_returns_an_error() {
+        // `i8` offsets reach their limit at 127 bytes, therefore the strings can be short
+        let text = "x".repeat(64);
+        let s = str_array::<i8>(&[&text]);
+        let d = dict_array::<u32>(&[&text]);
+        let overflow = |result| matches!(result, Err(KernelError::Overflow(_)));
+        assert!(overflow(concat_str_dict((&s, 0, 1), (&d, 0, 1))));
+        assert!(overflow(repeat_str((&s, 0, 1), 2)));
+        assert!(overflow(replace_str((&s, 0, 1), "x", "xy")));
+    }
+
+    #[cfg(feature = "views")]
+    #[test]
+    fn test_cross_tabulate_rejects_columns_of_different_lengths() {
+        let x = TextArrayV::from(arr_str32!["a", "b", "a"]);
+        let y = TextArrayV::from(arr_str32!["p", "q"]);
+        assert!(matches!(cross_tabulate(&x, &y), Err(KernelError::LengthMismatch(_))));
     }
 }

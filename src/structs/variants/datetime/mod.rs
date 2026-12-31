@@ -156,6 +156,10 @@ pub struct DatetimeArray<T> {
     pub dtype: Dt,
 }
 
+// Confirm at compile time that the array occupies three 64-byte cache lines.
+const _: () = assert!(size_of::<DatetimeArray<i64>>() == 192);
+const _: () = assert!(align_of::<DatetimeArray<i64>>() == 64);
+
 impl<T: Integer> DatetimeArray<T> {
     /// Constructs a new array from a buffer, an optional null mask and its temporal type.
     ///

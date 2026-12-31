@@ -18,7 +18,7 @@
 #[cfg(all(feature = "c_ffi_tests", test))]
 mod arrow_c_integration {
     use std::ffi::CString;
-    use std::os::raw::{c_char, c_int};
+    use std::os::raw::{c_char, c_int, c_void};
     use std::sync::Arc;
 
     #[cfg(feature = "datetime")]
@@ -26,8 +26,14 @@ mod arrow_c_integration {
     use minarrow::ffi::arrow_c_ffi::{ArrowArray, ArrowSchema, export_to_c};
     use minarrow::ffi::schema::Schema;
     use minarrow::{
-        Array, ArrowType, BooleanArray, Field, FloatArray, IntegerArray, MaskedArray, StringArray,
-        TextArray,
+        Array, ArrowType, Bitmask, BitmaskV, BooleanArray, Field, FloatArray, IntegerArray,
+        MaskedArray, StringArray, TextArray,
+    };
+    #[cfg(all(feature = "views", feature = "datetime"))]
+    use minarrow::{TemporalArrayV, arr_dt64_opt};
+    #[cfg(feature = "views")]
+    use minarrow::{
+        ArrayV, BooleanArrayV, NumericArrayV, TextArrayV, arr_bool_opt, arr_i32_opt, arr_str32_opt,
     };
 
     // ---- C inspectors ----------------------------------------------------
@@ -48,6 +54,19 @@ mod arrow_c_integration {
             schema: *const ArrowSchema,
             expected_name: *const c_char,
             expected_format: *const c_char,
+        ) -> c_int;
+        fn c_view_check_window(
+            view: *const c_void,
+            array_size: usize,
+            offset: usize,
+            len: usize,
+            null_count: isize,
+        ) -> c_int;
+        fn c_view_check_bitmask(
+            view: *const c_void,
+            bitmask: *const c_void,
+            offset: usize,
+            len: usize,
         ) -> c_int;
     }
 
@@ -81,7 +100,7 @@ mod arrow_c_integration {
         ($arr_enum:expr, $arrow_ty:expr, $nullable:expr, $checker:path) => {{
             let name = "x";
             let schema = schema_for(name, $arrow_ty.clone(), $nullable);
-            let (arrow_ptr, schema_ptr) = export_to_c(Arc::new($arr_enum), schema);
+            let (arrow_ptr, schema_ptr) = export_to_c(Arc::new($arr_enum), schema).unwrap();
 
             let ok = unsafe { $checker(arrow_ptr) };
             assert_eq!(ok, 1, "C inspector failed for {:?}", $arrow_ty);
@@ -218,5 +237,51 @@ mod arrow_c_integration {
             false,
             c_arrow_check_dict32
         );
+    }
+
+    /// Checks that C reads a view correctly before and after its null count is cached.
+    #[cfg(feature = "views")]
+    macro_rules! check_view_window {
+        ($view:ident, $array:expr) => {{
+            let array = $array;
+            let array_size = size_of_val(&array);
+            let view = $view::new(array, 1, 3);
+            let ptr = (&raw const view).cast();
+            // Uncounted views read as -1
+            assert_eq!(unsafe { c_view_check_window(ptr, array_size, 1, 3, -1) }, 1);
+            assert_eq!(view.null_count(), 1);
+            assert_eq!(unsafe { c_view_check_window(ptr, array_size, 1, 3, 1) }, 1);
+        }};
+    }
+
+    #[cfg(feature = "views")]
+    #[test]
+    fn c_reads_array_views() {
+        let ints = arr_i32_opt![Some(1), None::<i32>, Some(3), Some(4)];
+        check_view_window!(NumericArrayV, ints.num());
+        check_view_window!(ArrayV, ints);
+        check_view_window!(
+            TextArrayV,
+            arr_str32_opt![Some("a"), None::<&str>, Some("c"), Some("d")].str()
+        );
+        check_view_window!(
+            BooleanArrayV,
+            arr_bool_opt![Some(true), None::<bool>, Some(false), Some(true)].bool()
+        );
+        #[cfg(feature = "datetime")]
+        check_view_window!(
+            TemporalArrayV,
+            arr_dt64_opt![Dt::Date64; Some(1), None::<i64>, Some(3), Some(4)].dt()
+        );
+    }
+
+    #[test]
+    fn c_reads_bitmask_views() {
+        let mask = Bitmask::from_bools(&[true, false, true, true]);
+        let view = BitmaskV::new(&mask, 1, 3);
+        let read = unsafe {
+            c_view_check_bitmask((&raw const view).cast(), (&raw const mask).cast(), 1, 3)
+        };
+        assert_eq!(read, 1);
     }
 }

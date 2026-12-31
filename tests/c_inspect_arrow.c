@@ -170,3 +170,36 @@ int c_arrow_check_schema(const ArrowSchema* schema, const char* expected_name, c
         return 0;
     return 1;
 }
+
+/* --------------------------------------------------------
+    Array views
+    -------------------------------------------------------- */
+
+// The fields that follow the array in ArrayV, NumericArrayV, TextArrayV,
+// TemporalArrayV and BooleanArrayV.
+typedef struct ViewWindow {
+    size_t   offset;
+    size_t   len;
+    intptr_t null_count;   /* -1 means not counted yet, as in Arrow */
+} ViewWindow;
+
+// Checks the window and null count of an array view. array_size is the size of its array field.
+// Returns 1 if every field matches the expected value, 0 otherwise.
+int c_view_check_window(const void* view, size_t array_size, size_t offset, size_t len, intptr_t null_count)
+{
+    if (!view) return 0;
+    const ViewWindow* window = (const ViewWindow*)((const char*)view + array_size);
+    return window->offset == offset && window->len == len && window->null_count == null_count;
+}
+
+typedef struct BitmaskV {
+    const void* bitmask;
+    size_t      offset;
+    size_t      len;
+} BitmaskV;
+
+// Returns 1 if the view points to the given bitmask with the expected window, 0 otherwise.
+int c_view_check_bitmask(const BitmaskV* view, const void* bitmask, size_t offset, size_t len)
+{
+    return view && view->bitmask == bitmask && view->offset == offset && view->len == len;
+}

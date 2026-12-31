@@ -19,11 +19,13 @@
 use std::sync::Arc;
 
 use arrow::array::{
-    Array, ArrayData, ArrayRef, Date32Array, Date64Array, DurationMicrosecondArray,
+    Array, ArrayData, ArrayRef, Date32Array, Date64Array, DictionaryArray, DurationMicrosecondArray,
     DurationMillisecondArray, DurationNanosecondArray, DurationSecondArray, Int32Array, Int64Array,
-    StringArray, StringViewArray, Time32SecondArray, TimestampNanosecondArray, UInt32Array,
+    LargeStringArray, StringArray, StringViewArray, Time32SecondArray, TimestampNanosecondArray,
+    UInt32Array,
 };
-use arrow::datatypes::{DataType as ADataType, TimeUnit as ATimeUnit};
+use arrow::buffer::Buffer;
+use arrow::datatypes::{DataType as ADataType, TimeUnit as ATimeUnit, UInt32Type};
 use arrow::ffi::{FFI_ArrowArray, FFI_ArrowSchema, to_ffi};
 use arrow::record_batch::RecordBatch;
 
@@ -490,12 +492,80 @@ fn rt_arrow_string64() {
 }
 
 #[test]
+fn string32_over_the_arrow_offset_limit_returns_an_error() {
+    let strings = minarrow::StringArray::<u32> {
+        offsets: minarrow::vec64![0u32, i32::MAX as u32 + 1].into(),
+        data: minarrow::vec64![].into(),
+        null_mask: None,
+    };
+    let error = MArray::from_string32(strings).try_to_apache_arrow("t").unwrap_err();
+    assert!(error.to_string().contains("use LargeString"));
+}
+
+#[test]
 fn rt_arrow_categorical32() {
     let arr = std::sync::Arc::new(minarrow::CategoricalArray::<u32>::from_slices(
         &[0u32, 1, 2, 0, 1],
         &["red".to_string(), "green".to_string(), "blue".to_string()],
     ));
     round_trip_array(MArray::TextArray(TextArray::Categorical32(arr)), "cat32");
+}
+
+#[test]
+fn categorical_import_with_null_dictionary_values() {
+    let values: ArrayRef = Arc::new(StringArray::from(vec![Some("a"), None, Some("b"), Some("c")]));
+    for codes in [
+        vec![Some(0), Some(1), Some(2), Some(3), Some(3), Some(2), Some(1), Some(0), Some(3), Some(1)],
+        vec![Some(3), None, Some(1), Some(2), None, Some(0), Some(1), None, Some(2), Some(3)],
+    ] {
+        let source = DictionaryArray::<UInt32Type>::new(UInt32Array::from(codes.clone()), values.clone());
+        for (offset, len) in [(0, 10), (3, 6), (9, 1), (4, 0)] {
+            let sliced: ArrayRef = Arc::new(source.slice(offset, len));
+            let imported = MArray::from_apache_arrow(&sliced);
+            assert_eq!(imported.len(), len);
+            for row in 0..len {
+                let expected = [Some("a"), None, Some("b"), Some("c")];
+                let expected = codes[offset + row].and_then(|code: u32| expected[code as usize]);
+                assert_eq!(imported.get_str(row), expected, "{codes:?} row {row} of {offset}");
+            }
+        }
+    }
+}
+
+#[cfg(feature = "large_string")]
+#[test]
+fn categorical_import_with_null_large_string_dictionary_values() {
+    let values = LargeStringArray::from(vec![Some("a"), None, Some("b")]);
+    let codes = UInt32Array::from(vec![0, 1, 2, 1]);
+    let source: ArrayRef = Arc::new(DictionaryArray::<UInt32Type>::new(codes, Arc::new(values)));
+    let imported = MArray::from_apache_arrow(&source);
+    let rows: Vec<_> = (0..4).map(|row| imported.get_str(row)).collect();
+    assert_eq!(rows, [Some("a"), None, Some("b"), None]);
+    assert_eq!(imported.null_count(), 2);
+}
+
+#[test]
+fn categorical_import_ignores_codes_under_null_rows() {
+    // Code 9 is out of range for the dictionary, and its row is null
+    let codes = UInt32Array::new(vec![0, 9, 1, 2].into(), Some(vec![true, false, true, true].into()));
+    let values = Arc::new(StringArray::from(vec![Some("a"), None, Some("b")]));
+    let source: ArrayRef = Arc::new(DictionaryArray::<UInt32Type>::new(codes, values));
+    let imported = MArray::from_apache_arrow(&source);
+    let rows: Vec<_> = (0..4).map(|row| imported.get_str(row)).collect();
+    assert_eq!(rows, [Some("a"), None, None, Some("b")]);
+}
+
+#[test]
+fn categorical_import_with_null_dictionary_values_shares_the_codes() {
+    // `from_slice_ref` allocates on a 64-byte boundary, which Minarrow requires to share memory
+    let codes = UInt32Array::new(Buffer::from_slice_ref([0u32, 1, 2, 1]).into(), None);
+    let values = Arc::new(StringArray::from(vec![Some("a"), None, Some("b")]));
+    let source: ArrayRef = Arc::new(DictionaryArray::<UInt32Type>::new(codes.clone(), values));
+    let MArray::TextArray(TextArray::Categorical32(imported)) = MArray::from_apache_arrow(&source) else {
+        panic!("expected a Categorical32 array");
+    };
+    assert_eq!(imported.data.as_ptr(), codes.values().as_ptr());
+    assert_eq!(imported.data.as_slice(), [0, 1, 2, 1]);
 }
 
 // ----- Datetime logical types (via FieldArray) -----
@@ -1271,7 +1341,7 @@ fn utf8_view_import_reads_nulls_from_offset() {
 /// arrow-rs reads from the schema.
 fn exported_flags(array: MArray, dtype: ArrowType, nullable: bool) -> (bool, bool) {
     let schema = Schema::from(vec![Field::new("x", dtype, nullable, None)]);
-    let (arr, sch) = export_to_c(Arc::new(array), schema);
+    let (arr, sch) = export_to_c(Arc::new(array), schema).unwrap();
     // SAFETY: the arrow-rs and Minarrow structs have the same C layout, and
     // both pointers are owned boxes from the export.
     let (_arr, sch) = unsafe {
@@ -1321,7 +1391,7 @@ fn table_view_export_sets_nullable_flag_on_columns() {
         fa_str32_opt!("c", Some("x"), None::<&str>, Some("z")),
         fa_str32!("d", "x", "y", "z"),
     );
-    let (arr, sch) = export_table_view_to_c(&TableV::from_table(table, 1, 2), None);
+    let (arr, sch) = export_table_view_to_c(&TableV::from_table(table, 1, 2), None).unwrap();
     // SAFETY: the arrow-rs and Minarrow structs have the same C layout, and
     // both pointers are owned boxes from the export.
     let (_arr, sch) = unsafe {
@@ -1332,4 +1402,117 @@ fn table_view_export_sets_nullable_flag_on_columns() {
     };
     let flags: Vec<_> = sch.children().map(|c| (c.nullable(), c.dictionary_ordered())).collect();
     assert_eq!(flags, [(true, false), (false, false), (true, false), (false, false)]);
+}
+
+// ----- splitting shared arrays -----
+
+#[cfg(feature = "chunked")]
+mod split_shared {
+    use super::*;
+    use minarrow::{
+        RechunkStrategy, SuperArray, SuperTable, Vec64, arr_bool_opt, arr_cat32_opt, arr_f64_opt,
+        arr_i32_opt, tbl,
+    };
+
+    /// Sixteen rows of each type, first without nulls and then with a null every third row.
+    fn sixteen_rows() -> Vec<MArray> {
+        let mut arrays = vec![];
+        for nulls in [false, true] {
+            let rows = (0..16usize).map(|i| (!nulls || i % 3 != 0).then_some(i));
+            let words = rows.clone().map(|row| row.map(|i| ["a", "bcd", "", "ef"][i % 4]));
+            arrays.extend([
+                arr_i32_opt!(rows.clone().map(|row| row.map(|i| i as i32)).collect::<Vec64<_>>()),
+                arr_f64_opt!(rows.clone().map(|row| row.map(|i| i as f64)).collect::<Vec64<_>>()),
+                arr_bool_opt!(rows.clone().map(|row| row.map(|i| i % 4 < 2)).collect::<Vec64<_>>()),
+                arr_str32_opt!(words.clone().collect::<Vec64<_>>()),
+                arr_cat32_opt!(words.collect::<Vec64<_>>()),
+                #[cfg(feature = "datetime")]
+                arr_dt64_opt!(
+                    Dt::Date64;
+                    rows.map(|row| row.map(|i| i as i64)).collect::<Vec64<_>>()
+                ),
+            ]);
+        }
+        arrays
+    }
+
+    /// Splits every array from Arrow, and after `into_shared`, at a byte boundary of the
+    /// null mask and part way through a byte. The chunks must have the rows of the array
+    /// in order, over the memory of the array, which must not change.
+    fn check_split(split: impl Fn(MArray, usize) -> Vec<MArray>) {
+        for array in sixteen_rows() {
+            let expected = array.slice_clone(0, 16);
+            let from_arrow = MArray::from_apache_arrow(&array.to_apache_arrow("x"));
+            for shared in [from_arrow, array.into_shared()] {
+                for at in [8, 5] {
+                    let (mut ptr, mut row) = (shared.data_ptr_and_byte_len().0, 0);
+                    for chunk in split(shared.clone(), at) {
+                        assert_eq!(chunk, expected.slice_clone(row, chunk.len()));
+                        row += chunk.len();
+                        // Boolean values are only shared from a 64-byte boundary
+                        if !matches!(chunk, MArray::BooleanArray(_)) {
+                            let (chunk_ptr, len, size) = chunk.data_ptr_and_byte_len();
+                            assert_eq!(chunk_ptr, ptr, "the values are not copied");
+                            ptr = ptr.wrapping_add(len * size);
+                        }
+                    }
+                    assert_eq!(row, 16);
+                    assert_eq!(shared, expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rechunk_shares_the_values() {
+        check_split(|array, at| {
+            let mut chunks = SuperArray::from_arrays(vec![array]);
+            chunks.rechunk(RechunkStrategy::Count(at)).unwrap();
+            assert_eq!(chunks.n_chunks(), 16usize.div_ceil(at));
+            chunks.into_chunks()
+        });
+    }
+
+    #[test]
+    fn rechunked_booleans_count_their_set_bits() {
+        use minarrow::arr_bool;
+        use minarrow::kernels::bitmask::popcount_bits;
+
+        // Row 520 is on a byte boundary of the values, but not on a 64-byte boundary
+        let array = arr_bool!((0..1024).map(|i| i % 3 == 0).collect::<Vec64<bool>>());
+        let from_arrow = MArray::from_apache_arrow(&array.to_apache_arrow("x"));
+        let mut chunks = SuperArray::from_arrays(vec![from_arrow]);
+        chunks.rechunk(RechunkStrategy::Count(520)).unwrap();
+
+        let values = chunks.into_chunks().remove(1).bool().data.clone();
+        assert_eq!(popcount_bits((&values, 0, 504)), (520..1024).filter(|i| i % 3 == 0).count());
+    }
+
+    #[test]
+    fn insert_rows_shares_the_values() {
+        check_split(|array, at| {
+            let other = array.slice_clone(0, 3);
+            let mut chunks = SuperArray::from_arrays(vec![array]);
+            chunks.insert_rows(at, other.clone()).unwrap();
+            let mut chunks = chunks.into_chunks();
+            assert_eq!(chunks.remove(1), other);
+            chunks
+        });
+    }
+
+    #[test]
+    fn table_split_and_rechunk_share_the_values() {
+        let column = |tables: SuperTable| -> Vec<MArray> {
+            tables.batches().iter().map(|table| table.cols[0].array.clone()).collect()
+        };
+        check_split(|array, at| {
+            column(tbl!("t", FieldArray::from_arr("x", array)).split(at).unwrap())
+        });
+        check_split(|array, at| {
+            let table = tbl!("t", FieldArray::from_arr("x", array));
+            let mut tables = SuperTable::from_batches(vec![Arc::new(table)], None);
+            tables.rechunk(RechunkStrategy::Count(at)).unwrap();
+            column(tables)
+        });
+    }
 }

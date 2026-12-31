@@ -888,6 +888,11 @@ macro_rules! impl_usize_conversions {
             #[inline] fn from_usize(v: usize) -> Self {
                 v.try_into().expect("overflow casting usize -> offset type")
             }
+            #[inline] fn try_from_usize(v: usize) -> Result<Self, KernelError> {
+                v.try_into().map_err(|_| {
+                    KernelError::Overflow(format!("{v} does not fit {}", stringify!($t)))
+                })
+            }
         }
     )*};
 }

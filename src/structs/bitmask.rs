@@ -74,6 +74,10 @@ pub struct Bitmask {
     len: usize,
 }
 
+// Confirm at compile time that the bitmask occupies one 64-byte cache line.
+const _: () = assert!(size_of::<Bitmask>() == 64);
+const _: () = assert!(align_of::<Bitmask>() == 64);
+
 impl Bitmask {
     /// Constructs a new, empty array.
     ///
@@ -616,8 +620,14 @@ impl Bitmask {
     /// For byte-aligned splits (at % 8 == 0), this uses an efficient buffer split.
     /// For non-byte-aligned splits, this creates a new buffer and repositions bits.
     ///
+    /// Shared bits are never written to. The bitmask kernels require masks to start on
+    /// a 64-byte boundary, therefore the halves only share the bits when the second half
+    /// starts on one, and are copied otherwise. A half that ends part way through a byte
+    /// is also copied, to clear its unused bits.
+    ///
     /// # Panics
-    /// Panics if called on a Shared buffer or if `at > self.len`.
+    /// Panics if `at > self.len`, or if the bits are a borrowed mutable window and
+    /// `at` is part way through a byte.
     pub fn split_off(&mut self, at: usize) -> Self {
         assert!(at <= self.len, "split_off index out of bounds");
 
@@ -630,7 +640,10 @@ impl Bitmask {
         let bit_offset = at % 8;
         let new_len = self.len - at;
 
-        if bit_offset == 0 {
+        // The bitmask kernels require masks to start on a 64-byte boundary, therefore shared
+        // bits are copied below when the second half would start off one.
+        let aligned = (self.bits.as_ptr() as usize + start_byte) % 64 == 0;
+        if bit_offset == 0 && (aligned || !self.bits.is_shared()) {
             // Byte-aligned - clean split using buffer split_off
             let after_bits = self.bits.split_off(start_byte);
             self.len = at;
@@ -644,7 +657,7 @@ impl Bitmask {
             return after;
         }
 
-        // Non-byte-aligned - need to shift bits into a new buffer
+        // Non-byte-aligned, or shared and off a 64-byte boundary - need to shift bits into a new buffer
         let after_bytes_needed = (new_len + 7) / 8;
         let mut after_buf = Vec64::with_capacity(after_bytes_needed);
         after_buf.resize(after_bytes_needed, 0);
@@ -1264,6 +1277,19 @@ mod tests {
         assert!(!whole.get(127));
         assert!(whole.get(1));
         assert!(whole.get(64 + 1));
+    }
+
+    #[test]
+    fn split_off_does_not_write_to_shared_bits() {
+        // The four bits after the end of the mask are set
+        let mask = Bitmask::new(Buffer::from_slice(&[0xFF; 2]).into_shared(), 12);
+        for at in [5, 8] {
+            let mut left = mask.clone();
+            let right = left.split_off(at);
+            assert_eq!(left, Bitmask::new_set_all(at, true));
+            assert_eq!(right, Bitmask::new_set_all(12 - at, true));
+            assert_eq!(mask.as_slice(), [0xFF; 2]);
+        }
     }
 
     #[test]
