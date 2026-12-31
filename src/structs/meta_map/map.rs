@@ -57,9 +57,7 @@ pub(super) const MIN_LEN: usize = node::MIN_LEN_AFTER_SPLIT;
 ///
 /// Ordered map of text keys to text values, for metadata on fields and tables.
 ///
-/// Equivalent to a `BTreeMap<String, String>`, with a memory layout that does not
-/// change between compiler versions. Metadata can therefore be shared with C, and with
-/// Rust code built by another compiler.
+/// Equivalent to a `BTreeMap<String, String>`, with a C-ABI compatible layout.
 ///
 /// ## Behaviour
 /// - Entries are ordered by the bytes of their keys, as they are for `String`.
@@ -93,7 +91,7 @@ pub struct MetaMap {
     length: usize,
 }
 
-// Compile-time checks for the size and field positions that C programs rely on.
+// Compile-time checks for the C-ABI compatible layout.
 const _: () = {
     assert!(size_of::<MetaMap>() == 3 * size_of::<usize>());
     assert!(align_of::<MetaMap>() == align_of::<usize>());

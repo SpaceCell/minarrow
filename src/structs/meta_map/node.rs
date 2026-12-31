@@ -158,7 +158,7 @@ impl InternalNode {
 /// is not a separate type and has no destructor.
 type BoxedNode = NonNull<LeafNode>;
 
-// Compile-time checks for the sizes and field positions that C programs rely on.
+// Compile-time checks for the C-ABI compatible layout.
 const _: () = {
     const PTR: usize = size_of::<usize>();
     const TEXT: usize = CAPACITY * size_of::<Utf8>();

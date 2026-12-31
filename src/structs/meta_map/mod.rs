@@ -12,10 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! # **MetaMap Module** - *Ordered metadata with a Fixed Layout*
+//! # **MetaMap Module** - *Ordered Metadata with a C-ABI Compatible Layout*
 //!
-//! Provides the `MetaMap` type for storing metadata in types that are shared across a
-//! C ABI boundary, where the layout of `BTreeMap<String, String>` is not guaranteed.
+//! Provides the `MetaMap` type, which stores metadata as ordered keys and values in a
+//! C-ABI compatible layout.
 //!
 //! `MetaMap` is the standard library's `BTreeMap`, lifted into Minarrow and limited to
 //! [`Utf8`](crate::Utf8) keys and values. The standard library can change its node
