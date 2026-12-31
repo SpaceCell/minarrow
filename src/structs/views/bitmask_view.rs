@@ -45,6 +45,7 @@
 //! - [`BitmaskVT`] - the tuple form returned by [`as_tuple`](BitmaskV::as_tuple).
 
 use std::fmt::{self, Debug, Display, Formatter};
+use std::mem::offset_of;
 use std::ops::Index;
 
 #[cfg(feature = "views")]
@@ -84,6 +85,7 @@ use crate::{Array, Bitmask, BitmaskVT, BooleanArray};
 /// assert!(view.get(2));
 /// ```
 #[derive(Clone, Copy, PartialEq)]
+#[repr(C)]
 pub struct BitmaskV<'a> {
     /// The **outer bitmask** that this view is derived from - we retain a reference to it.
     /// Importantly, this is the ***full bitmask*** - not the *view*, and thus should not be
@@ -94,6 +96,14 @@ pub struct BitmaskV<'a> {
     /// The bitmask length
     len: usize,
 }
+
+// Compile-time checks for the size and field positions that C programs rely on.
+const _: () = {
+    assert!(size_of::<BitmaskV<'static>>() == 3 * size_of::<usize>());
+    assert!(offset_of!(BitmaskV<'static>, bitmask) == 0);
+    assert!(offset_of!(BitmaskV<'static>, offset) == size_of::<usize>());
+    assert!(offset_of!(BitmaskV<'static>, len) == 2 * size_of::<usize>());
+};
 
 impl<'a> BitmaskV<'a> {
     /// Construct a view over `bitmask[offset..offset+len)`.

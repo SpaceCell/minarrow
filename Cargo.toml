@@ -416,3 +416,8 @@ required-features = ["chunked", "arena"]
 [[bench]]
 name = "contains"
 harness = false
+
+[[bench]]
+name = "array_views"
+harness = false
+required-features = ["views"]

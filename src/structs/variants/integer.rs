@@ -102,6 +102,7 @@ use vec64::Vec64;
 /// assert_eq!(arr.get(1), None);
 /// assert_eq!(arr.null_count(), 1);
 /// ```
+#[repr(C, align(64))]
 #[derive(PartialEq, Clone, Debug, Default)]
 pub struct IntegerArray<T> {
     /// Backing buffer for values (Arrow-compatible).
@@ -109,6 +110,10 @@ pub struct IntegerArray<T> {
     /// Optional null mask (bit-packed; 1=valid, 0=null).
     pub null_mask: Option<Bitmask>,
 }
+
+// Confirm at compile time that the array occupies two 64-byte cache lines.
+const _: () = assert!(size_of::<IntegerArray<i64>>() == 128);
+const _: () = assert!(align_of::<IntegerArray<i64>>() == 64);
 
 impl_numeric_array_constructors!(IntegerArray, Integer);
 impl_masked_array!(IntegerArray, Integer, Buffer<T>, T);
