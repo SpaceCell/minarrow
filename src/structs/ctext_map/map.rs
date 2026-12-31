@@ -142,8 +142,8 @@ impl CTextMap {
     /// If the map did have this key present, the value is updated, and the old
     /// value is returned.
     #[inline]
-    pub fn insert(&mut self, key: impl Into<Utf8>, value: impl Into<Utf8>) -> Option<String> {
-        self.insert_utf8(key.into(), value.into())
+    pub fn insert(&mut self, key: impl Into<String>, value: impl Into<String>) -> Option<String> {
+        self.insert_utf8(Utf8::from(key.into()), Utf8::from(value.into()))
     }
 
     // Separate from `insert` to avoid compiling the insertion code for every type of text.
