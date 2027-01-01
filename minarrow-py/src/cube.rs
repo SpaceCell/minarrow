@@ -104,13 +104,13 @@ impl PyCube {
 
     /// The name of each table, in order. For a grouped cube, the group keys.
     #[getter]
-    fn names(&self) -> Vec<String> {
-        self.0.table_names().into_iter().map(str::to_string).collect()
+    fn names(&self) -> Vec<&str> {
+        self.0.table_names()
     }
 
     #[getter]
-    fn columns(&self) -> Vec<String> {
-        self.0.col_names().into_iter().map(str::to_string).collect()
+    fn columns(&self) -> Vec<&str> {
+        self.0.col_names()
     }
 
     #[getter]

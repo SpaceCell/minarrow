@@ -64,10 +64,10 @@ impl PyChunkedArray {
 
     /// The column name, or `None` when the column is unnamed.
     #[getter]
-    fn name(&self) -> Option<String> {
+    fn name(&self) -> Option<&str> {
         self.0
             .field()
-            .map(|field| field.name().to_string())
+            .map(|field| field.name())
             .filter(|name| !name.is_empty())
     }
 

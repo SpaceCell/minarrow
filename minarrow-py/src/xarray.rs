@@ -171,10 +171,10 @@ impl PyXArray {
     }
 
     #[getter]
-    fn dims(&self) -> Vec<String> {
+    fn dims(&self) -> Vec<&str> {
         match &self.0 {
-            PyXArrayInner::F32(a) => a.dim_names().into_iter().map(str::to_string).collect(),
-            PyXArrayInner::F64(a) => a.dim_names().into_iter().map(str::to_string).collect(),
+            PyXArrayInner::F32(a) => a.dim_names(),
+            PyXArrayInner::F64(a) => a.dim_names(),
         }
     }
 
