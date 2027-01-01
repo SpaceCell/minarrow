@@ -56,6 +56,10 @@
 //!
 //! After a string is assigned a code, the mapping remains unchanged.
 //! Entries are never reordered, replaced or removed.
+//!
+//! The exception is `try_values_iter_mut`, which edits strings in place while
+//! nothing else uses the dictionary. This empties the index, and the next
+//! `lookup` or `add_cat` rebuilds it.
 
 #[cfg(not(feature = "fast_dict"))]
 use std::collections::hash_map::DefaultHasher;
@@ -63,7 +67,7 @@ use std::collections::HashMap;
 use std::fmt;
 #[cfg(not(feature = "fast_dict"))]
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 
 use ::vec64::Vec64;
 
@@ -195,6 +199,9 @@ pub struct DictionaryInner<T: Integer> {
     pub values: AppendOnlyVec<String>,
     /// Reverse lookup, sharded.
     index: ShardedIndex<T>,
+    /// `None` until the strings are borrowed for editing, which empties `index`.
+    /// Completes when their codes are in `index` again.
+    reindex: Option<Once>,
 }
 
 impl<T: Integer> Default for DictionaryInner<T> {
@@ -211,6 +218,41 @@ impl<T: Integer> DictionaryInner<T> {
         Self {
             values: AppendOnlyVec::with_capacity(cap),
             index: ShardedIndex::default(),
+            reindex: None,
+        }
+    }
+
+    /// Records the code of `s`. Equal strings keep the lowest code, as in
+    /// `from_values`.
+    fn index_code(&self, s: &str, code: T) {
+        #[cfg(feature = "fast_dict")]
+        let mut g = {
+            let shard_idx = (self.index.hasher.hash_one(s) as usize) & (N_INDEX_SHARDS - 1);
+            self.index.shards[shard_idx].lock()
+        };
+        #[cfg(not(feature = "fast_dict"))]
+        let mut g = {
+            let shard = &self.index.shards[self.index.shard_for(s)];
+            shard.lock().unwrap_or_else(|p| {
+                shard.clear_poison();
+                p.into_inner()
+            })
+        };
+        g.entry(s.to_owned()).or_insert(code);
+    }
+
+    /// Rebuilds the index if the strings were borrowed for editing since it was
+    /// built. Other threads that call this wait until every code is recorded.
+    #[inline]
+    fn restore_index(&self) {
+        if let Some(reindex) = &self.reindex {
+            // An earlier attempt that panicked is repeated, and keeps the codes
+            // that it recorded.
+            reindex.call_once_force(|_| {
+                for (i, s) in self.values.iter() {
+                    self.index_code(s, T::from_usize(i));
+                }
+            });
         }
     }
 }
@@ -357,6 +399,7 @@ impl<T: Integer> Dictionary<T> {
 
     /// Code for `s` if present at the moment of the call, otherwise `None`.
     pub fn lookup(&self, s: &str) -> Option<T> {
+        self.inner.restore_index();
         #[cfg(feature = "fast_dict")]
         {
             let hash = self.inner.index.hasher.hash_one(s);
@@ -395,6 +438,7 @@ impl<T: Integer> Dictionary<T> {
     /// exceed the capacity of `T`, leaving the dictionary unchanged and
     /// no slot reserved.
     pub fn add_cat(&self, value: &str) -> Result<T, DictionaryError> {
+        self.inner.restore_index();
         #[cfg(feature = "fast_dict")]
         {
             use hashbrown::hash_map::RawEntryMut;
@@ -551,40 +595,10 @@ impl<T: Integer> Dictionary<T> {
         let cap = self.inner.values.capacity().max(max_cap::<T>());
         let fresh = Dictionary::<T>::with_capacity(cap);
         for (_, s) in self.inner.values.iter() {
-            #[cfg(feature = "fast_dict")]
-            {
-                use hashbrown::hash_map::RawEntryMut;
-                let values_ref = &fresh.inner.values;
-                let hash = fresh.inner.index.hasher.hash_one(s);
-                let shard_idx = (hash as usize) & (N_INDEX_SHARDS - 1);
-                let shard = &fresh.inner.index.shards[shard_idx];
-                let mut g = shard.lock();
-                // The source dictionary is deduplicated by construction,
-                // so every entry is novel against the fresh dict.
-                let vac = match g
-                    .raw_entry_mut()
-                    .from_hash(hash, |k: &String| k.as_str() == s.as_str())
-                {
-                    RawEntryMut::Vacant(v) => v,
-                    RawEntryMut::Occupied(_) => continue,
-                };
-                // SAFETY: fresh dict's cap matches the source dict's cap
-                // and source is dedup'd, so push always succeeds.
-                let idx = unsafe { values_ref.push(s.clone()).unwrap_unchecked() };
-                vac.insert_hashed_nocheck(hash, s.clone(), T::from_usize(idx));
-            }
-            #[cfg(not(feature = "fast_dict"))]
-            {
-                let shard = &fresh.inner.index.shards[fresh.inner.index.shard_for(s)];
-                let mut g = shard.lock().unwrap_or_else(|p| {
-                    shard.clear_poison();
-                    p.into_inner()
-                });
-                // SAFETY: fresh dict's cap matches the source dict's cap
-                // and source is dedup'd, so push always succeeds.
-                let idx = unsafe { fresh.inner.values.push(s.clone()).unwrap_unchecked() };
-                g.insert(s.clone(), T::from_usize(idx));
-            }
+            // SAFETY: fresh dict's cap matches the source dict's cap,
+            // so push always succeeds.
+            let idx = unsafe { fresh.inner.values.push(s.clone()).unwrap_unchecked() };
+            fresh.inner.index_code(s, T::from_usize(idx));
         }
         self.inner = fresh.inner;
     }
@@ -599,8 +613,18 @@ impl<T: Integer> Dictionary<T> {
     /// assigned at that position decodes to; codes against the old value
     /// no longer mean what they previously meant. For adding new values,
     /// `add_cat` is the append-only path.
+    ///
+    /// `lookup` and `add_cat` find edited strings by their new text. If two strings
+    /// are now equal, they return the lower code. The next search rebuilds the index,
+    /// which takes longer for large dictionaries.
     pub fn try_values_iter_mut(&mut self) -> Option<std::slice::IterMut<'_, String>> {
-        Arc::get_mut(&mut self.inner).map(|inner| inner.values.iter_mut())
+        Arc::get_mut(&mut self.inner).map(|inner| {
+            // The index is emptied before the edits, as the strings can still be
+            // borrowed once the iterator is dropped.
+            inner.index = ShardedIndex::default();
+            inner.reindex = Some(Once::new());
+            inner.values.iter_mut()
+        })
     }
 }
 
@@ -1102,5 +1126,143 @@ mod tests {
     #[should_panic(expected = "exceeds the 256 codes")]
     fn with_capacity_beyond_the_code_width_panics() {
         let _ = Dictionary::<u8>::with_capacity(257);
+    }
+
+    fn edit<T: Integer>(d: &mut Dictionary<T>, i: usize, value: &str) {
+        *d.try_values_iter_mut().unwrap().nth(i).unwrap() = value.to_owned();
+    }
+
+    #[test]
+    fn strings_edited_in_place_are_found() {
+        fn check<T: Integer>() {
+            let mut d: Dictionary<T> = Dictionary::from_iter(["a", "b"]);
+            edit(&mut d, 0, "a2");
+            assert_eq!(d.lookup("a"), None);
+            assert_eq!(d.lookup("a2"), Some(T::from_usize(0)));
+            assert_eq!(d.lookup("b"), Some(T::from_usize(1)));
+
+            // Editing again must also work when `add_cat` is called before `lookup`.
+            edit(&mut d, 1, "b2");
+            assert_eq!(d.add_cat("b2"), Ok(T::from_usize(1)));
+            assert_eq!(d.add_cat("a2"), Ok(T::from_usize(0)));
+            assert_eq!(d.len(), 2);
+
+            // The previous text is no longer in the dictionary, and can be added again.
+            edit(&mut d, 1, "b3");
+            assert_eq!(d.add_cat("b2"), Ok(T::from_usize(2)));
+            assert_eq!(d.lookup("b3"), Some(T::from_usize(1)));
+            assert_eq!(d.values(), &["a2", "b3", "b2"]);
+        }
+        check::<u8>();
+        check::<u16>();
+        check::<u32>();
+        check::<u64>();
+    }
+
+    #[test]
+    fn edits_that_repeat_a_string_keep_its_first_code() {
+        let mut d: Dictionary<u32> = Dictionary::from_iter(["a", "b", "c"]);
+        edit(&mut d, 1, "a");
+        assert_eq!(d.lookup("a"), Some(0));
+        assert_eq!(d.lookup("b"), None);
+        edit(&mut d, 0, "c");
+        assert_eq!(d.values(), &["c", "a", "c"]);
+        assert_eq!(d.add_cat("c"), Ok(0));
+        assert_eq!(d.add_cat("a"), Ok(1));
+
+        // Detaching must not change any codes.
+        let mut copy = d.clone();
+        copy.detach_to_owned();
+        assert_eq!(copy.values(), d.values());
+        assert_eq!(copy.lookup("c"), Some(0));
+        assert_eq!(copy.lookup("a"), Some(1));
+        assert_eq!(copy.add_cat("b"), Ok(3));
+
+        // The higher code is found once the other string changes again.
+        drop(copy);
+        edit(&mut d, 0, "x");
+        assert_eq!(d.lookup("c"), Some(2));
+        assert_eq!(d.lookup("x"), Some(0));
+    }
+
+    // Swapping strings between codes catches any code that is still found by its old text.
+    #[test]
+    fn dictionaries_of_every_size_can_be_edited() {
+        for n in [1, 2, 20, 100, 5_000] {
+            let mut d: Dictionary<u32> = (0..n).map(|i| i.to_string()).collect();
+            for (i, value) in d.try_values_iter_mut().unwrap().enumerate() {
+                *value = ((i + 1) % n).to_string();
+            }
+            for i in 0..n {
+                assert_eq!(d.lookup(&((i + 1) % n).to_string()), Some(i as u32));
+            }
+            assert_eq!(d.lookup("absent"), None);
+            assert_eq!(d.add_cat("new"), Ok(n as u32));
+            assert_eq!(d.len(), n + 1);
+        }
+    }
+
+    #[test]
+    fn other_methods_use_the_edited_strings() {
+        let mut d: Dictionary<u32> = Dictionary::from_iter(["a", "b"]);
+        edit(&mut d, 0, "x");
+        assert_eq!(d, Dictionary::from_iter(["x", "b"]));
+        assert_ne!(d, Dictionary::from_iter(["a", "b"]));
+        assert!(d.is_prefix_of(&Dictionary::from_iter(["x", "b", "c"])));
+        assert!(!Dictionary::from_iter(["a"]).is_prefix_of(&d));
+
+        // Joining must not depend on an earlier lookup to rebuild the index.
+        let mut cat = categorical(&[1, 0], &Dictionary::from_iter(["b", "x"]));
+        d.add_remap_cat(&mut cat);
+        assert_eq!(cat.indices(), &[0, 1]);
+        assert_eq!(d.len(), 2);
+
+        // Equal strings in the incoming dictionary map to the same code.
+        let mut own: Dictionary<u32> = Dictionary::from_iter(["p", "q", "b"]);
+        edit(&mut own, 1, "p");
+        let mut cat = categorical(&[1, 0, 2], &own);
+        d.add_remap_cat(&mut cat);
+        assert_eq!(cat.indices(), &[2, 2, 1]);
+        assert_eq!(d.values(), &["x", "b", "p"]);
+    }
+
+    // Concurrent lookups straight after an edit all find their strings.
+    #[test]
+    fn threads_find_and_add_strings_right_after_an_edit() {
+        use std::sync::Barrier;
+        use std::thread;
+
+        const THREADS: usize = 8;
+        for round in 0..300 {
+            let n = [3, 20, 100, 400][round % 4];
+            let mut d: Dictionary<u32> = (0..n).map(|i| format!("old {i}")).collect();
+            for (i, value) in d.try_values_iter_mut().unwrap().enumerate() {
+                *value = format!("edited {i}");
+            }
+            let start = Barrier::new(THREADS);
+            thread::scope(|scope| {
+                for t in 0..THREADS {
+                    let (d, start) = (&d, &start);
+                    scope.spawn(move || {
+                        let position = |i: usize| (i + t * n / THREADS) % n;
+                        let first = format!("edited {}", position(0));
+                        start.wait();
+                        let found = if t % 2 == 0 { d.lookup(&first) } else { d.add_cat(&first).ok() };
+                        assert_eq!(found, Some(position(0) as u32));
+                        for i in (0..n).map(position) {
+                            let value = format!("edited {i}");
+                            assert_eq!(d.lookup(&value), Some(i as u32));
+                            assert_eq!(d.add_cat(&value), Ok(i as u32));
+                        }
+                        assert_eq!(d.lookup("old 0"), None);
+                        let shared = d.add_cat("shared").unwrap();
+                        assert_eq!(d.values()[shared as usize], "shared");
+                        let own = d.add_cat(&format!("own {t}")).unwrap();
+                        assert_eq!(d.lookup(&format!("own {t}")), Some(own));
+                    });
+                }
+            });
+            assert_eq!(d.len(), n + 1 + THREADS);
+        }
     }
 }

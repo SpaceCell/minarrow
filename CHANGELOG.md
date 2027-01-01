@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `Dictionary::add_remap_cat` now adds none of the values when they do not all fit, instead of leaving some of them in the dictionary
 * `Dictionary::detach_to_owned` and `CategoricalArray::values_iter_mut` now support dictionaries with more than 1,048,576 values
 * `rechunk` and `rechunk_to` on `SuperTable` and `SuperArray` now keep the data when they return an error
+* `Dictionary::lookup` and `Dictionary::add_cat` now find strings that were edited through `try_values_iter_mut`. Previously, they returned the code of the old text, and added the new text again.
 
 ## Breaking
 * As part of a repository cleanup to restore compilation times, improve maintainability and keep the repo focused (i.e., removing experimental layers that aren't really appropriate for the generalised Arrow spec), Value and broadcasting have been removed from Minarrow. If this causes you or your organisation any particular issues, please file an issue or reach out directly.
