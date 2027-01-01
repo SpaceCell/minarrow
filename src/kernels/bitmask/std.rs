@@ -511,14 +511,12 @@ pub fn all_eq_mask(a: BitmaskVT<'_>, b: BitmaskVT<'_>) -> bool {
     let full_logical_bytes = len / 8;
     let last_bits = len & 7;
 
+    if a_bytes[..full_words * 8] != b_bytes[..full_words * 8] {
+        return false;
+    }
     unsafe {
         let ap = a_bytes.as_ptr().cast::<u64>();
         let bp = b_bytes.as_ptr().cast::<u64>();
-        for k in 0..full_words {
-            if *ap.add(k) != *bp.add(k) {
-                return false;
-            }
-        }
         if tail_bytes == 8 {
             let m = u64::MAX >> (64 - len % 64);
             return (*ap.add(full_words) ^ *bp.add(full_words)) & m == 0;

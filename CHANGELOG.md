@@ -17,10 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Added `CTextMap`, an ordered map of text keys to text values for metadata, with a C-ABI compatible layout. It converts to and from `BTreeMap<String, String>` without copying the text.
 * `ArrayV`, `NumericArrayV`, `TextArrayV`, `TemporalArrayV`, `BooleanArrayV` and `BitmaskV` now have a fixed C field order. The views that cache a null count store it as an atomic number, which is interpreted as `-1` from C until it is counted. This change also reduces the size of `BooleanArrayV` from 40 to 32 bytes.
 * `IntegerArray` and `DecimalArray` now have a fixed C layout, consistent with the other array types. Their size and alignment are unchanged.
+* The internal function table of `SharedBuffer` now has a C-ABI compatible layout.
 * `Buffer` now has a C-ABI compatible layout, with the pointer and length of its elements in the same position for owned and shared memory. The sizes of `Buffer`, `Bitmask` and the array types are unchanged.
 
 ## Optimisations
 * `Bitmask::window_bytes` performance enhancements leveraging adjacency.
+* Faster arithmetic on arrays with nulls for integer add, subtract and multiply, float add, subtract, multiply and divide, and fused multiply-add. `all_eq` is also faster without the `simd` feature.
 
 ## Bugfixes
 * `SharedBuffer::into_vec` and `into_vec64` now return only the sliced bytes

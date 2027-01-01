@@ -48,6 +48,7 @@ use std::fmt::{Display, Formatter};
 use std::iter::FromIterator;
 use std::sync::Arc;
 
+use ::vec64::CVec;
 use crate::enums::{error::MinarrowError, shape_dim::ShapeDim};
 use crate::structs::chunked::super_array::RechunkStrategy;
 #[cfg(feature = "shared_dict")]
@@ -89,8 +90,8 @@ use crate::{SuperTableV, TableV};
 /// - Incremental table construction where batches arrive over time.
 #[derive(Clone, Debug)]
 pub struct SuperTable {
-    pub batches: Vec<Arc<Table>>,
-    pub schema: Vec<Arc<Field>>,
+    pub batches: CVec<Arc<Table>>,
+    pub schema: CVec<Arc<Field>>,
     pub n_rows: usize,
     pub name: String,
     /// One shared category dictionary per column, present only when the
@@ -116,8 +117,8 @@ impl SuperTable {
     /// Creates a new empty BatchedTable with a specified name.
     pub fn new(name: String) -> Self {
         Self {
-            batches: Vec::new(),
-            schema: Vec::new(),
+            batches: Default::default(),
+            schema: Default::default(),
             n_rows: 0,
             name,
             #[cfg(feature = "shared_dict")]
@@ -134,9 +135,9 @@ impl SuperTable {
         }
 
         let name = name_override.unwrap_or_else(|| batches[0].name.clone());
-        let schema: Vec<Arc<Field>> = batches[0].cols.iter().map(|fa| fa.field.clone()).collect();
-        let n_cols = schema.len();
-        let mut total_rows = 0usize;
+        let mut st = Self::new(name);
+        st.schema.extend(batches[0].cols.iter().map(|fa| fa.field.clone()));
+        let n_cols = st.schema.len();
 
         // Validate all batches.
         for (b_idx, batch) in batches.iter().enumerate() {
@@ -146,25 +147,17 @@ impl SuperTable {
                 "Batch {b_idx} column-count mismatch"
             );
             for col_idx in 0..n_cols {
-                let field = &schema[col_idx];
+                let field = &st.schema[col_idx];
                 let fa = &batch.cols[col_idx];
                 assert_eq!(
                     &fa.field, field,
                     "Batch {b_idx} col {col_idx} schema mismatch"
                 );
             }
-            total_rows += batch.n_rows;
+            st.n_rows += batch.n_rows;
         }
 
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
-        let mut st = Self {
-            batches,
-            schema,
-            n_rows: total_rows,
-            name,
-            #[cfg(feature = "shared_dict")]
-            category_managers: Vec::new(),
-        };
+        st.batches = batches.into();
         #[cfg(feature = "shared_dict")]
         st.rebuild_category_managers();
         st
@@ -237,7 +230,7 @@ impl SuperTable {
             self.add_dict_categories(&mut batch);
             rebuilt.push(batch);
         }
-        self.batches = rebuilt;
+        self.batches = rebuilt.into();
     }
 
     /// Route each categorical column in the incoming batch through this
@@ -399,7 +392,7 @@ impl SuperTable {
             new_batches.extend(self.batches.drain(0..target_idx));
             new_batches.extend(other.batches.into_iter());
             new_batches.extend(self.batches.drain(..));
-            self.batches = new_batches;
+            self.batches = new_batches.into();
             self.n_rows += other.n_rows;
         } else if local_index == target_batch_rows {
             // Insert after target batch
@@ -407,7 +400,7 @@ impl SuperTable {
             new_batches.extend(self.batches.drain(0..=target_idx));
             new_batches.extend(other.batches.into_iter());
             new_batches.extend(self.batches.drain(..));
-            self.batches = new_batches;
+            self.batches = new_batches.into();
             self.n_rows += other.n_rows;
         } else {
             // Split the target batch at the insertion point
@@ -423,7 +416,7 @@ impl SuperTable {
             new_batches.extend(split_batches.batches.drain(..));
             new_batches.extend(self.batches.drain(..));
 
-            self.batches = new_batches;
+            self.batches = new_batches.into();
             self.n_rows += other.n_rows;
         }
 
@@ -512,31 +505,22 @@ impl SuperTable {
                 break;
             }
         }
-        SuperTableV { slices, len }
+        SuperTableV::from_slices(slices)
     }
 
     #[cfg(feature = "views")]
     pub fn from_views(slices: &[TableV], name: String) -> Self {
         assert!(!slices.is_empty(), "from_slices: no slices provided");
         let n_cols = slices[0].n_cols();
-        let mut batches = Vec::with_capacity(slices.len());
-        let mut total_rows = 0usize;
+        let mut st = Self::new(name);
+        st.schema.extend(slices[0].fields.iter().cloned());
+        st.batches.reserve(slices.len());
         for slice in slices {
             let table = slice.to_table();
             assert_eq!(table.n_cols(), n_cols, "Batch column-count mismatch");
-            total_rows += table.n_rows;
-            batches.push(table.into());
+            st.n_rows += table.n_rows;
+            st.batches.push(Arc::new(table));
         }
-        let schema = slices[0].fields.iter().cloned().collect();
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
-        let mut st = Self {
-            batches,
-            schema,
-            n_rows: total_rows,
-            name,
-            #[cfg(feature = "shared_dict")]
-            category_managers: Vec::new(),
-        };
         #[cfg(feature = "shared_dict")]
         st.rebuild_category_managers();
         st
@@ -666,7 +650,7 @@ impl SuperTable {
             new_batches.push(Arc::new(final_batch));
         }
 
-        self.batches = new_batches;
+        self.batches = new_batches.into();
         Ok(())
     }
 

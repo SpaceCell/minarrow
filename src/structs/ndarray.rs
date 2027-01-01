@@ -70,6 +70,7 @@ use std::fmt::{Display, Formatter};
 use std::ops::{Index, IndexMut, Range, RangeFrom, RangeFull, RangeTo};
 use std::sync::Arc;
 
+use ::vec64::CVec;
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 use crate::structs::buffer::Buffer;
@@ -1004,7 +1005,7 @@ impl NdArray<f64> {
 /// Internal storage for shape and strides.
 ///
 /// Inline arrays for 1D-5D to avoid heap allocation; the `Dn` variant
-/// handles 6+ dimensions via boxed slices.
+/// handles 6+ dimensions.
 #[derive(Clone, PartialEq)]
 pub(crate) enum NdDims {
     D1 { shape: [usize; 1], strides: [usize; 1] },
@@ -1012,7 +1013,7 @@ pub(crate) enum NdDims {
     D3 { shape: [usize; 3], strides: [usize; 3] },
     D4 { shape: [usize; 4], strides: [usize; 4] },
     D5 { shape: [usize; 5], strides: [usize; 5] },
-    Dn { shape: Box<[usize]>, strides: Box<[usize]> },
+    Dn { shape: CVec<usize>, strides: CVec<usize> },
 }
 
 impl NdDims {

@@ -49,6 +49,7 @@
 use std::fmt::{self, Display, Formatter};
 use std::sync::Arc;
 
+use ::vec64::CVec;
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 #[cfg(feature = "arena")]
@@ -86,11 +87,19 @@ use crate::{Field, Table, TableV};
 /// - Create smaller windows via [`slice`](Self::slice) without data copies.
 #[derive(Debug, Clone)]
 pub struct SuperTableV {
-    pub slices: Vec<TableV>,
+    pub slices: CVec<TableV>,
     pub len: usize,
 }
 
 impl SuperTableV {
+    /// Builds a chunked view from table windows, in order.
+    ///
+    /// The length is the total number of rows in `slices`.
+    pub fn from_slices(slices: Vec<TableV>) -> Self {
+        let len = slices.iter().map(|slice| slice.len).sum();
+        SuperTableV { slices: slices.into(), len }
+    }
+
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len == 0
@@ -123,7 +132,6 @@ impl SuperTableV {
     pub fn slice(&self, mut offset: usize, mut len: usize) -> Self {
         assert!(offset + len <= self.len, "slice out of bounds");
         let mut slices = Vec::new();
-        let requested_len = len;
         for slice in &self.slices {
             if offset >= slice.len {
                 offset -= slice.len;
@@ -137,10 +145,7 @@ impl SuperTableV {
             }
             offset = 0;
         }
-        SuperTableV {
-            slices: slices,
-            len: requested_len,
-        }
+        SuperTableV::from_slices(slices)
     }
 
     /// Random-access a single row (as a zero-copy TableSlice of length 1).
@@ -345,13 +350,9 @@ impl Concatenate for SuperTableV {
 
         // Concatenate the owned tables
         let concatenated = self_table.concat(other_table)?;
-        let len = concatenated.n_rows;
 
         // Wrap the result in a new view with a single slice
-        Ok(SuperTableV {
-            slices: vec![TableV::from(concatenated)],
-            len,
-        })
+        Ok(SuperTableV::from_slices(vec![TableV::from(concatenated)]))
     }
 }
 
@@ -359,10 +360,7 @@ impl Concatenate for SuperTableV {
 impl From<SuperTable> for SuperTableV {
     fn from(super_table: SuperTable) -> Self {
         if super_table.is_empty() {
-            return SuperTableV {
-                slices: Vec::new(),
-                len: 0,
-            };
+            return SuperTableV::from_slices(Vec::new());
         }
         super_table.view(0, super_table.n_rows())
     }
@@ -451,10 +449,7 @@ mod tests {
         let b1 = table("t", &[1, 2]);
         let b2 = table("t", &[3, 4, 5]);
 
-        let big_slice = SuperTableV {
-            slices: vec![TableV::from_table(b1, 0, 2), TableV::from_table(b2, 0, 3)],
-            len: 5,
-        };
+        let big_slice = SuperTableV::from_slices(vec![TableV::from_table(b1, 0, 2), TableV::from_table(b2, 0, 3)]);
 
         assert!(!big_slice.is_empty());
         assert_eq!(big_slice.n_slices(), 2);
@@ -469,10 +464,7 @@ mod tests {
     #[test]
     fn subslice_and_row_access() {
         let big = table("x", &[10, 11, 12, 13, 14]);
-        let full = SuperTableV {
-            slices: vec![TableV::from_table(big, 0, 5)],
-            len: 5,
-        };
+        let full = SuperTableV::from_slices(vec![TableV::from_table(big, 0, 5)]);
 
         // Sub-slice  [1 .. 4)  =>  rows 11,12,13
         let sub = full.slice(1, 3);
@@ -499,10 +491,7 @@ mod tests {
     fn iterate_slices_and_iters() {
         let b1 = table("c", &[0, 1]);
         let b2 = table("c", &[2]);
-        let slice = SuperTableV {
-            slices: vec![TableV::from_table(b1, 0, 2), TableV::from_table(b2, 0, 1)],
-            len: 3,
-        };
+        let slice = SuperTableV::from_slices(vec![TableV::from_table(b1, 0, 2), TableV::from_table(b2, 0, 1)]);
 
         // chunks()
         let pcs: Vec<_> = slice.chunks().collect();
@@ -520,10 +509,7 @@ mod tests {
     #[should_panic(expected = "row index out of bounds")]
     fn row_oob_panics() {
         let t = table("q", &[1, 2]);
-        let slice = SuperTableV {
-            slices: vec![TableV::from_table(t, 0, 2)],
-            len: 2,
-        };
+        let slice = SuperTableV::from_slices(vec![TableV::from_table(t, 0, 2)]);
         // This should panic
         let _ = slice.row(5);
     }
@@ -532,10 +518,7 @@ mod tests {
     #[should_panic(expected = "slice out of bounds")]
     fn subslice_oob_panics() {
         let t = table("p", &[1, 2, 3]);
-        let slice = SuperTableV {
-            slices: vec![TableV::from_table(t, 0, 3)],
-            len: 3,
-        };
+        let slice = SuperTableV::from_slices(vec![TableV::from_table(t, 0, 3)]);
         // slice end exceeds original
         let _ = slice.slice(2, 5);
     }
@@ -612,7 +595,7 @@ mod tests {
                     .map(|&(table, offset, len)| TableV::from_table(table.clone(), offset, len))
                     .collect();
                 let len = windows.iter().map(|window| window.2).sum();
-                let out = SuperTableV { slices, len }.consolidate();
+                let out = SuperTableV::from_slices(slices).consolidate();
                 assert_eq!((out.name.as_str(), out.n_rows), ("part", len));
 
                 let rows = windows
@@ -645,7 +628,7 @@ mod tests {
                 TableV::from_table(table.clone(), 512, 512),
                 TableV::from_table(table.clone(), 1, 1099),
             ];
-            let out = SuperTableV { slices, len: 2125 }.consolidate();
+            let out = SuperTableV::from_slices(slices).consolidate();
             for (out_row, row) in (511..1025).chain(512..1024).chain(1..1100).enumerate() {
                 assert!(out.cols[0].array.value_eq(out_row, &table.cols[0].array, row), "row {out_row}");
             }
@@ -654,11 +637,11 @@ mod tests {
 
     #[test]
     fn consolidate_no_slices_and_one_slice() {
-        let empty = SuperTableV { slices: Vec::new(), len: 0 };
+        let empty = SuperTableV::from_slices(vec![]);
         assert_eq!(empty.consolidate(), Table::default());
 
         let slices = vec![TableV::from_table(table("t", &[1, 2, 3, 4]), 1, 2)];
-        let out = SuperTableV { slices, len: 2 }.consolidate();
+        let out = SuperTableV::from_slices(slices).consolidate();
         assert_eq!(col_vals(&out), [2, 3]);
         assert_eq!((out.name.as_str(), out.n_rows), ("part", 2));
     }
@@ -676,7 +659,7 @@ mod tests {
         let expected = arr_cat32_opt!(Some("b"), Some("c"), Some("d"), None::<&str>, Some("b"));
 
         let slices = vec![TableV::from_table(first.clone(), 1, 2), TableV::from_table(second, 1, 3)];
-        let out = SuperTableV { slices, len: 5 }.consolidate();
+        let out = SuperTableV::from_slices(slices).consolidate();
         for row in 0..5 {
             assert!(out.cols[0].array.value_eq(row, &expected, row), "row {row}");
         }
@@ -692,7 +675,7 @@ mod tests {
         let text = Table::new("t", Some(vec![fa_str32!("text", "before", "one", "two", "three", "after")]));
         for text in [text.clone(), text.into_shared()] {
             let slices = vec![TableV::from_table(text.clone(), 2, 1), TableV::from_table(text, 1, 3)];
-            let out = SuperTableV { slices, len: 4 }.consolidate();
+            let out = SuperTableV::from_slices(slices).consolidate();
             let out = out.cols[0].array.clone().str().str32();
             assert_eq!(out.offsets.as_slice(), [0, 3, 6, 9, 14]);
             assert_eq!(out.data.as_slice(), b"twoonetwothree");
@@ -712,9 +695,9 @@ mod tests {
         );
         let mut slices = vec![TableV::from_table(first, 1, 2), TableV::from_table(second, 0, 2)];
         for slice in &mut slices {
-            slice.active_col_selection = Some(vec![2, 0]);
+            slice.set_col_selection(vec![2, 0]);
         }
-        let out = SuperTableV { slices, len: 4 }.consolidate();
+        let out = SuperTableV::from_slices(slices).consolidate();
         assert_eq!(out.col_names(), ["negated", "id"]);
         assert_eq!(out.cols[0].array, arr_i32![-2, -3, -4, -5]);
         assert_eq!(out.cols[1].array, arr_i32![2, 3, 4, 5]);
@@ -726,7 +709,7 @@ mod tests {
         let one = Table::new("t", Some(vec![fa_i32!("a", 1, 2)]));
         let two = Table::new("t", Some(vec![fa_i32!("a", 1, 2), fa_i32!("b", 1, 2)]));
         let slices = vec![TableV::from_table(one, 0, 1), TableV::from_table(two, 0, 1)];
-        SuperTableV { slices, len: 2 }.consolidate();
+        SuperTableV::from_slices(slices).consolidate();
     }
 
     /// Consecutive windows over one shared allocation keep that allocation.
@@ -736,7 +719,7 @@ mod tests {
         let table = table("t", &[1, 2, 3, 4, 5, 6]).into_shared();
         let source = table.cols[0].array.clone().num().i32();
         let slices = vec![TableV::from_table(table.clone(), 1, 2), TableV::from_table(table, 3, 3)];
-        let out = SuperTableV { slices, len: 5 }.consolidate();
+        let out = SuperTableV::from_slices(slices).consolidate();
         assert_eq!(col_vals(&out), [2, 3, 4, 5, 6]);
         let out = out.cols[0].array.clone().num().i32();
         assert_eq!(out.data.as_ptr(), source.data[1..].as_ptr());

@@ -36,6 +36,7 @@
 use std::fmt;
 use std::fmt::{Display, Formatter};
 
+use ::vec64::CVec;
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 use crate::structs::chunked::super_ndarray::SuperNdArray;
@@ -62,13 +63,29 @@ use crate::Vec64;
 ///   window keeps its dimensionality and identity.
 #[derive(Clone)]
 pub struct SuperNdArrayV<T> {
-    pub slices: Vec<NdArrayV<T>>,
+    pub slices: CVec<NdArrayV<T>>,
     ndim: usize,
-    inner_shape: Vec<usize>,
+    inner_shape: CVec<usize>,
     name: String,
 }
 
 impl<T: Float> SuperNdArrayV<T> {
+    /// Constructs a new SuperNdArrayV from its fields, where every slice has `ndim`
+    /// dimensions and shares `inner_shape`.
+    pub fn new(
+        slices: Vec<NdArrayV<T>>,
+        ndim: usize,
+        inner_shape: Vec<usize>,
+        name: String,
+    ) -> Self {
+        Self {
+            slices: slices.into(),
+            ndim,
+            inner_shape: inner_shape.into(),
+            name,
+        }
+    }
+
     /// Assemble from ordered axis-0 window slices. Panics if the slices
     /// disagree on rank or trailing shape.
     pub fn from_slices(
@@ -87,7 +104,7 @@ impl<T: Float> SuperNdArrayV<T> {
                 "SuperNdArrayV: slice {} inner shape mismatch", i
             );
         }
-        SuperNdArrayV { slices, ndim, inner_shape, name }
+        Self::new(slices, ndim, inner_shape, name)
     }
 
     /// The parent array's name.
@@ -179,12 +196,7 @@ impl<T: Float> SuperNdArrayV<T> {
             offset = 0;
         }
 
-        SuperNdArrayV {
-            slices,
-            ndim: self.ndim,
-            inner_shape: self.inner_shape.clone(),
-            name: self.name.clone(),
-        }
+        Self::new(slices, self.ndim, self.inner_shape.clone(), self.name.clone())
     }
 
     /// Zero-copy view of a single observation (axis-0 element), resolving
@@ -476,7 +488,7 @@ impl<T: Float> From<SuperNdArray<T>> for SuperNdArrayV<T> {
             .iter()
             .map(|b| NdArrayV::from_ndarray(b.clone()))
             .collect();
-        SuperNdArrayV { slices, ndim, inner_shape, name: super_nd.name }
+        SuperNdArrayV::new(slices, ndim, inner_shape, super_nd.name)
     }
 }
 

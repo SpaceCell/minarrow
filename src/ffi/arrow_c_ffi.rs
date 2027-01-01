@@ -4886,10 +4886,7 @@ mod tests {
         // Windows: rows 1..4 of t1 (3 rows), rows 5..7 of t2 (2 rows)
         let v1 = TableV::from_table(t1, 1, 3);
         let v2 = TableV::from_table(t2, 5, 2);
-        let super_view = SuperTableV {
-            slices: vec![v1, v2],
-            len: 5,
-        };
+        let super_view = SuperTableV::from_slices(vec![v1, v2]);
 
         let stream = export_super_table_view_stream(&super_view, None);
         let stream_ptr = Box::into_raw(stream);
