@@ -483,7 +483,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::{Bitmask, StringArray, TextArray, arr_str32_opt};
+    use crate::{Bitmask, MaskedArray, StringArray, TextArray, arr_str32_opt};
 
     #[test]
     fn test_text_array_view_basic_indexing_and_slice() {
@@ -508,7 +508,7 @@ mod tests {
         let mut arr = StringArray::<u32>::from_slice(&["a", "b", "c", "d"]);
         let mut mask = Bitmask::new_set_all(4, true);
         mask.set(2, false);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
 
         let text = TextArray::String32(Arc::new(arr));
         let view = TextArrayV::new(text, 0, 4);
@@ -556,7 +556,7 @@ mod tests {
         let mut arr = StringArray::<u32>::from_slice(&["j", "k", "l"]);
         let mut mask = Bitmask::new_set_all(3, true);
         mask.set(0, false);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
 
         let text = TextArray::String32(Arc::new(arr));
         let view = TextArrayV::new(text, 1, 2);

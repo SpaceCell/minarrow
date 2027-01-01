@@ -45,8 +45,9 @@
 //! - [`MaskedArray`]: trait defining the nullable array API.
 //! - [`Vec64`]: heap storage type for 64-byte aligned vectors.
 
-use std::fmt::{Display, Formatter};
+use std::fmt::{Debug, Display, Formatter};
 use std::marker::PhantomData;
+use std::mem::offset_of;
 use std::ops::{Deref, DerefMut, Index, Not, Range};
 use std::sync::Arc;
 
@@ -107,12 +108,12 @@ use crate::{Length, Offset, Vec64, impl_arc_masked_array};
 /// assert_eq!(arr_with_nulls.get(1), None);
 /// ```
 #[repr(C, align(64))]
-#[derive(PartialEq, Clone, Debug)]
+#[derive(PartialEq, Clone)]
 pub struct BooleanArray<T> {
     /// Bit-packed Boolean values
     pub data: Bitmask,
-    /// Optional null mask (bit-packed; 1=valid, 0=null).
-    pub null_mask: Option<Bitmask>,
+    /// Optional null mask (bit-packed; 1=valid, 0=null). An empty mask means no nulls.
+    pub(crate) null_mask: Bitmask,
     /// Number of logically populated bits.
     len: usize,
 
@@ -123,6 +124,11 @@ pub struct BooleanArray<T> {
 const _: () = assert!(size_of::<BooleanArray<()>>() == 192);
 const _: () = assert!(align_of::<BooleanArray<()>>() == 64);
 
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = assert!(offset_of!(BooleanArray<()>, data) == 0);
+const _: () = assert!(offset_of!(BooleanArray<()>, null_mask) == 64);
+const _: () = assert!(offset_of!(BooleanArray<()>, len) == 128);
+
 impl<T> BooleanArray<T> {
     /// Constructs a new BoolArray.
     #[inline]
@@ -131,7 +137,7 @@ impl<T> BooleanArray<T> {
         validate_null_mask_len(len, &null_mask);
         Self {
             data,
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             len,
             _phantom: PhantomData,
         }
@@ -146,7 +152,7 @@ impl<T> BooleanArray<T> {
         try_validate_null_mask_len(len, &null_mask)?;
         Ok(Self {
             data,
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             len,
             _phantom: PhantomData,
         })
@@ -174,9 +180,9 @@ impl BooleanArray<()> {
             null_mask: if null_mask {
                 // All-valid (1) default - reserved null mask slots default to
                 // valid under Arrow's 1=valid, 0=null convention.
-                Some(Bitmask::new_set_all(cap, true))
+                Bitmask::new_set_all(cap, true)
             } else {
-                None
+                Bitmask::default()
             },
             len: 0,
             _phantom: PhantomData,
@@ -190,7 +196,7 @@ impl BooleanArray<()> {
         let data = Bitmask::from_bools(slice);
         Self {
             data,
-            null_mask: None,
+            null_mask: Bitmask::default(),
             len: n,
             _phantom: PhantomData,
         }
@@ -202,7 +208,7 @@ impl BooleanArray<()> {
         let len = data.capacity();
         Self {
             data,
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             len,
             _phantom: PhantomData,
         }
@@ -216,7 +222,7 @@ impl BooleanArray<()> {
         validate_null_mask_len(len, &null_mask);
         Self {
             data: bitmask,
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             len,
             _phantom: PhantomData,
         }
@@ -232,7 +238,7 @@ impl BooleanArray<()> {
     pub fn set_bits_chunk(&mut self, start: usize, value: u64, n_bits: usize) {
         assert!(n_bits <= 64);
         self.data.set_bits_chunk(start, value, n_bits);
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.set_bits_chunk(start, !0, n_bits); // mark all as valid
         }
         self.len = self.len.max(start + n_bits);
@@ -242,7 +248,7 @@ impl BooleanArray<()> {
     pub fn push_bits(&mut self, bits: u64, n_bits: usize) {
         let idx = self.len;
         self.data.set_bits_chunk(idx, bits, n_bits);
-        if let Some(nm) = &mut self.null_mask {
+        if let Some(nm) = self.null_mask_mut() {
             nm.set_bits_chunk(idx, !0, n_bits); // mark all as valid
         }
         self.len += n_bits;
@@ -254,7 +260,7 @@ impl BooleanArray<()> {
     pub fn from_bit_buffer(data: Vec64<u8>, len: usize, null_mask: Option<Vec64<u8>>) -> Self {
         Self {
             data: Bitmask::from_bytes(data, len),
-            null_mask: null_mask.map(|nm| Bitmask::from_bytes(nm, len)),
+            null_mask: null_mask.map(|nm| Bitmask::from_bytes(nm, len)).unwrap_or_default(),
             len,
             _phantom: PhantomData,
         }
@@ -286,7 +292,7 @@ impl BooleanArray<()> {
     pub fn to_opt_bool_vec64(&self) -> Vec64<Option<bool>> {
         let mut out = Vec64::with_capacity(self.len);
         let data = self.data.as_ref();
-        let null_mask = self.null_mask.as_ref().map(|m| m.as_ref());
+        let null_mask = self.null_mask().map(|m| m.as_ref());
 
         for i in 0..self.len {
             let value_bit = (data[i / 8] >> (i % 8)) & 1;
@@ -351,10 +357,21 @@ impl Index<Range<usize>> for BooleanArray<()> {
     }
 }
 
+impl<T: Debug> Debug for BooleanArray<T> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BooleanArray")
+            .field("data", &self.data)
+            .field("null_mask", &(self.null_mask.len() != 0).then_some(&self.null_mask))
+            .field("len", &self.len)
+            .field("_phantom", &self._phantom)
+            .finish()
+    }
+}
+
 impl Display for BooleanArray<()> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         // Compute null count
-        let null_count = match &self.null_mask {
+        let null_count = match self.null_mask() {
             Some(mask) => self.len - mask.count_ones(),
             None => 0,
         };
@@ -396,13 +413,13 @@ impl BooleanArray<()> {
     pub(crate) fn shared_window(&self, offset: usize, len: usize) -> Option<Self> {
         assert!(offset + len <= self.len, "slice out of bounds");
         let data = self.data.shared_window(offset, len)?;
-        let null_mask = self.null_mask.as_ref().map(|m| {
+        let null_mask = self.null_mask().map(|m| {
             m.shared_window(offset, len)
                 .unwrap_or_else(|| m.slice_clone(offset, len))
         });
         Some(BooleanArray {
             data,
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             len,
             _phantom: PhantomData,
         })
@@ -414,14 +431,14 @@ impl BooleanArray<()> {
     /// If any of these buffers are owned and the `Arc` has multiple strong
     /// references, the array is cloned before conversion.
     pub(crate) fn into_shared(self: Arc<Self>) -> Arc<Self> {
-        let mask_owned = self.null_mask.as_ref().is_some_and(|m| m.bits.is_owned());
+        let mask_owned = self.null_mask().is_some_and(|m| m.bits.is_owned());
         if !self.data.bits.is_owned() && !mask_owned {
             return self;
         }
         let arr = Arc::try_unwrap(self).unwrap_or_else(|arc| (*arc).clone());
         Arc::new(BooleanArray {
             data: arr.data.into_shared(),
-            null_mask: arr.null_mask.map(Bitmask::into_shared),
+            null_mask: if mask_owned { arr.null_mask.into_shared() } else { arr.null_mask },
             ..arr
         })
     }
@@ -442,7 +459,7 @@ impl MaskedArray for BooleanArray<()> {
     /// Panics if `start > end` or `end > len`.
     fn delete_range(&mut self, start: usize, end: usize) {
         self.data.delete_range(start, end);
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.delete_range(start, end);
         }
         self.len = self.data.len();
@@ -479,7 +496,7 @@ impl MaskedArray for BooleanArray<()> {
     #[inline]
     fn set(&mut self, idx: usize, value: bool) {
         self.data.set(idx, value);
-        if let Some(nmask) = &mut self.null_mask {
+        if let Some(nmask) = self.null_mask_mut() {
             nmask.set(idx, true);
         }
     }
@@ -488,7 +505,7 @@ impl MaskedArray for BooleanArray<()> {
     /// Returns `None` if the value is null.
     #[inline(always)]
     unsafe fn get_unchecked(&self, idx: usize) -> Option<bool> {
-        if let Some(mask) = &self.null_mask {
+        if let Some(mask) = self.null_mask() {
             if !unsafe { mask.get_unchecked(idx) } {
                 return None;
             }
@@ -500,7 +517,7 @@ impl MaskedArray for BooleanArray<()> {
     #[inline(always)]
     unsafe fn set_unchecked(&mut self, idx: usize, value: bool) {
         unsafe { self.data.set_unchecked(idx, value) };
-        if let Some(nmask) = &mut self.null_mask {
+        if let Some(nmask) = self.null_mask_mut() {
             unsafe { nmask.set_unchecked(idx, true) };
         }
     }
@@ -544,7 +561,7 @@ impl MaskedArray for BooleanArray<()> {
     fn push(&mut self, value: bool) {
         let idx = self.len;
         self.data.set(idx, value);
-        if let Some(nm) = &mut self.null_mask {
+        if let Some(nm) = self.null_mask_mut() {
             nm.set(idx, true);
         }
         self.len += 1;
@@ -561,7 +578,7 @@ impl MaskedArray for BooleanArray<()> {
         // Unsafe write to data
         unsafe { self.data.set_unchecked(idx, value) };
         // Unsafe write to null mask if it exists
-        if let Some(mask) = self.null_mask.as_mut() {
+        if let Some(mask) = self.null_mask_mut() {
             unsafe { mask.set_unchecked(idx, true) };
         }
         self.len += 1;
@@ -573,12 +590,11 @@ impl MaskedArray for BooleanArray<()> {
         assert!(offset + len <= self.len, "slice out of bounds");
         let sliced_data = self.data.slice_clone(offset, len);
         let sliced_mask = self
-            .null_mask
-            .as_ref()
+            .null_mask()
             .map(|mask| mask.slice_clone(offset, len));
         BooleanArray {
             data: sliced_data,
-            null_mask: sliced_mask,
+            null_mask: sliced_mask.unwrap_or_default(),
             len,
             _phantom: PhantomData,
         }
@@ -596,23 +612,37 @@ impl MaskedArray for BooleanArray<()> {
 
     /// Returns a reference to the optional null mask.
     fn null_mask(&self) -> Option<&Bitmask> {
-        self.null_mask.as_ref()
+        (self.null_mask.len() != 0).then_some(&self.null_mask)
     }
 
     /// Returns a mutable reference to the optional null mask.
     fn null_mask_mut(&mut self) -> Option<&mut Bitmask> {
-        self.null_mask.as_mut()
+        (self.null_mask.len() != 0).then_some(&mut self.null_mask)
     }
 
     /// Sets the null mask with a supplied mask
     fn set_null_mask(&mut self, mask: Option<Bitmask>) {
-        self.null_mask = mask
+        self.null_mask = mask.unwrap_or_default()
     }
 
     /// Resizes the data by 'n' and fills any new values
     /// with 'value'
     fn resize(&mut self, n: usize, value: bool) {
-        self.data.resize(n, value)
+        let len = self.len;
+        // Drop reserved bits past the last element, which the new values replace.
+        if self.data.len() > len {
+            self.data.resize(len, false);
+        }
+        self.data.resize(n, value);
+        self.len = n;
+        if let Some(mask) = self.null_mask_mut() {
+            if mask.len() > len {
+                // Keep the rows that `with_capacity` reserved in the null mask.
+                mask.set_range(n.min(len), n.max(len), true);
+            } else {
+                mask.resize(n, true);
+            }
+        }
     }
 
     /// Override the default so we only increment `len` once.
@@ -620,12 +650,12 @@ impl MaskedArray for BooleanArray<()> {
     fn push_null(&mut self) {
         let idx = self.len;
         self.data.set(idx, false);
-        match self.null_mask.as_mut() {
+        match self.null_mask_mut() {
             Some(m) => m.set(idx, false),
             None => {
                 let mut nm = Bitmask::new_set_all(idx + 1, true);
                 nm.set(idx, false);
-                self.null_mask = Some(nm);
+                self.set_null_mask(Some(nm));
             }
         }
         self.len += 1;
@@ -636,12 +666,12 @@ impl MaskedArray for BooleanArray<()> {
         let start = self.len;
         let end = start + n;
         self.data.resize(end, false);
-        if let Some(nm) = &mut self.null_mask {
+        if let Some(nm) = self.null_mask_mut() {
             nm.set_range(start, end, false);
         } else {
             let mut nm = Bitmask::new_set_all(end, true);
             nm.set_range(start, end, false);
-            self.null_mask = Some(nm);
+            self.set_null_mask(Some(nm));
         }
         self.len = end;
     }
@@ -651,12 +681,12 @@ impl MaskedArray for BooleanArray<()> {
     unsafe fn push_null_unchecked(&mut self) {
         let idx = self.len;
         unsafe { self.data.set_unchecked(idx, false) }; // safe sentinel
-        match self.null_mask.as_mut() {
+        match self.null_mask_mut() {
             Some(m) => unsafe { m.set_unchecked(idx, false) },
             None => {
                 let mut nm = Bitmask::new_set_all(idx + 1, true);
                 unsafe { nm.set_unchecked(idx, false) };
-                self.null_mask = Some(nm);
+                self.set_null_mask(Some(nm));
             }
         }
         self.len += 1;
@@ -667,7 +697,7 @@ impl MaskedArray for BooleanArray<()> {
     unsafe fn push_nulls_unchecked(&mut self, n: usize) {
         let start = self.len;
         self.data.resize(start + n, false);
-        if let Some(nm) = &mut self.null_mask {
+        if let Some(nm) = self.null_mask_mut() {
             nm.resize(start + n, true);
             for i in start..start + n {
                 unsafe { nm.set_unchecked(i, false) };
@@ -677,21 +707,20 @@ impl MaskedArray for BooleanArray<()> {
             for i in start..start + n {
                 unsafe { nm.set_unchecked(i, false) };
             }
-            self.null_mask = Some(nm);
+            self.set_null_mask(Some(nm));
         }
         self.len += n;
     }
 
     fn adjacent_window(&self, other: &Self) -> Option<Self> {
         let data = self.data.adjacent_window(&other.data)?;
-        let null_mask = match (&self.null_mask, &other.null_mask) {
+        let null_mask = match (self.null_mask(), other.null_mask()) {
             (None, None) => None,
             // Join the null masks without copying when they are consecutive windows
             // over one allocation. Otherwise, copy both into a new mask, treating a
             // missing mask as all set. The values remain shared in both cases.
             (a, b) => Some(
-                a.as_ref()
-                    .zip(b.as_ref())
+                a.zip(b)
                     .and_then(|(a, b)| a.adjacent_window(b))
                     .unwrap_or_else(|| {
                         let mut mask = Bitmask::default();
@@ -709,7 +738,7 @@ impl MaskedArray for BooleanArray<()> {
         };
         Some(BooleanArray {
             data,
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             len: self.len + other.len,
             _phantom: PhantomData,
         })
@@ -840,7 +869,7 @@ impl MaskedArray for BooleanArray<()> {
         self.len = new_len;
 
         // Handle null masks with unchecked operations
-        match (self.null_mask.as_mut(), other.null_mask.as_ref()) {
+        match (self.null_mask_mut(), other.null_mask()) {
             (Some(self_mask), Some(other_mask)) => {
                 let mut new_mask = Bitmask::new_set_all(new_len, true);
 
@@ -890,7 +919,7 @@ impl MaskedArray for BooleanArray<()> {
                     }
                 }
 
-                self.null_mask = Some(new_mask);
+                self.set_null_mask(Some(new_mask));
             }
             (None, None) => {}
         }
@@ -915,7 +944,7 @@ impl MaskedArray for BooleanArray<()> {
         let after_data = self.data.split_off(index);
 
         // Split the null mask if present
-        let after_mask = self.null_mask.as_mut().map(|mask| mask.split_off(index));
+        let after_mask = self.null_mask_mut().map(|mask| mask.split_off(index));
 
         // Update self length
         self.len = index;
@@ -923,7 +952,7 @@ impl MaskedArray for BooleanArray<()> {
         // Create the after array
         let after = BooleanArray {
             data: after_data,
-            null_mask: after_mask,
+            null_mask: after_mask.unwrap_or_default(),
             len: after_len,
             _phantom: PhantomData,
         };
@@ -945,13 +974,13 @@ impl MaskedArray for BooleanArray<()> {
         self.data.resize(start_len + values.len(), false);
         self.len = start_len + values.len();
         // Extend null mask if it exists
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.resize(start_len + values.len(), true);
         }
         // Now use unchecked operations since we have proper length
         for (i, &value) in values.iter().enumerate() {
             unsafe { self.data.set_unchecked(start_len + i, value) };
-            if let Some(mask) = &mut self.null_mask {
+            if let Some(mask) = self.null_mask_mut() {
                 unsafe { mask.set_unchecked(start_len + i, true) };
             }
         }
@@ -967,13 +996,13 @@ impl MaskedArray for BooleanArray<()> {
         self.data.resize(start_len + slice.len(), false);
         self.len = start_len + slice.len();
         // Extend null mask if it exists
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.resize(start_len + slice.len(), true);
         }
         // Now use unchecked operations since we have proper length
         for (i, &value) in slice.iter().enumerate() {
             unsafe { self.data.set_unchecked(start_len + i, value) };
-            if let Some(mask) = &mut self.null_mask {
+            if let Some(mask) = self.null_mask_mut() {
                 unsafe { mask.set_unchecked(start_len + i, true) };
             }
         }
@@ -1013,7 +1042,7 @@ impl<T: Send + Sync> BooleanArray<T> {
     /// Parallel iterator over Boolean values (nulls => `false`).
     pub fn par_iter(&self) -> impl ParallelIterator<Item = bool> + '_ {
         // capture once so the closure is `Fn`, not `FnMut`
-        let nmask = self.null_mask.as_ref();
+        let nmask = (self.null_mask.len() != 0).then_some(&self.null_mask);
         (0..self.len).into_par_iter().map(move |i| {
             // if there's a mask and the bit is cleared => null
             if let Some(m) = nmask {
@@ -1027,7 +1056,7 @@ impl<T: Send + Sync> BooleanArray<T> {
 
     /// Parallel nullable iterator (`None` for nulls).
     pub fn par_iter_opt(&self) -> impl ParallelIterator<Item = Option<bool>> + '_ {
-        let nmask = self.null_mask.as_ref();
+        let nmask = (self.null_mask.len() != 0).then_some(&self.null_mask);
         (0..self.len).into_par_iter().map(move |i| {
             if let Some(m) = nmask {
                 if unsafe { m.get_unchecked(i) } == false {
@@ -1045,7 +1074,7 @@ impl<T: Send + Sync> BooleanArray<T> {
         end: usize,
     ) -> impl ParallelIterator<Item = bool> + '_ {
         debug_assert!(start <= end && end <= self.len);
-        let nmask = self.null_mask.as_ref();
+        let nmask = (self.null_mask.len() != 0).then_some(&self.null_mask);
         (start..end).into_par_iter().map(move |i| {
             if let Some(m) = nmask {
                 if unsafe { m.get_unchecked(i) } == false {
@@ -1063,7 +1092,7 @@ impl<T: Send + Sync> BooleanArray<T> {
         end: usize,
     ) -> impl ParallelIterator<Item = Option<bool>> + '_ {
         debug_assert!(start <= end && end <= self.len);
-        let nmask = self.null_mask.as_ref();
+        let nmask = (self.null_mask.len() != 0).then_some(&self.null_mask);
         (start..end).into_par_iter().map(move |i| {
             if let Some(m) = nmask {
                 if unsafe { m.get_unchecked(i) } == false {
@@ -1080,7 +1109,7 @@ impl<T: Send + Sync> BooleanArray<T> {
         start: usize,
         end: usize,
     ) -> impl ParallelIterator<Item = bool> + '_ {
-        let nmask = self.null_mask.as_ref();
+        let nmask = (self.null_mask.len() != 0).then_some(&self.null_mask);
         (start..end).into_par_iter().map(move |i| {
             if let Some(m) = nmask {
                 if unsafe { m.get_unchecked(i) } == false {
@@ -1097,7 +1126,7 @@ impl<T: Send + Sync> BooleanArray<T> {
         start: usize,
         end: usize,
     ) -> impl ParallelIterator<Item = Option<bool>> + '_ {
-        let nmask = self.null_mask.as_ref();
+        let nmask = (self.null_mask.len() != 0).then_some(&self.null_mask);
         (start..end).into_par_iter().map(move |i| {
             if let Some(m) = nmask {
                 if unsafe { m.get_unchecked(i) } == false {
@@ -1126,7 +1155,7 @@ impl<'a> crate::traits::consolidate::Consolidate for Vec<crate::aliases::Boolean
         );
 
         let total_len: usize = self.iter().map(|(_, _, len)| *len).sum();
-        let has_nulls = self.iter().any(|(arr, _, _)| arr.null_mask.is_some());
+        let has_nulls = self.iter().any(|(arr, _, _)| arr.null_mask().is_some());
 
         // Data is pre-sized; every bit gets written via `set_unchecked` so
         // the initial value doesn't matter. The mask starts all-valid
@@ -1183,7 +1212,7 @@ impl Default for BooleanArray<()> {
     fn default() -> Self {
         BooleanArray {
             data: Bitmask::default(),
-            null_mask: None,
+            null_mask: Bitmask::default(),
             len: 0,
             _phantom: PhantomData,
         }
@@ -1211,13 +1240,13 @@ mod tests {
         let arr = BooleanArray::default();
         assert_eq!(arr.len(), 0);
         assert!(arr.data.is_empty());
-        assert!(arr.null_mask.is_none());
+        assert!(arr.null_mask().is_none());
 
         let mut arr = BooleanArray::with_capacity(100, true);
         assert_eq!(arr.len(), 0);
         assert_eq!(arr.data.capacity(), 100); // logical bits reserved
-        assert!(arr.null_mask.is_some());
-        assert_eq!(arr.null_mask.as_ref().unwrap().capacity(), 100);
+        assert!(arr.null_mask().is_some());
+        assert_eq!(arr.null_mask().unwrap().capacity(), 100);
 
         // Reserved null-mask slots must default to valid (1).
         assert_eq!(arr.null_count(), 0);
@@ -1264,7 +1293,7 @@ mod tests {
         arr.push_null();
         assert_eq!(arr.len(), 1);
         assert_eq!(arr.get(0), None);
-        assert!(arr.null_mask.is_some());
+        assert!(arr.null_mask().is_some());
     }
 
     #[test]
@@ -1364,9 +1393,9 @@ mod tests {
     #[test]
     fn null_mask_inserted_on_first_push_null() {
         let mut arr = BooleanArray::default();
-        assert!(arr.null_mask.is_none());
+        assert!(arr.null_mask().is_none());
         arr.push_null();
-        assert!(arr.null_mask.is_some());
+        assert!(arr.null_mask().is_some());
         assert!(arr.is_null(0));
     }
 
@@ -1516,7 +1545,7 @@ mod tests {
         let result = views.consolidate();
 
         assert_eq!(result.len(), 5);
-        assert_eq!(result.null_mask.as_ref().map(|m| m.len()), Some(5));
+        assert_eq!(result.null_mask().map(|m| m.len()), Some(5));
         assert_eq!(result.get(0), Some(true));
         assert_eq!(result.get(1), None);
         assert_eq!(result.get(2), Some(false));
@@ -1591,7 +1620,7 @@ mod tests_parallel {
         // null mask bits: 1,1,0,1,1  (index 2 is null)
         let mask = Bitmask::from_bools(&[true, true, false, true, true]);
         let mut arr = BooleanArray::from_slice(&[true, false, true, false, true]);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
         let v: Vec<_> = arr.par_iter_range_opt(0, 5).collect();
         assert_eq!(
             v,
@@ -1611,7 +1640,7 @@ mod tests_parallel {
         // null mask bits: 1,0,0,1,1,0  (only 0,3,4 valid)
         let mask = Bitmask::from_bools(&[true, false, false, true, true, false]);
         let mut arr = BooleanArray::from_slice(&[true, false, true, false, true, false]);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
         let v: Vec<_> = unsafe { arr.par_iter_opt_unchecked(0, 6) }.collect();
         assert_eq!(
             v,
@@ -1674,7 +1703,7 @@ mod tests_parallel {
     fn par_iter_opt_unchecked_all_null() {
         let mask = Bitmask::new_set_all(4, false); // all null
         let mut arr = BooleanArray::from_slice(&[true, false, true, false]);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
         let v: Vec<_> = unsafe { arr.par_iter_opt_unchecked(0, 4) }.collect();
         assert_eq!(v, vec![None, None, None, None]);
     }
@@ -1688,7 +1717,7 @@ mod tests_parallel {
 
         // Second array: [false, true], null mask: [valid, null]
         let mut arr2 = BooleanArray::from_slice(&[false, true]);
-        arr2.null_mask = Some(Bitmask::from_bools(&[true, false]));
+        arr2.set_null_mask(Some(Bitmask::from_bools(&[true, false])));
 
         // Pre-checks
         assert_eq!(arr1.len(), 3);
@@ -1717,7 +1746,7 @@ mod tests_parallel {
         assert_eq!(arr1.data.get(4), true); // Bit is true, but null mask makes it None
 
         // Null mask correctness
-        let null_mask = arr1.null_mask.as_ref().unwrap();
+        let null_mask = arr1.null_mask().unwrap();
         assert!(null_mask.get(0));
         assert!(null_mask.get(1));
         assert!(null_mask.get(2));
@@ -1736,11 +1765,11 @@ mod tests_parallel {
 
         // self: 5 elements, all valid - null_mask.len() == 5 (not byte aligned).
         let mut arr = BooleanArray::from_slice(&[true, false, true, false, true]);
-        arr.null_mask = Some(Bitmask::new_set_all(5, true));
+        arr.set_null_mask(Some(Bitmask::new_set_all(5, true)));
 
         // other: 3 elements with mask = [valid, null, valid].
         let mut other = BooleanArray::from_slice(&[true, false, true]);
-        other.null_mask = Some(Bitmask::from_bools(&[true, false, true]));
+        other.set_null_mask(Some(Bitmask::from_bools(&[true, false, true])));
 
         arr.append_array(&other);
 
@@ -1775,12 +1804,12 @@ mod tests_parallel {
         // self has length 5 with a present-everywhere null mask, so
         // null_mask.len() == 5 (not a byte boundary).
         let mut arr = BooleanArray::from_slice(&[true, false, true, false, true]);
-        arr.null_mask = Some(Bitmask::new_set_all(5, true));
+        arr.set_null_mask(Some(Bitmask::new_set_all(5, true)));
 
         // other has 3 entries and no null mask - every appended position
         // is implicitly valid.
         let other = BooleanArray::from_slice(&[false, true, false]);
-        assert!(other.null_mask.is_none());
+        assert!(other.null_mask().is_none());
 
         arr.append_array(&other);
 

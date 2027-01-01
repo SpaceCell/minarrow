@@ -66,7 +66,7 @@ use crate::traits::concatenate::Concatenate;
 use crate::traits::view::View;
 use crate::{
     Array, Bitmask, BooleanArray, CategoricalArray, FloatArray, Integer, IntegerArray,
-    NumericArray, StringAVT, StringArray, TextArray, Vec64,
+    MaskedArray, NumericArray, StringAVT, StringArray, TextArray, Vec64,
 };
 use num_traits::FromPrimitive;
 
@@ -394,7 +394,7 @@ macro_rules! int_to_bool_from {
                     data.set(i, v != 0);
                 }
                 // Null mask remains identical
-                BooleanArray::new(data, src.null_mask.clone())
+                BooleanArray::new(data, src.null_mask().cloned())
             }
         }
     };
@@ -423,7 +423,7 @@ macro_rules! float_to_bool_from {
                 for (i, &v) in src.data.iter().enumerate() {
                     data.set(i, v != 0.0);
                 }
-                BooleanArray::new(data, src.null_mask.clone())
+                BooleanArray::new(data, src.null_mask().cloned())
             }
         }
     };
@@ -654,9 +654,9 @@ macro_rules! string_to_cat {
                 // Whole-array windows reuse the source mask. Partial windows
                 // copy their range of the mask into a new bitmask.
                 let null_mask = if offset == 0 && len == n_rows {
-                    src.null_mask.clone()
+                    src.null_mask().cloned()
                 } else {
-                    src.null_mask.as_ref().map(|mask| mask.slice_clone(offset, len))
+                    src.null_mask().map(|mask| mask.slice_clone(offset, len))
                 };
 
                 Ok(CategoricalArray {
@@ -723,11 +723,7 @@ macro_rules! cat_to_string {
                     offsets.push(pos);
                 }
 
-                Ok(StringArray {
-                    offsets: offsets.into(),
-                    data: data.into(),
-                    null_mask: src.null_mask.clone(),
-                })
+                Ok(StringArray::from_parts(offsets, data, src.null_mask.clone()))
             }
         }
     };

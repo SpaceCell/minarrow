@@ -72,8 +72,8 @@ pub fn decimal_binary<T: Integer + 'static>(
     }
 
     let merged_mask = merge_bitmasks_to_new(
-        lhs.null_mask.as_ref().map(|m| (m, lhs_offset, len)),
-        rhs.null_mask.as_ref().map(|m| (m, rhs_offset, rhs_len)),
+        lhs.null_mask().map(|m| (m, lhs_offset, len)),
+        rhs.null_mask().map(|m| (m, rhs_offset, rhs_len)),
     );
 
     // Division and remainder mark zero divisors null, which requires an output
@@ -346,7 +346,7 @@ pub fn decimal_negate<T: Integer + 'static>(
             .ok_or_else(|| overflow_error("negate"))?;
     }
 
-    Ok(DecimalArray::new(out, arr.null_mask.clone(), arr.precision, arr.scale))
+    Ok(DecimalArray::new(out, arr.null_mask().cloned(), arr.precision, arr.scale))
 }
 
 /// Element-wise absolute value on a decimal array.
@@ -372,7 +372,7 @@ pub fn decimal_abs<T: Integer + 'static>(
         }
     }
 
-    Ok(DecimalArray::new(out, arr.null_mask.clone(), arr.precision, arr.scale))
+    Ok(DecimalArray::new(out, arr.null_mask().cloned(), arr.precision, arr.scale))
 }
 
 /// Rescale a decimal array to a new scale, multiplying or dividing the raw
@@ -418,7 +418,7 @@ pub fn decimal_rescale<T: Integer + 'static>(
         }
     }
 
-    Ok(DecimalArray::new(out, arr.null_mask.clone(), arr.precision, new_scale))
+    Ok(DecimalArray::new(out, arr.null_mask().cloned(), arr.precision, new_scale))
 }
 
 /// Element-wise comparison of two decimal arrays, returning a `Bitmask`.
@@ -1063,7 +1063,7 @@ mod tests {
         let b = dec32(&[-1, -1], 9, 0);
         let result = decimal_binary((&a, 0, a.len()), (&b, 0, b.len()), Remainder).unwrap();
         assert_eq!(result.data.as_slice(), &[0, 0]);
-        assert!(result.null_mask.is_none());
+        assert!(result.null_mask().is_none());
     }
 
     // -----------------------------------------------------------------------

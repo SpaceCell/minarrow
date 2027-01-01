@@ -133,7 +133,7 @@ macro_rules! decimal_to_integer {
                 })
             })
             .collect();
-        Ok(Arc::new(IntegerArray::new(data?, $arc.null_mask.clone())))
+        Ok(Arc::new(IntegerArray::new(data?, $arc.null_mask().cloned())))
     }};
 }
 
@@ -149,7 +149,7 @@ macro_rules! decimal_to_float {
             .iter()
             .map(|v| v.to_f64().unwrap() as f32 / scale_factor)
             .collect();
-        Ok(Arc::new(FloatArray::new(data, $arc.null_mask.clone())))
+        Ok(Arc::new(FloatArray::new(data, $arc.null_mask().cloned())))
     }};
     ($arc:expr, f64) => {{
         use num_traits::ToPrimitive;
@@ -160,7 +160,7 @@ macro_rules! decimal_to_float {
             .iter()
             .map(|v| v.to_f64().unwrap() / scale_factor)
             .collect();
-        Ok(Arc::new(FloatArray::new(data, $arc.null_mask.clone())))
+        Ok(Arc::new(FloatArray::new(data, $arc.null_mask().cloned())))
     }};
 }
 
@@ -172,7 +172,7 @@ macro_rules! decimal_to_bool {
         for (i, v) in $arc.data.as_slice().iter().enumerate() {
             data.set(i, !num_traits::Zero::is_zero(v));
         }
-        Ok(Arc::new(BooleanArray::new(data, $arc.null_mask.clone())))
+        Ok(Arc::new(BooleanArray::new(data, $arc.null_mask().cloned())))
     }};
 }
 
@@ -286,25 +286,25 @@ impl NumericArray {
     pub fn null_mask(&self) -> Option<&Bitmask> {
         match self {
             #[cfg(feature = "extended_numeric_types")]
-            NumericArray::Int8(arr) => arr.null_mask.as_ref(),
+            NumericArray::Int8(arr) => arr.null_mask(),
             #[cfg(feature = "extended_numeric_types")]
-            NumericArray::Int16(arr) => arr.null_mask.as_ref(),
-            NumericArray::Int32(arr) => arr.null_mask.as_ref(),
-            NumericArray::Int64(arr) => arr.null_mask.as_ref(),
+            NumericArray::Int16(arr) => arr.null_mask(),
+            NumericArray::Int32(arr) => arr.null_mask(),
+            NumericArray::Int64(arr) => arr.null_mask(),
             #[cfg(feature = "extended_numeric_types")]
-            NumericArray::UInt8(arr) => arr.null_mask.as_ref(),
+            NumericArray::UInt8(arr) => arr.null_mask(),
             #[cfg(feature = "extended_numeric_types")]
-            NumericArray::UInt16(arr) => arr.null_mask.as_ref(),
-            NumericArray::UInt32(arr) => arr.null_mask.as_ref(),
-            NumericArray::UInt64(arr) => arr.null_mask.as_ref(),
-            NumericArray::Float32(arr) => arr.null_mask.as_ref(),
-            NumericArray::Float64(arr) => arr.null_mask.as_ref(),
+            NumericArray::UInt16(arr) => arr.null_mask(),
+            NumericArray::UInt32(arr) => arr.null_mask(),
+            NumericArray::UInt64(arr) => arr.null_mask(),
+            NumericArray::Float32(arr) => arr.null_mask(),
+            NumericArray::Float64(arr) => arr.null_mask(),
             #[cfg(feature = "decimal")]
-            NumericArray::Decimal32(arr) => arr.null_mask.as_ref(),
+            NumericArray::Decimal32(arr) => arr.null_mask(),
             #[cfg(feature = "decimal")]
-            NumericArray::Decimal64(arr) => arr.null_mask.as_ref(),
+            NumericArray::Decimal64(arr) => arr.null_mask(),
             #[cfg(feature = "decimal")]
-            NumericArray::Decimal128(arr) => arr.null_mask.as_ref(),
+            NumericArray::Decimal128(arr) => arr.null_mask(),
             NumericArray::Null => None,
         }
     }
@@ -992,14 +992,17 @@ impl NumericArray {
                     Ok(owned) => {
                         let data: Vec64<f64> =
                             owned.data.as_slice().iter().map(|&v| v as f64).collect();
-                        NumericArray::Float64(Arc::new(FloatArray::new(data, owned.null_mask)))
+                        NumericArray::Float64(Arc::new(FloatArray::new(
+                            data,
+                            Some(owned.null_mask).filter(|m| !m.is_empty()),
+                        )))
                     }
                     Err(shared) => {
                         let data: Vec64<f64> =
                             shared.data.as_slice().iter().map(|&v| v as f64).collect();
                         NumericArray::Float64(Arc::new(FloatArray::new(
                             data,
-                            shared.null_mask.clone(),
+                            shared.null_mask().cloned(),
                         )))
                     }
                 }
@@ -1018,7 +1021,10 @@ impl NumericArray {
                             .iter()
                             .map(|v| v.to_f64().unwrap() / scale_factor)
                             .collect();
-                        NumericArray::Float64(Arc::new(FloatArray::new(data, owned.null_mask)))
+                        NumericArray::Float64(Arc::new(FloatArray::new(
+                            data,
+                            Some(owned.null_mask).filter(|m| !m.is_empty()),
+                        )))
                     }
                     Err(shared) => {
                         let data: Vec64<f64> = shared
@@ -1029,7 +1035,7 @@ impl NumericArray {
                             .collect();
                         NumericArray::Float64(Arc::new(FloatArray::new(
                             data,
-                            shared.null_mask.clone(),
+                            shared.null_mask().cloned(),
                         )))
                     }
                 }

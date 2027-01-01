@@ -458,7 +458,7 @@ mod tests {
 
         let mut mask = Bitmask::new_set_all(4, true);
         mask.set(2, false);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
 
         let arc = Arc::new(arr);
         let view = BooleanArrayV::new(arc, 0, 4);
@@ -517,7 +517,7 @@ mod tests {
 
         let mut mask = Bitmask::new_set_all(3, true);
         mask.set(0, false);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
 
         let arc = Arc::new(arr);
         let view = BooleanArrayV::new(arc, 1, 2);

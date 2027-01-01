@@ -46,7 +46,7 @@ mod tests {
     use crate::kernels::bitmask::merge_bitmasks_to_new;
     use crate::structs::variants::float::FloatArray;
     use crate::structs::variants::integer::IntegerArray;
-    use crate::{Bitmask, MaskedArray, Vec64, vec64};
+    use crate::{Bitmask, Float, Integer, MaskedArray, Vec64, vec64};
 
     use crate::enums::operators::ArithmeticOperator;
     use crate::kernels::arithmetic::dispatch::{
@@ -62,10 +62,10 @@ mod tests {
 
     fn assert_int<T>(arr: &IntegerArray<T>, values: &[T], valid: Option<&[bool]>)
     where
-        T: num_traits::PrimInt + std::fmt::Debug,
+        T: Integer,
     {
         assert_eq!(arr.data.as_slice(), values);
-        match (valid, &arr.null_mask) {
+        match (valid, arr.null_mask()) {
             (None, None) => {}
             (Some(expected), Some(mask)) => {
                 for (i, bit) in expected.iter().enumerate() {
@@ -85,10 +85,10 @@ mod tests {
 
     fn assert_float<T>(arr: &FloatArray<T>, values: &[T], valid: Option<&[bool]>)
     where
-        T: num_traits::Float + std::fmt::Debug,
+        T: Float + std::fmt::Debug,
     {
         assert_eq!(arr.data.as_slice(), values);
-        match (valid, &arr.null_mask) {
+        match (valid, arr.null_mask()) {
             (None, None) => {}
             (Some(expected), Some(mask)) => {
                 for (i, bit) in expected.iter().enumerate() {
@@ -418,7 +418,7 @@ mod tests {
                 let mask = bitmask(&[true, false, true, false]);
                 let arr = $apply_fn(lhs, rhs, ArithmeticOperator::Multiply, Some(&mask)).unwrap();
                 assert_eq!(arr.data.as_slice(), &[0.5 as $ty, 0.0, 27.0, 0.0]);
-                assert_eq!(arr.null_mask.as_ref().unwrap().len(), 4);
+                assert_eq!(arr.null_mask().unwrap().len(), 4);
 
                 // Empty
                 let arr = $apply_fn(&[], &[], ArithmeticOperator::Add, None).unwrap();
@@ -491,10 +491,10 @@ mod tests {
                 let out64 = apply_float_f64(&a, &b, op, Some(&mask)).unwrap();
                 let out32 = apply_float_f32(&a32, &b32, op, Some(&mask)).unwrap();
                 let out_int = apply_int_i64(&x, &y, op, Some(&mask)).unwrap();
-                let mask64 = out64.null_mask.as_ref().unwrap();
-                let mask32 = out32.null_mask.as_ref().unwrap();
-                let mask_int = out_int.null_mask.as_ref().unwrap();
                 for i in 0..len {
+                    let mask64 = out64.null_mask().unwrap();
+                    let mask32 = out32.null_mask().unwrap();
+                    let mask_int = out_int.null_mask().unwrap();
                     let (e64, e32) = match op {
                         Add => (a[i] + b[i], a32[i] + b32[i]),
                         Subtract => (a[i] - b[i], a32[i] - b32[i]),
@@ -525,9 +525,9 @@ mod tests {
 
             let fma64 = apply_fma_f64(&a, &b, &c, Some(&mask)).unwrap();
             let fma32 = apply_fma_f32(&a32, &b32, &c32, Some(&mask)).unwrap();
-            let fma_mask64 = fma64.null_mask.as_ref().unwrap();
-            let fma_mask32 = fma32.null_mask.as_ref().unwrap();
             for i in 0..len {
+                let fma_mask64 = fma64.null_mask().unwrap();
+                let fma_mask32 = fma32.null_mask().unwrap();
                 let (e64, e32) = (a[i] * b[i] + c[i], a32[i] * b32[i] + c32[i]);
                 assert!(same_f64(fma64.data[i], e64), "fma f64, len {len}, row {i}");
                 assert!(same_f32(fma32.data[i], e32), "fma f32, len {len}, row {i}");
@@ -549,7 +549,7 @@ mod tests {
                 let mask = bitmask(&valid);
                 for op in [Add, Remainder, Power, FloorDiv] {
                     let out = apply_int_i64(&x, &y, op, Some(&mask)).unwrap();
-                    let out_mask = out.null_mask.as_ref().unwrap();
+                    let out_mask = out.null_mask().unwrap();
                     for i in 0..len {
                         let expected = match op {
                             _ if !valid[i] => None,
@@ -573,7 +573,7 @@ mod tests {
                     let x: Vec64<i8> = (0..len).map(|i| i as i8).collect();
                     let y: Vec64<i8> = (0..len).map(|i| (i % 7) as i8).collect();
                     let out = apply_int_i8(&x, &y, Add, Some(&mask)).unwrap();
-                    let out_mask = out.null_mask.as_ref().unwrap();
+                    let out_mask = out.null_mask().unwrap();
                     for i in 0..len {
                         let expected = if valid[i] { x[i].wrapping_add(y[i]) } else { 0 };
                         assert_eq!(out_mask.get(i), valid[i], "i8, len {len}, row {i}");
@@ -672,7 +672,7 @@ mod tests {
         let rhs_slice = (&rhs, 0, rhs.len());
         let out = apply_datetime_i64(lhs_slice, rhs_slice, ArithmeticOperator::Add).unwrap();
         assert_eq!(out.data.as_slice(), &[1_010, 2_020, 3_030]);
-        assert!(out.null_mask.is_none());
+        assert!(out.null_mask().is_none());
     }
 
     #[cfg(feature = "datetime")]
@@ -731,15 +731,14 @@ mod tests {
 
         // Masked
         let mut lhs_masked = lhs.clone();
-        lhs_masked.null_mask = Some(mask.clone());
+        lhs_masked.set_null_mask(Some(mask.clone()));
         let lhs_slice_masked = (&lhs_masked, 0, lhs_masked.len());
         let out = apply_datetime_i64(lhs_slice_masked, rhs_slice, ArithmeticOperator::Add).unwrap();
         let expected = vec![11, 0, 33, 44];
         let mask_vec: Vec<bool> = (0..4).map(|i| mask.get(i)).collect();
         assert_eq!(out.data.as_slice(), &expected);
         assert_eq!(
-            out.null_mask
-                .as_ref()
+            out.null_mask()
                 .map(|m| (0..4).map(|i| m.get(i)).collect::<Vec<_>>()),
             Some(mask_vec)
         );

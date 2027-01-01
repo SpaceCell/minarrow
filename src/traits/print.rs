@@ -482,6 +482,8 @@ fn timezone_offset(tz: &str, unix_seconds: i64) -> Option<time::UtcOffset> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(any(feature = "decimal", feature = "datetime_ops"))]
+    use crate::MaskedArray;
 
     #[cfg(feature = "decimal")]
     #[test]
@@ -514,7 +516,7 @@ mod tests {
     fn test_value_to_string_decimal_null() {
         use crate::{Bitmask, DecimalArray};
         let mut da = DecimalArray::from_slice(&[0i64, 100], 10, 2);
-        da.null_mask = Some(Bitmask::from_bools(&[false, true]));
+        da.set_null_mask(Some(Bitmask::from_bools(&[false, true])));
         let arr = Array::from_decimal64(da);
         assert_eq!(value_to_string(&arr, 0), "null");
         assert_eq!(value_to_string(&arr, 1), "1.00");
@@ -559,9 +561,9 @@ mod tests {
         let data: Vec<i64> = values.iter().map(|v| v.unwrap_or(0)).collect();
         let mut arr = crate::DatetimeArray::<i64>::from_slice(&data, dtype);
         if values.iter().any(|v| v.is_none()) {
-            arr.null_mask = Some(crate::Bitmask::from_bools(
+            arr.set_null_mask(Some(crate::Bitmask::from_bools(
                 &values.iter().map(|v| v.is_some()).collect::<Vec<_>>(),
-            ));
+            )));
         }
         arr
     }
@@ -588,7 +590,7 @@ mod tests {
     fn test_date32_prints_iso_date() {
         use crate::{DatetimeArray, Dt};
         let mut arr = DatetimeArray::<i32>::from_slice(&[20461, 0, -1], Dt::Date32);
-        arr.null_mask = Some(crate::Bitmask::from_bools(&[true, true, false]));
+        arr.set_null_mask(Some(crate::Bitmask::from_bools(&[true, true, false])));
         assert_eq!(arr.to_string().lines().last(), Some("[2026-01-08, 1970-01-01, null]"));
 
         let array = Array::from_datetime_i32(arr);
@@ -879,7 +881,7 @@ mod tests {
     fn test_time_of_day_prints_hours_minutes_seconds() {
         use crate::{DatetimeArray, Dt, TimeUnit};
         let mut arr = DatetimeArray::<i32>::from_slice(&[34_200, 0, 86_399, 0], Dt::Time32(TimeUnit::Seconds));
-        arr.null_mask = Some(crate::Bitmask::from_bools(&[true, true, true, false]));
+        arr.set_null_mask(Some(crate::Bitmask::from_bools(&[true, true, true, false])));
         assert_eq!(arr.to_string().lines().last(), Some("[09:30:00, 00:00:00, 23:59:59, null]"));
 
         let arr = timestamp_array(

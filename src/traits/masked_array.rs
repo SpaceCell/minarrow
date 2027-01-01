@@ -150,9 +150,9 @@ pub trait MaskedArray {
 
     /// Resizes the array to contain `n` elements, via a call into self.data.resize().
     ///
-    /// If `n` is greater than the current length, new elements are added using `T::default()`.
-    /// If `n` is smaller, the array is truncated. This only affects the data buffer,
-    /// not the null mask.
+    /// If `n` is greater than the current length, new elements are added using `value`.
+    /// If `n` is smaller, the array is truncated. The null mask is resized to match when
+    /// there is one, and new elements are not null.
     fn resize(&mut self, n: usize, value: Self::LogicalType);
 
     /// **************************************************

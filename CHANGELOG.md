@@ -60,6 +60,7 @@ While some of these improvements introduce breaking changes, making them at this
 - Fixed row counts in nullable dictionary string arithmetic.
 - Fixed `CategoricalArray::insert_rows` to support null rows with categorical codes.
 - View equality no longer depends on whether null counts have been computed and cached, consistent with `ArrayV`.
+- `resize` on arrays now also resizes the null mask.
 
 ### Breaking changes
 
@@ -78,6 +79,7 @@ While some of these improvements introduce breaking changes, making them at this
 - `Array`, `NumericArray`, `TextArray`, `TemporalArray`, `ArrowType`, `Dt`, `CategoricalIndexType`, `TimeUnit`, `IntervalUnit` and `Scalar` now have C ABI-compatible layouts with fixed discriminants across feature configurations.
 - `Table`, `Field`, `FieldArray` and `Schema` now have C ABI-compatible layouts.
 - `SuperTable`, `SuperArray`, `TableV`, `SuperTableV` and `SuperArrayV` now have C ABI-compatible layouts.
+- Null masks on `IntegerArray`, `FloatArray`, `DecimalArray`, `StringArray`, `DatetimeArray` and `BooleanArray` now have a C ABI-compatible layout, where an empty mask means no nulls. They are accessed through `null_mask()` and modified through `set_null_mask()`.
 - `Dt::Timestamp` now uses a C-compatible timezone representation. Existing expressions such as `Some("UTC".into())` remain valid; owned `String` values require `.into()`. With the `datetime` feature enabled, `ArrowType` increases from 32 to 48 bytes.
 - `Scalar::String32` and `Scalar::String64` now use C-compatible strings. `Scalar::Decimal128` uses `I128` to constrain the enum's size. Owned `String` and `i128` values require `.into()`, and the native `i128` value can be retrieved using `get()`.
 - Names on `SuperTable`, `TableV`, `Matrix`, `NdArray`, `SuperNdArray` and `Axis` are now accessed through `name()` and modified through `set_name()`. Axis coordinates are accessed through `coords()`.

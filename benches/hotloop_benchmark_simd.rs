@@ -50,7 +50,7 @@ mod benchmarks_simd {
         Array as ArrowArrayTrait, ArrayRef, Float64Array as ArrowF64Array,
         Int64Array as ArrowI64Array,
     };
-    use minarrow::{Array, Buffer, FloatArray, IntegerArray, NumericArray, Vec64};
+    use minarrow::{Array, FloatArray, IntegerArray, NumericArray, Vec64};
 
     #[inline(always)]
     fn simd_sum_i64<const LANES: usize>(data: &[i64]) -> i64 {
@@ -228,10 +228,7 @@ mod benchmarks_simd {
         let data_copy = data.clone();
 
         let start = Instant::now();
-        let int_arr = IntegerArray {
-            data: Buffer::from(data),
-            null_mask: None,
-        };
+        let int_arr = IntegerArray::new(data, None);
         let slice = int_arr.as_ref();
         let sum = simd_sum_i64_runtime(slice, simd_lanes);
         let dur_minarrow_direct = start.elapsed();
@@ -267,10 +264,7 @@ mod benchmarks_simd {
         let data_copy = data.clone();
 
         let start = Instant::now();
-        let array = Array::NumericArray(NumericArray::Int64(Arc::new(IntegerArray {
-            data: Buffer::from(data),
-            null_mask: None,
-        })));
+        let array = Array::NumericArray(NumericArray::Int64(Arc::new(IntegerArray::new(data, None))));
         let int_arr = array.num().i64();
         let slice = int_arr.as_ref();
         let sum = simd_sum_i64_runtime(slice, simd_lanes);
@@ -339,10 +333,7 @@ mod benchmarks_simd {
         let data_copy = data.clone();
 
         let start = Instant::now();
-        let float_arr = FloatArray {
-            data: Buffer::from(data),
-            null_mask: None,
-        };
+        let float_arr = FloatArray::new(data, None);
         let sum = simd_sum_f64_runtime(float_arr.as_ref(), simd_lanes);
         let dur_minarrow_direct_f64 = start.elapsed();
         println!(
@@ -376,10 +367,7 @@ mod benchmarks_simd {
         let data_copy = data.clone();
 
         let start = Instant::now();
-        let array = Array::NumericArray(NumericArray::Float64(Arc::new(FloatArray {
-            data: Buffer::from(data),
-            null_mask: None,
-        })));
+        let array = Array::NumericArray(NumericArray::Float64(Arc::new(FloatArray::new(data, None))));
         let float_arr = array.num().f64();
         let sum = simd_sum_f64_runtime(float_arr.as_ref(), simd_lanes);
         let dur_minarrow_enum_f64 = start.elapsed();

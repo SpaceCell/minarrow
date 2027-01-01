@@ -23,12 +23,21 @@ mod buffer_c_integration {
     use std::sync::Barrier;
     use std::thread;
 
-    use minarrow::{Array, Buffer, IntegerArray, StringArray, arr_i64, arr_str32, vec64};
+    use minarrow::{
+        Array, Buffer, IntegerArray, StringArray, arr_bool, arr_bool_opt, arr_f64, arr_f64_opt,
+        arr_i64, arr_i64_opt, arr_str32, arr_str32_opt, vec64,
+    };
+    #[cfg(feature = "decimal")]
+    use minarrow::{Bitmask, arr_dec64};
+    #[cfg(feature = "datetime")]
+    use minarrow::{Dt, arr_dt64, arr_dt64_opt};
 
     // Storage variant numbers of `Buffer`.
     const OWNED: u8 = 0;
     const SHARED: u8 = 1;
     const UNSAFE_MUT: u8 = 3;
+
+    type NullMaskCheck = unsafe extern "C" fn(*const c_void, *const bool, usize) -> c_int;
 
     #[link(name = "cinspect_buffer", kind = "static")]
     unsafe extern "C" {
@@ -39,6 +48,14 @@ mod buffer_c_integration {
             expected: *const i64,
             expected_len: usize,
         ) -> c_int;
+
+        fn c_integer_null_mask(array: *const c_void, expected: *const bool, len: usize) -> c_int;
+        #[cfg(feature = "decimal")]
+        fn c_decimal_null_mask(array: *const c_void, expected: *const bool, len: usize) -> c_int;
+        fn c_string_null_mask(array: *const c_void, expected: *const bool, len: usize) -> c_int;
+        #[cfg(feature = "datetime")]
+        fn c_datetime_null_mask(array: *const c_void, expected: *const bool, len: usize) -> c_int;
+        fn c_boolean_null_mask(array: *const c_void, expected: *const bool, len: usize) -> c_int;
 
         fn c_string_check(
             array: *const c_void,
@@ -63,6 +80,12 @@ mod buffer_c_integration {
             )
         };
         ok == 1
+    }
+
+    fn c_reads_null_mask<A>(read: NullMaskCheck, array: &A, expected: &[bool]) -> bool {
+        // SAFETY: Both pointers are valid for the duration of the call, and C only
+        // reads through them. The callers pass the function for the type of `array`.
+        unsafe { read(ptr::from_ref(array).cast(), expected.as_ptr(), expected.len()) == 1 }
     }
 
     fn c_reads_text(array: &StringArray<u32>, storage: u8, expected: &[&str]) -> bool {
@@ -93,6 +116,48 @@ mod buffer_c_integration {
         let shared = array.into_shared().num().i64();
         assert!(c_reads_integers(&shared, SHARED, &values));
         assert!(!c_reads_integers(&shared, SHARED, &[10, -20, 30, i64::MAX, 51]));
+    }
+
+    #[test]
+    fn c_reads_null_masks() {
+        let valid = [true, false, true];
+
+        let array = arr_i64![1, 2, 3].num().i64();
+        assert!(c_reads_null_mask(c_integer_null_mask, &*array, &[]));
+        let array = arr_i64_opt![Some(1), None::<i64>, Some(3)];
+        assert!(c_reads_null_mask(c_integer_null_mask, &*array.clone().num().i64(), &valid));
+        assert!(c_reads_null_mask(c_integer_null_mask, &*array.into_shared().num().i64(), &valid));
+
+        let array = arr_f64![1.0, 2.0, 3.0].num().f64();
+        assert!(c_reads_null_mask(c_integer_null_mask, &*array, &[]));
+        let array = arr_f64_opt![Some(1.0), None::<f64>, Some(3.0)].num().f64();
+        assert!(c_reads_null_mask(c_integer_null_mask, &*array, &valid));
+
+        #[cfg(feature = "decimal")]
+        {
+            let array = arr_dec64!(&[1, 2, 3], 18, 2).num().dec64();
+            assert!(c_reads_null_mask(c_decimal_null_mask, &*array, &[]));
+            let array = arr_dec64!(&[1, 0, 3], 18, 2; Bitmask::from_bools(&valid)).num().dec64();
+            assert!(c_reads_null_mask(c_decimal_null_mask, &*array, &valid));
+        }
+
+        let array = arr_str32!["a", "b", "c"].str().str32();
+        assert!(c_reads_null_mask(c_string_null_mask, &*array, &[]));
+        let array = arr_str32_opt![Some("a"), None::<&str>, Some("c")].str().str32();
+        assert!(c_reads_null_mask(c_string_null_mask, &*array, &valid));
+
+        #[cfg(feature = "datetime")]
+        {
+            let array = arr_dt64![Dt::Date64; 1, 2, 3].dt().dt64();
+            assert!(c_reads_null_mask(c_datetime_null_mask, &*array, &[]));
+            let array = arr_dt64_opt![Dt::Date64; Some(1), None::<i64>, Some(3)].dt().dt64();
+            assert!(c_reads_null_mask(c_datetime_null_mask, &*array, &valid));
+        }
+
+        let array = arr_bool![true, false, true].bool();
+        assert!(c_reads_null_mask(c_boolean_null_mask, &*array, &[]));
+        let array = arr_bool_opt![Some(true), None::<bool>, Some(true)].bool();
+        assert!(c_reads_null_mask(c_boolean_null_mask, &*array, &valid));
     }
 
     #[test]
@@ -139,6 +204,7 @@ mod buffer_c_integration {
                     start.wait();
                     for _ in 0..10_000 {
                         assert!(c_reads_integers(&array, storage, &values));
+                        assert!(c_reads_null_mask(c_integer_null_mask, &*array, &[]));
                     }
                 });
                 start.wait();

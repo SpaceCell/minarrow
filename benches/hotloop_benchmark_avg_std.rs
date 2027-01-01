@@ -40,7 +40,7 @@ mod benchmarks_avg {
         Array as ArrowArrayTrait, ArrayRef, Float64Array as ArrowF64Array,
         Int64Array as ArrowI64Array,
     };
-    use minarrow::{Array, Buffer, FloatArray, IntegerArray, NumericArray, Vec64};
+    use minarrow::{Array, FloatArray, IntegerArray, NumericArray, Vec64};
 
     use crate::fmt_duration_ns;
 
@@ -89,10 +89,7 @@ mod benchmarks_avg {
             // ----------- Minarrow i64 (enum) -----------
             let min_data: Vec64<i64> = (0..N as i64).collect();
             let start = Instant::now();
-            let array = Array::NumericArray(NumericArray::Int64(Arc::new(IntegerArray {
-                data: Buffer::from(min_data),
-                null_mask: None,
-            })));
+            let array = Array::NumericArray(NumericArray::Int64(Arc::new(IntegerArray::new(min_data, None))));
             let mut acc = 0i64;
             let int_arr = array.num().i64();
             let slice = int_arr.data.as_slice();
@@ -106,10 +103,7 @@ mod benchmarks_avg {
             // ----------- Minarrow i64 (direct struct, no enum) -----------
             let min_data: Vec64<i64> = (0..N as i64).collect();
             let start = Instant::now();
-            let int_arr = IntegerArray {
-                data: Buffer::from(min_data),
-                null_mask: None,
-            };
+            let int_arr = IntegerArray::new(min_data, None);
             let mut acc = 0i64;
             let slice = int_arr.data.as_slice();
             for &v in slice {
@@ -159,10 +153,7 @@ mod benchmarks_avg {
             // ----------- Minarrow f64 (enum) -----------
             let min_data_f64: Vec64<f64> = (0..N as i64).map(|x| x as f64).collect();
             let start = Instant::now();
-            let array = Array::NumericArray(NumericArray::Float64(Arc::new(FloatArray {
-                data: Buffer::from(min_data_f64),
-                null_mask: None,
-            })));
+            let array = Array::NumericArray(NumericArray::Float64(Arc::new(FloatArray::new(min_data_f64, None))));
             let mut acc = 0.0f64;
             let float_arr = array.num().f64();
             let slice = float_arr.data.as_slice();
@@ -176,10 +167,7 @@ mod benchmarks_avg {
             // ----------- Minarrow f64 (direct struct, no enum) -----------
             let min_data_f64: Vec64<f64> = (0..N as i64).map(|x| x as f64).collect();
             let start = Instant::now();
-            let float_arr = FloatArray {
-                data: Buffer::from(min_data_f64),
-                null_mask: None,
-            };
+            let float_arr = FloatArray::new(min_data_f64, None);
             let mut acc = 0.0f64;
             let slice = float_arr.data.as_slice();
             for &v in slice {

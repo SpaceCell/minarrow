@@ -50,9 +50,6 @@ pub fn apply_str_str<T: Integer>(
         result_offsets.push(T::try_from_usize(result_data.len())?);
     }
 
-    Ok(StringArray {
-        data: result_data.into(),
-        offsets: result_offsets.into(),
-        null_mask: None, // TODO: Handle null masks properly
-    })
+    // TODO: Handle null masks properly
+    Ok(StringArray::from_parts(result_offsets, result_data, None))
 }

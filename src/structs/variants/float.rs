@@ -55,7 +55,8 @@
 //! - Enum wrapping adds small overhead but remains faster than arrow-rs dynamic dispatch.
 //! - For latency-critical workloads, use direct `FloatArray`; otherwise differences are negligible.
 //!
-use std::fmt::{Display, Formatter};
+use std::fmt::{Debug, Display, Formatter};
+use std::mem::offset_of;
 
 use crate::enums::shape_dim::ShapeDim;
 use crate::traits::concatenate::Concatenate;
@@ -107,17 +108,21 @@ use vec64::Vec64;
 /// assert_eq!(arr.null_count(), 1);
 /// ```
 #[repr(C, align(64))]
-#[derive(PartialEq, Clone, Debug, Default)]
+#[derive(PartialEq, Clone, Default)]
 pub struct FloatArray<T> {
     /// Backing buffer for values.
     pub data: Buffer<T>,
-    /// Optional null mask (bit-packed; 1=valid, 0=null).
-    pub null_mask: Option<Bitmask>,
+    /// Optional null mask (bit-packed; 1=valid, 0=null). An empty mask means no nulls.
+    pub(crate) null_mask: Bitmask,
 }
 
 // Fail the build if the array exceeds two 64-byte cache lines.
 const _: () = assert!(size_of::<FloatArray<f64>>() == 128);
 const _: () = assert!(align_of::<FloatArray<f64>>() == 64);
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = assert!(offset_of!(FloatArray<f64>, data) == 0);
+const _: () = assert!(offset_of!(FloatArray<f64>, null_mask) == 64);
 
 impl_numeric_array_constructors!(FloatArray, Float);
 impl_masked_array!(FloatArray, Float, Buffer<T>, T);
@@ -133,6 +138,15 @@ impl_arc_masked_array!(
     Variant = NumericArray,
     Bound = Float,
 );
+
+impl<T: Debug> Debug for FloatArray<T> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FloatArray")
+            .field("data", &self.data)
+            .field("null_mask", &(self.null_mask.len() != 0).then_some(&self.null_mask))
+            .finish()
+    }
+}
 
 impl<T> Display for FloatArray<T>
 where
@@ -196,7 +210,7 @@ impl<'a, T: Float> crate::traits::consolidate::Consolidate
         );
 
         let total_len: usize = self.iter().map(|(_, _, len)| *len).sum();
-        let has_nulls = self.iter().any(|(arr, _, _)| arr.null_mask.is_some());
+        let has_nulls = self.iter().any(|(arr, _, _)| arr.null_mask().is_some());
 
         let mut result = FloatArray::<T>::with_capacity(total_len, has_nulls);
         let mut result_mask: Option<Bitmask> = if has_nulls {
@@ -248,12 +262,12 @@ mod tests {
     fn test_new_and_with_capacity() {
         let arr = FloatArray::<f64>::default();
         assert_eq!(arr.data.len(), 0);
-        assert!(arr.null_mask.is_none());
+        assert!(arr.null_mask().is_none());
 
         let mut arr = FloatArray::<f32>::with_capacity(16, true);
         assert_eq!(arr.data.len(), 0);
         assert!(arr.data.capacity() >= 16);
-        assert!(arr.null_mask.is_some());
+        assert!(arr.null_mask().is_some());
 
         // Reserved null-mask slots must default to valid (1).
         assert_eq!(arr.null_count(), 0);
@@ -301,7 +315,7 @@ mod tests {
         arr.push_null();
         assert_eq!(arr.data, vec64![0.0]);
         assert!(arr.is_null(0));
-        assert!(arr.null_mask.is_some());
+        assert!(arr.null_mask().is_some());
     }
 
     #[test]
@@ -521,14 +535,14 @@ mod tests {
 mod parallel_tests {
     use rayon::prelude::*;
 
-    use crate::{Bitmask, FloatArray};
+    use crate::{Bitmask, FloatArray, MaskedArray};
 
     #[test]
     fn test_floatarray_par_iter() {
         let mut arr = FloatArray::<f32>::from_slice(&[1.0, 2.5, 3.5]);
         let mut mask = Bitmask::new_set_all(3, false);
         mask.set_bits_chunk(0, 0b0000_0001, 3);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
         let vals: Vec<f32> = arr.par_iter().map(|v| *v).collect();
         assert_eq!(vals, vec![1.0, 2.5, 3.5]);
     }
@@ -538,7 +552,7 @@ mod parallel_tests {
         let mut arr = FloatArray::<f32>::from_slice(&[1.0, 2.5, 3.5]);
         let mut mask = Bitmask::new_set_all(3, false);
         mask.set_bits_chunk(0, 0b0000_0001, 3);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
         let opt: Vec<Option<f32>> = arr.par_iter_opt().map(|v| v.copied()).collect();
         assert_eq!(opt, vec![Some(1.0), None, None]);
     }
@@ -566,7 +580,7 @@ mod parallel_tests {
         let mut arr = FloatArray::<f32>::from_slice(&[1.1, 2.2, 3.3, 4.4]);
         let mut mask = Bitmask::new_set_all(4, false);
         mask.set_bits_chunk(0, 0b0000_0110, 4); // indices 1,2 valid
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
         let out: Vec<Option<&f32>> = unsafe { arr.par_iter_range_opt_unchecked(0, 4).collect() };
         assert_eq!(
             out.iter().map(|x| x.copied()).collect::<Vec<_>>(),

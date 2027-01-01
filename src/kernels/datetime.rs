@@ -1189,7 +1189,7 @@ mod floor_tests {
                         );
                     }
                     let values32: Vec<i32> = values.iter().map(|v| *v as i32).collect();
-                    let mask32 = src.null_mask.clone();
+                    let mask32 = src.null_mask().cloned();
                     let src32 =
                         DatetimeArray::<i32>::new(
                             Vec64::from_slice(&values32),

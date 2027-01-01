@@ -47,7 +47,7 @@ mod avg_simd {
         Array as ArrowArrayTrait, ArrayRef, Float64Array as ArrowF64Array,
         Int64Array as ArrowI64Array,
     };
-    use minarrow::{Array, Buffer, FloatArray, IntegerArray, NumericArray, Vec64};
+    use minarrow::{Array, FloatArray, IntegerArray, NumericArray, Vec64};
 
     #[inline(always)]
     fn simd_sum_i64<const LANES: usize>(data: &[i64]) -> i64 {
@@ -255,10 +255,7 @@ mod avg_simd {
         };
 
         let int_array_aligned = {
-            let int_arr = IntegerArray {
-                data: Buffer::from(v64_int_data.clone()),
-                null_mask: None,
-            };
+            let int_arr = IntegerArray::new(v64_int_data.clone(), None);
             let slice = int_arr.as_ref();
             (slice.as_ptr() as usize) % std::mem::align_of::<Simd<i64, SIMD_LANES>>() == 0
         };
@@ -269,10 +266,7 @@ mod avg_simd {
         };
 
         let arr_int_enum_aligned = {
-            let array = Array::NumericArray(NumericArray::Int64(Arc::new(IntegerArray {
-                data: Buffer::from(v64_int_data.clone()),
-                null_mask: None,
-            })));
+            let array = Array::NumericArray(NumericArray::Int64(Arc::new(IntegerArray::new(v64_int_data.clone(), None))));
             let int_arr = array.num().i64();
             (int_arr.data.as_slice().as_ptr() as usize)
                 % std::mem::align_of::<Simd<i64, SIMD_LANES>>()
@@ -302,10 +296,7 @@ mod avg_simd {
         };
 
         let float_arr_aligned = {
-            let float_arr = FloatArray {
-                data: Buffer::from(v64_float_data.clone()),
-                null_mask: None,
-            };
+            let float_arr = FloatArray::new(v64_float_data.clone(), None);
             (&float_arr.data.as_slice()[0] as *const f64 as usize)
                 % std::mem::align_of::<Simd<f64, SIMD_LANES>>()
                 == 0
@@ -317,10 +308,7 @@ mod avg_simd {
         };
 
         let float_enum_aligned = {
-            let array = Array::NumericArray(NumericArray::Float64(Arc::new(FloatArray {
-                data: Buffer::from(v64_float_data.clone()),
-                null_mask: None,
-            })));
+            let array = Array::NumericArray(NumericArray::Float64(Arc::new(FloatArray::new(v64_float_data.clone(), None))));
             let float_arr = array.num().f64();
             (float_arr.data.as_slice().as_ptr() as usize)
                 % std::mem::align_of::<Simd<f64, SIMD_LANES>>()
@@ -355,10 +343,7 @@ mod avg_simd {
             // Minarrow i64 (direct struct)
             let data: Vec64<i64> = v64_int_data.clone();
             let start = Instant::now();
-            let int_arr = IntegerArray {
-                data: Buffer::from(data),
-                null_mask: None,
-            };
+            let int_arr = IntegerArray::new(data, None);
             let sum = simd_sum_i64_runtime(int_arr.as_ref(), simd_lanes);
             let dur = start.elapsed();
             total_minarrow_direct += dur;
@@ -376,10 +361,7 @@ mod avg_simd {
             // Minarrow i64 (enum)
             let data: Vec64<i64> = v64_int_data.clone();
             let start = Instant::now();
-            let array = Array::NumericArray(NumericArray::Int64(Arc::new(IntegerArray {
-                data: Buffer::from(data),
-                null_mask: None,
-            })));
+            let array = Array::NumericArray(NumericArray::Int64(Arc::new(IntegerArray::new(data, None))));
             let int_arr = array.num().i64();
             let sum = simd_sum_i64_runtime(int_arr.as_ref(), simd_lanes);
             let dur = start.elapsed();
@@ -417,10 +399,7 @@ mod avg_simd {
             // Minarrow f64 (direct struct)
             let data: Vec64<f64> = v64_float_data.clone();
             let start = Instant::now();
-            let float_arr = FloatArray {
-                data: Buffer::from(data),
-                null_mask: None,
-            };
+            let float_arr = FloatArray::new(data, None);
             let sum = simd_sum_f64_runtime(float_arr.as_ref(), simd_lanes);
             let dur = start.elapsed();
             total_minarrow_direct_f64 += dur;
@@ -438,10 +417,7 @@ mod avg_simd {
             // Minarrow f64 (enum)
             let data: Vec64<f64> = v64_float_data.clone();
             let start = Instant::now();
-            let array = Array::NumericArray(NumericArray::Float64(Arc::new(FloatArray {
-                data: Buffer::from(data),
-                null_mask: None,
-            })));
+            let array = Array::NumericArray(NumericArray::Float64(Arc::new(FloatArray::new(data, None))));
             let float_arr = array.num().f64();
             let sum = simd_sum_f64_runtime(float_arr.as_ref(), simd_lanes);
             let dur = start.elapsed();

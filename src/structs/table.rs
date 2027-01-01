@@ -2449,14 +2449,8 @@ mod tests {
                 ($name:literal, $variant:ident, $t:ty) => {{
                     let words: Vec<String> = (0..ROWS).map(|i| "w".repeat(i % 4)).collect();
                     let refs: Vec<&str> = words.iter().map(String::as_str).collect();
-                    let array = StringArray::<$t>::from_slice(&refs);
-                    FieldArray::from_arr(
-                        $name,
-                        Array::TextArray(TextArray::$variant(Arc::new(StringArray {
-                            null_mask: Some(null_mask()),
-                            ..array
-                        }))),
-                    )
+                    let array = StringArray::<$t>::from_vec(refs, Some(null_mask()));
+                    FieldArray::from_arr($name, Array::TextArray(TextArray::$variant(Arc::new(array))))
                 }};
             }
 

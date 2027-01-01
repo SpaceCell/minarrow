@@ -398,7 +398,7 @@ impl NumericArrayV {
             unreachable!()
         };
         let slice = &arr.data.as_slice()[offset..offset + len];
-        let mask = arr.null_mask.as_ref().map(|m| m.view(offset, len));
+        let mask = arr.null_mask().map(|m| m.view(offset, len));
         (slice, mask, nc)
     }
 }
@@ -572,7 +572,7 @@ mod tests {
         let mut mask = Bitmask::new_set_all(5, true);
         mask.set(0, false);
         mask.set(1, false);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
 
         let mut view = NumericArrayV::new(NumericArray::Float64(Arc::new(arr)), 2, 3);
         let (slice, mask, nc) = view.guarantee_f64();
@@ -595,7 +595,7 @@ mod tests {
         let mut mask = Bitmask::new_set_all(5, true);
         mask.set(1, false);
         mask.set(3, false);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
 
         let mut view = NumericArrayV::new(NumericArray::Int32(Arc::new(arr)), 2, 3);
         let (slice, mask, _) = view.guarantee_f64();
@@ -645,7 +645,7 @@ mod tests {
         // Null mask: only index 2 is null
         let mut mask = Bitmask::new_set_all(4, true);
         mask.set(2, false);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
 
         let numeric = NumericArray::Int32(Arc::new(arr));
         let view = NumericArrayV::new(numeric.clone(), 0, 4);
@@ -709,7 +709,7 @@ mod tests {
 
         let mut mask = Bitmask::new_set_all(3, true);
         mask.set(0, false);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
 
         let numeric = NumericArray::Int32(Arc::new(arr));
         let view = NumericArrayV::new(numeric, 1, 2);

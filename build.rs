@@ -66,6 +66,7 @@ fn main() {
 
     #[cfg(feature = "c_ffi_tests")]
     cc::Build::new()
+        .std("c11")
         .file("tests/c_inspect_buffer.c")
         .compile("cinspect_buffer");
 

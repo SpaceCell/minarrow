@@ -996,7 +996,7 @@ impl ArrayV {
                 let offset = $self_.offset;
                 let view_len = $self_.len();
                 let data = &$arr.data.as_slice()[offset..offset + view_len];
-                let src_mask = $arr.null_mask.as_ref();
+                let src_mask = $arr.null_mask();
                 let mut out = Vec64::<$T>::with_capacity($indices.len());
                 for (i, &idx) in $indices.iter().enumerate() {
                     if let Some(&ahead) = $indices.get(i + PREFETCH_AHEAD) {
@@ -1167,7 +1167,7 @@ impl ArrayV {
             },
             Array::BooleanArray(arr) => {
                 let offset = self.offset;
-                let src_mask = arr.null_mask.as_ref();
+                let src_mask = arr.null_mask();
                 // Both start at length zero - appends set the final length.
                 let mut bits = Bitmask::new_set_all(0, false);
                 let mut out_mask = src_mask.map(|_| Bitmask::new_set_all(0, false));
@@ -1226,7 +1226,7 @@ impl ArrayV {
                 let offset = $self_.offset;
                 let view_len = $self_.len();
                 let data = &$arr.data.as_slice()[offset..offset + view_len];
-                let src_mask = $arr.null_mask.as_ref();
+                let src_mask = $arr.null_mask();
                 let mut out = Vec64::<$T>::with_capacity($indices.len());
                 let mut mask = Bitmask::new_set_all($indices.len(), true);
                 for (i, &idx) in $indices.iter().enumerate() {
@@ -1398,7 +1398,7 @@ impl ArrayV {
             },
             Array::BooleanArray(arr) => {
                 let offset = self.offset;
-                let src_mask = arr.null_mask.as_ref();
+                let src_mask = arr.null_mask();
                 // Both start at length zero - appends set the final length.
                 let mut bits = Bitmask::new_set_all(0, false);
                 let mut mask = Bitmask::new_set_all(0, false);
@@ -1504,7 +1504,7 @@ impl ArrayV {
                 let offset = $self_.offset;
                 let view_len = $self_.len();
                 let data = &$arr.data.as_slice()[offset..offset + view_len];
-                let src_mask = $arr.null_mask.as_ref();
+                let src_mask = $arr.null_mask();
                 let mut out = Vec64::<$T>::with_capacity($kept);
                 // Starts at length zero - appends from the walk set the final
                 // length. `with_capacity` would set `len` to the bit count.
@@ -1685,7 +1685,7 @@ impl ArrayV {
             },
             Array::BooleanArray(arr) => {
                 let offset = self.offset;
-                let src_mask = arr.null_mask.as_ref();
+                let src_mask = arr.null_mask();
                 // Both start at length zero - appends from the walk set the
                 // final length. `with_capacity` would set `len` to the bit count.
                 let mut bits = Bitmask::new_set_all(0, false);
@@ -2131,7 +2131,7 @@ mod tests {
         // Null mask: only index 2 is null
         let mut mask = Bitmask::new_set_all(4, true);
         mask.set(2, false);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
 
         let array = Array::NumericArray(NumericArray::Int32(Arc::new(arr)));
 
@@ -2196,7 +2196,7 @@ mod tests {
 
         let mut mask = Bitmask::new_set_all(3, true);
         mask.set(0, false);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
 
         let array = Array::NumericArray(NumericArray::Int32(Arc::new(arr)));
         let view = ArrayV::new(array.clone(), 1, 2);
@@ -2238,7 +2238,7 @@ mod tests {
         expected.extend((128..192).step_by(2));
         expected.extend(192..196);
         assert_eq!(out.data.as_slice(), expected.as_slice());
-        assert!(out.null_mask.is_none());
+        assert!(out.null_mask().is_none());
     }
 
     #[cfg(feature = "select")]
@@ -2247,7 +2247,7 @@ mod tests {
         let mut arr = IntegerArray::<i32>::from_slice(&[10, 20, 30, 40, 50]);
         let mut nulls = Bitmask::new_set_all(5, true);
         nulls.set(2, false);
-        arr.null_mask = Some(nulls);
+        arr.set_null_mask(Some(nulls));
         let view = ArrayV::new(Array::from_int32(arr), 0, 5);
 
         let mut mask = Bitmask::new_set_all(5, false);
@@ -2260,7 +2260,7 @@ mod tests {
             panic!("Expected Int32");
         };
         assert_eq!(out.data.as_slice(), &[20, 30, 50]);
-        let out_nulls = out.null_mask.as_ref().expect("null mask carries");
+        let out_nulls = out.null_mask().expect("null mask carries");
         assert!(out_nulls.get(0));
         assert!(!out_nulls.get(1));
         assert!(out_nulls.get(2));
@@ -2551,7 +2551,7 @@ mod tests {
         let Array::NumericArray(NumericArray::Int64(a)) = array else {
             panic!("expected Int64");
         };
-        (&a.data, a.null_mask.as_ref())
+        (&a.data, a.null_mask())
     }
 
     fn nullable_int64(shared: bool) -> Array {
@@ -2718,8 +2718,8 @@ mod tests {
         };
         assert!(a.data.bits.is_shared());
         assert_eq!(mask_bits(Some(&a.data), 524).unwrap(), bools[..524]);
-        assert!(!a.null_mask.as_ref().unwrap().bits.is_shared());
-        assert_eq!(mask_bits(a.null_mask.as_ref(), 524).unwrap(), nulls[..524]);
+        assert!(!a.null_mask().unwrap().bits.is_shared());
+        assert_eq!(mask_bits(a.null_mask(), 524).unwrap(), nulls[..524]);
     }
 
     #[test]
@@ -2769,7 +2769,7 @@ mod tests {
         };
         assert!(a.data.is_shared());
         assert_eq!(a.data.as_slice(), &values[..17]);
-        assert_eq!(mask_bits(a.null_mask.as_ref(), 17).unwrap(), nulls[..17]);
+        assert_eq!(mask_bits(a.null_mask(), 17).unwrap(), nulls[..17]);
         assert_eq!((a.precision, a.scale), (12, 3));
     }
 

@@ -29,7 +29,9 @@ use crate::structs::buffer::Buffer;
 use crate::structs::utf8::Utf8;
 use crate::traits::print::print_float_grid;
 use crate::traits::{concatenate::Concatenate, shape::Shape};
-use crate::{Array, Bitmask, Field, FieldArray, FloatArray, NumericArray, Table, Vec64};
+use crate::{
+    Array, Bitmask, Field, FieldArray, FloatArray, MaskedArray, NumericArray, Table, Vec64,
+};
 #[cfg(feature = "views")]
 use crate::{SharedBuffer, TableV};
 
@@ -255,7 +257,7 @@ impl Matrix {
             }
             // `None` short-circuits without touching the mask.
             // A present-but-empty mask pays a single popcount.
-            if col.null_mask.as_ref().map_or(false, |m| m.has_nulls()) {
+            if col.null_mask().map_or(false, |m| m.has_nulls()) {
                 return Err(MinarrowError::NullError {
                     message: Some(format!(
                         "Matrix::try_from_cols: column {i} contains null values; Matrix requires contiguous data"
@@ -1241,7 +1243,7 @@ mod try_as_matrix_zc_tests {
             let mut fa = (**arc_fa).clone();
             let mut mask = Bitmask::new_set_all(3, true);
             mask.set(0, false);
-            fa.null_mask = Some(mask);
+            fa.set_null_mask(Some(mask));
             *arc_fa = std::sync::Arc::new(fa);
         } else {
             panic!("expected Float64 column");

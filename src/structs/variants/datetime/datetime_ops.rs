@@ -241,12 +241,12 @@ impl<T: Integer + FromPrimitive> DatetimeOps for DatetimeArray<T> {
     fn add_duration(&self, duration: Duration) -> Result<Self, MinarrowError> {
         let len = self.len();
         let mut data = Vec64::from_slice(&self.data[..]);
-        let mut mask = match &self.null_mask {
+        let mut mask = match self.null_mask() {
             Some(m) => m.clone(),
             None => Bitmask::new_set_all(len, true),
         };
         add_duration_into(self, 0, duration, data.as_mut_slice(), Some(&mut mask))?;
-        let null_mask = if self.null_mask.is_some() || mask.has_cleared() {
+        let null_mask = if self.null_mask().is_some() || mask.has_cleared() {
             Some(mask)
         } else {
             None
@@ -263,12 +263,12 @@ impl<T: Integer + FromPrimitive> DatetimeOps for DatetimeArray<T> {
     fn add_days(&self, days: i64) -> Result<Self, MinarrowError> {
         let len = self.len();
         let mut data = Vec64::from_slice(&self.data[..]);
-        let mut mask = match &self.null_mask {
+        let mut mask = match self.null_mask() {
             Some(m) => m.clone(),
             None => Bitmask::new_set_all(len, true),
         };
         add_days_into(self, 0, days, data.as_mut_slice(), Some(&mut mask))?;
-        let null_mask = if self.null_mask.is_some() || mask.has_cleared() {
+        let null_mask = if self.null_mask().is_some() || mask.has_cleared() {
             Some(mask)
         } else {
             None
@@ -284,12 +284,12 @@ impl<T: Integer + FromPrimitive> DatetimeOps for DatetimeArray<T> {
     fn add_months(&self, months: i32) -> Result<Self, MinarrowError> {
         let len = self.len();
         let mut data = Vec64::from_slice(&self.data[..]);
-        let mut mask = match &self.null_mask {
+        let mut mask = match self.null_mask() {
             Some(m) => m.clone(),
             None => Bitmask::new_set_all(len, true),
         };
         add_months_into(self, 0, months, data.as_mut_slice(), Some(&mut mask));
-        let null_mask = if self.null_mask.is_some() || mask.has_cleared() {
+        let null_mask = if self.null_mask().is_some() || mask.has_cleared() {
             Some(mask)
         } else {
             None
@@ -326,7 +326,7 @@ impl<T: Integer + FromPrimitive> DatetimeOps for DatetimeArray<T> {
         let len = self.len();
         let mut data = Vec64::<i64>::with_capacity(len);
         unsafe { data.set_len(len) };
-        let mut mask = match (&self.null_mask, &other.null_mask) {
+        let mut mask = match (self.null_mask(), other.null_mask()) {
             (None, None) => Bitmask::new_set_all(len, true),
             (Some(a), None) => a.clone(),
             (None, Some(b)) => b.clone(),
@@ -334,7 +334,7 @@ impl<T: Integer + FromPrimitive> DatetimeOps for DatetimeArray<T> {
         };
         diff_into(self, 0, other, 0, unit, &mut data, Some(&mut mask));
         let null_mask =
-            if self.null_mask.is_some() || other.null_mask.is_some() || mask.has_cleared() {
+            if self.null_mask().is_some() || other.null_mask().is_some() || mask.has_cleared() {
                 Some(mask)
             } else {
                 None
@@ -715,12 +715,12 @@ impl<T: Integer + FromPrimitive> DatetimeOps for DatetimeArray<T> {
     fn is_leap_year(&self) -> BooleanArray<()> {
         let len = self.len();
         let mut bits = Bitmask::new_set_all(len, false);
-        let mut mask = match &self.null_mask {
+        let mut mask = match self.null_mask() {
             Some(m) => m.clone(),
             None => Bitmask::new_set_all(len, true),
         };
         is_leap_year_into(self, 0, &mut bits, Some(&mut mask));
-        let null_mask = if self.null_mask.is_some() || mask.has_cleared() {
+        let null_mask = if self.null_mask().is_some() || mask.has_cleared() {
             Some(mask)
         } else {
             None
@@ -737,12 +737,12 @@ impl<T: Integer + FromPrimitive> DatetimeOps for DatetimeArray<T> {
         let period = period.into();
         let len = self.len();
         let mut data = Vec64::from_slice(&self.data[..]);
-        let mut mask = match &self.null_mask {
+        let mut mask = match self.null_mask() {
             Some(m) => m.clone(),
             None => Bitmask::new_set_all(len, true),
         };
         truncate_into(self, 0, period, data.as_mut_slice(), Some(&mut mask));
-        let null_mask = if self.null_mask.is_some() || mask.has_cleared() {
+        let null_mask = if self.null_mask().is_some() || mask.has_cleared() {
             Some(mask)
         } else {
             None
@@ -758,12 +758,12 @@ impl<T: Integer + FromPrimitive> DatetimeOps for DatetimeArray<T> {
     fn truncate_week(&self, first_day: Option<Weekday>) -> Self {
         let len = self.len();
         let mut data = Vec64::from_slice(&self.data[..]);
-        let mut mask = match &self.null_mask {
+        let mut mask = match self.null_mask() {
             Some(m) => m.clone(),
             None => Bitmask::new_set_all(len, true),
         };
         truncate_week_into(self, 0, first_day, data.as_mut_slice(), Some(&mut mask));
-        let null_mask = if self.null_mask.is_some() || mask.has_cleared() {
+        let null_mask = if self.null_mask().is_some() || mask.has_cleared() {
             Some(mask)
         } else {
             None
@@ -985,7 +985,7 @@ mod tests {
         );
         let mut mask = Bitmask::new_set_all(3, true);
         mask.set(1, false);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
 
         let result = arr.truncate_week(Some(Weekday::Monday));
         assert_eq!(result.value(0), Some(1_772_409_600));
@@ -1005,7 +1005,7 @@ mod tests {
             for (i, value) in values.iter().enumerate() {
                 assert_eq!(result.data[i], value + days * MILLIS_PER_DAY, "row {i} plus {days} days");
             }
-            assert!(result.null_mask.is_none());
+            assert!(result.null_mask().is_none());
         }
 
         let dates = DatetimeArray::<i32>::from_slice(&[20_000, 20_001], Dt::Date32);
@@ -1020,7 +1020,7 @@ mod tests {
         );
         let mut mask = Bitmask::new_set_all(3, true);
         mask.set(1, false);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
 
         let result = arr.add_days(2).unwrap();
         assert_eq!(result.value(0), Some(172_800));
@@ -3038,7 +3038,7 @@ mod time_zone_tests {
         let mut arr = zoned(&values, "Europe/London", TimeUnit::Seconds);
         let mut mask = Bitmask::new_set_all(values.len(), true);
         mask.set(2, false);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
 
         let added = arr.add_days(1).unwrap();
         for (i, value) in values.iter().enumerate() {
@@ -3093,7 +3093,7 @@ mod time_zone_tests {
         let mut arr = zoned(&values, "Australia/Sydney", TimeUnit::Seconds);
         let mut mask = Bitmask::new_set_all(values.len(), true);
         mask.set(1, false);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
 
         let hours = arr.hour();
         let days = arr.truncate(TimePeriod::Day);

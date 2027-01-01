@@ -91,7 +91,7 @@ fn row_loop_str<T: Integer>(arr: &StringArray<T>, pattern: &str) -> BooleanArray
     let len = arr.len();
     let mut bits = Bitmask::new_set_all(len, false);
     for i in 0..len {
-        let valid = arr.null_mask.as_ref().map_or(true, |m| m.get(i));
+        let valid = arr.null_mask().map_or(true, |m| m.get(i));
         if valid && arr.get_str(i).unwrap_or("").contains(pattern) {
             bits.set(i, true);
         }

@@ -59,7 +59,7 @@ macro_rules! impl_numeric_array_constructors {
             pub fn new(data: impl Into<Buffer<T>>, null_mask: Option<Bitmask>) -> Self {
                 let data: Buffer<T> = data.into();
                 crate::utils::validate_null_mask_len(data.len(), &null_mask);
-                Self { data, null_mask }
+                Self { data, null_mask: null_mask.unwrap_or_default() }
             }
 
             /// Constructs an array, returning an error when the null mask does not fit the data.
@@ -72,7 +72,7 @@ macro_rules! impl_numeric_array_constructors {
             ) -> Result<Self, $crate::enums::error::MinarrowError> {
                 let data: Buffer<T> = data.into();
                 crate::utils::try_validate_null_mask_len(data.len(), &null_mask)?;
-                Ok(Self { data, null_mask })
+                Ok(Self { data, null_mask: null_mask.unwrap_or_default() })
             }
 
             /// Constructs an array with reserved capacity and optional null mask.
@@ -88,9 +88,9 @@ macro_rules! impl_numeric_array_constructors {
                     null_mask: if null_mask {
                         // All-valid (1) default - new slots represent "no information
                         // yet" which under Arrow's 1=valid, 0=null convention is valid.
-                        Some($crate::structs::bitmask::Bitmask::new_set_all(cap, true))
+                        $crate::structs::bitmask::Bitmask::new_set_all(cap, true)
                     } else {
-                        None
+                        $crate::structs::bitmask::Bitmask::default()
                     },
                 }
             }
@@ -103,7 +103,7 @@ macro_rules! impl_numeric_array_constructors {
             pub fn from_slice(slice: &[T]) -> Self {
                 Self {
                     data: Vec64::from_slice(slice).into(),
-                    null_mask: None,
+                    null_mask: $crate::structs::bitmask::Bitmask::default(),
                 }
             }
         }
@@ -139,7 +139,7 @@ macro_rules! impl_masked_array {
             /// Panics if `start > end` or `end > len`.
             fn delete_range(&mut self, start: usize, end: usize) {
                 self.data.delete_range(start, end);
-                if let Some(mask) = &mut self.null_mask {
+                if let Some(mask) = self.null_mask_mut() {
                     mask.delete_range(start, end);
                 }
             }
@@ -149,7 +149,7 @@ macro_rules! impl_masked_array {
             fn push(&mut self, value: T) {
                 self.data_mut().push(value);
                 let idx = self.len() - 1;
-                if let Some(nm) = &mut self.null_mask {
+                if let Some(nm) = self.null_mask_mut() {
                     nm.set(idx, true);
                 }
             }
@@ -179,7 +179,7 @@ macro_rules! impl_masked_array {
 
             /// Returns a reference to the optional null mask.
             fn null_mask(&self) -> Option<&$crate::structs::bitmask::Bitmask> {
-                self.null_mask.as_ref()
+                (self.null_mask.len() != 0).then_some(&self.null_mask)
             }
 
             /// Returns a logical owned slice [offset, offset+len).
@@ -193,10 +193,10 @@ macro_rules! impl_masked_array {
                 let data = crate::Vec64::from_slice(&self.data[offset..offset + len]);
 
                 // Copy / realign the null mask if present.
-                let null_mask = self.null_mask.as_ref().map(|m| m.slice_clone(offset, len));
+                let null_mask = self.null_mask().map(|m| m.slice_clone(offset, len));
 
                 Self { data: data.into(),
-                    null_mask,
+                    null_mask: null_mask.unwrap_or_default(),
                     $(
                         $extra_field: self.$extra_field.clone(),
                     )?
@@ -221,12 +221,12 @@ macro_rules! impl_masked_array {
 
             /// Returns a mutable reference to the optional null mask.
             fn null_mask_mut(&mut self) -> Option<&mut $crate::structs::bitmask::Bitmask> {
-                self.null_mask.as_mut()
+                (self.null_mask.len() != 0).then_some(&mut self.null_mask)
             }
 
             /// Replaces the null mask.
             fn set_null_mask(&mut self, mask: Option<$crate::structs::bitmask::Bitmask>) {
-                self.null_mask = mask;
+                self.null_mask = mask.unwrap_or_default();
             }
 
             /// Returns a mutable reference to the underlying data vector.
@@ -330,7 +330,16 @@ macro_rules! impl_masked_array {
             /// Resizes the data by 'n' and fills any new values
             /// with 'value'
             fn resize(&mut self, n: usize, value: T) {
-                self.data.resize(n, value)
+                let len = self.len();
+                self.data.resize(n, value);
+                if let Some(mask) = self.null_mask_mut() {
+                    if mask.len() > len {
+                        // Keep the rows that `with_capacity` reserved in the null mask.
+                        mask.set_range(n.min(len), n.max(len), true);
+                    } else {
+                        mask.resize(n, true);
+                    }
+                }
             }
 
             /// Appends all values (and null mask if present) from `other` to `self`.
@@ -374,14 +383,13 @@ macro_rules! impl_masked_array {
 
             fn adjacent_window(&self, other: &Self) -> Option<Self> {
                 let data = self.data.adjacent_window(&other.data)?;
-                let null_mask = match (&self.null_mask, &other.null_mask) {
+                let null_mask = match (self.null_mask(), other.null_mask()) {
                     (None, None) => None,
                     // Join the null masks without copying when they are consecutive windows
                     // over one allocation. Otherwise, copy both into a new mask, treating a
                     // missing mask as all set. The values remain shared in both cases.
                     (a, b) => Some(
-                        a.as_ref()
-                            .zip(b.as_ref())
+                        a.zip(b)
                             .and_then(|(a, b)| a.adjacent_window(b))
                             .unwrap_or_else(|| {
                                 let mut mask = $crate::structs::bitmask::Bitmask::default();
@@ -401,7 +409,7 @@ macro_rules! impl_masked_array {
                 // buffers then replace.
                 let mut joined = self.clone();
                 joined.data = data;
-                joined.null_mask = null_mask;
+                joined.set_null_mask(null_mask);
                 Some(joined)
             }
 
@@ -557,7 +565,7 @@ macro_rules! impl_masked_array {
                 let after_data = self.data.split_off(index);
 
                 // Split the null mask if present
-                let after_mask = if let Some(ref mut mask) = self.null_mask {
+                let after_mask = if let Some(mask) = self.null_mask_mut() {
                     Some(mask.split_off(index))
                 } else {
                     None
@@ -574,7 +582,7 @@ macro_rules! impl_masked_array {
 
                 let after = Self {
                     data: after_data,
-                    null_mask: after_mask,
+                    null_mask: after_mask.unwrap_or_default(),
                     $(
                         $extra_field: extra_val,
                     )?
@@ -595,7 +603,7 @@ macro_rules! impl_masked_array {
                 // Extend the length to accommodate new elements
                 self.data.resize(start_len + values.len(), Default::default());
                 // Extend the null mask to cover the new rows, as `set_unchecked` does not extend it.
-                if let Some(mask) = &mut self.null_mask
+                if let Some(mask) = self.null_mask_mut()
                     && mask.len() < start_len + values.len()
                 {
                     mask.resize(start_len + values.len(), true);
@@ -614,7 +622,7 @@ macro_rules! impl_masked_array {
                 // Extend the length to accommodate new elements
                 self.data.resize(start_len + slice.len(), Default::default());
                 // Extend the null mask to cover the new rows, as `set_unchecked` does not extend it.
-                if let Some(mask) = &mut self.null_mask
+                if let Some(mask) = self.null_mask_mut()
                     && mask.len() < start_len + slice.len()
                 {
                     mask.resize(start_len + slice.len(), true);
@@ -661,7 +669,7 @@ macro_rules! impl_masked_array {
                 &self
             ) -> impl rayon::prelude::ParallelIterator<Item = Option<&T>> + '_ {
                 use rayon::prelude::*;
-                let nmask = self.null_mask.as_ref();
+                let nmask = self.null_mask();
                 self.data.par_iter().enumerate().map(move |(idx, val)| {
                     if nmask.map(|m| !m.get(idx)).unwrap_or(false) { None } else { Some(val) }
                 })
@@ -684,7 +692,7 @@ macro_rules! impl_masked_array {
                 for<'r> &'r T: Send
             {
                 use rayon::prelude::*;
-                let nmask = self.null_mask.as_ref();
+                let nmask = self.null_mask();
                 let data = &self.data;
                 debug_assert!(start <= end && end <= data.len());
                 (start..end).into_par_iter().map(move |i| {
@@ -699,7 +707,7 @@ macro_rules! impl_masked_array {
                 end: usize
             ) -> impl rayon::prelude::ParallelIterator<Item = Option<&T>> + '_ {
                 use rayon::prelude::*;
-                let nmask = self.null_mask.as_ref();
+                let nmask = self.null_mask();
                 let data = &self.data;
                 (start..end).into_par_iter().map(move |i| {
                     if nmask.map(|m| !m.get(i)).unwrap_or(false) { None } else { Some(&data[i]) }
@@ -730,7 +738,7 @@ macro_rules! impl_masked_array {
                 for<'r> &'r T: Send
             {
                 use rayon::prelude::*;
-                let nmask = self.null_mask.as_ref();
+                let nmask = self.null_mask();
                 let data = &self.data;
                 (start..end).into_par_iter().map(move |i| unsafe {
                     if nmask.map(|m| !m.get_unchecked(i)).unwrap_or(false) {
@@ -754,12 +762,12 @@ macro_rules! impl_masked_array {
             /// otherwise. Returns `None` when the data buffer is owned.
             pub(crate) fn shared_window(&self, offset: usize, len: usize) -> Option<Self> {
                 let data = self.data.shared_window(offset, len)?;
-                let null_mask = self.null_mask.as_ref().map(|m| {
+                let null_mask = self.null_mask().map(|m| {
                     m.shared_window(offset, len)
                         .unwrap_or_else(|| m.slice_clone(offset, len))
                 });
                 Some(Self { data,
-                    null_mask,
+                    null_mask: null_mask.unwrap_or_default(),
                     $(
                         $extra_field: self.$extra_field.clone(),
                     )?
@@ -772,14 +780,14 @@ macro_rules! impl_masked_array {
             /// If any of these buffers are owned and the `Arc` has multiple strong
             /// references, the array is cloned before conversion.
             pub(crate) fn into_shared(self: ::std::sync::Arc<Self>) -> ::std::sync::Arc<Self> {
-                let mask_owned = self.null_mask.as_ref().is_some_and(|m| m.bits.is_owned());
+                let mask_owned = self.null_mask().is_some_and(|m| m.bits.is_owned());
                 if !self.data.is_owned() && !mask_owned {
                     return self;
                 }
                 let arr = ::std::sync::Arc::try_unwrap(self).unwrap_or_else(|arc| (*arc).clone());
                 ::std::sync::Arc::new(Self {
                     data: arr.data.into_shared(),
-                    null_mask: arr.null_mask.map(|m| m.into_shared()),
+                    null_mask: if mask_owned { arr.null_mask.into_shared() } else { arr.null_mask },
                     ..arr
                 })
             }
@@ -806,7 +814,7 @@ macro_rules! impl_from_vec_primitive {
             ) -> Self {
                 Self {
                     data: data.into(),
-                    null_mask,
+                    null_mask: null_mask.unwrap_or_default(),
                     $(, $extra )?                           // DatetimeArray field(s)
                 }
             }
