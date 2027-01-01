@@ -97,7 +97,7 @@ While some of these improvements introduce breaking changes, making them at this
 - Migrated `Cube` to a C ABI-compatible layout, with dedicated accessors for its name (`name()`, `set_name()`) and third-dimension index (`third_dim_index()`, `set_third_dim_index()`). The index accessor returns `Vec<&str>`.
 - Consolidated cube construction around `Cube::new` and `Cube::try_new`, which now accept tables rather than columns, superseding `Cube::from_tables`. Column-based construction remains supported via `Cube::new(name, vec![Table::new(name, Some(cols))], None)`. External index columns can be configured through `set_third_dim_index()`. Unnamed cubes receive a sequentially generated name.
 - Tables that are renamed or reordered by hand now resolve to the correct position.
-- Reworked shared dictionary handling, with `category_manager()` on `SuperTable` and `SuperArray` now returning `CategoryManagerT` by value. Dictionaries are merged through `CategoryManagerT::add_remap_cat`, superseding `CategoryManagerT::add_remap_cats`.
+- Reworked shared dictionary handling, with `category_manager()` on `SuperTable` and `SuperArray` now returning `CategoryManagerT` by value. Removed `CategoryManagerT::add_remap_cats`, as merging lists of arrays is now handled internally.
 
 ## 0.20.0 - 2026-12-20
 
