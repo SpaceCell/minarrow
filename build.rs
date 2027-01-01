@@ -49,6 +49,14 @@ fn main() {
 
     #[cfg(feature = "c_ffi_tests")]
     cc::Build::new()
+        .file("tests/c_inspect_ctmap.c")
+        .compile("cinspect_ctmap");
+
+    #[cfg(feature = "c_ffi_tests")]
+    println!("cargo:rerun-if-changed=tests/c_inspect_ctmap.c");
+
+    #[cfg(feature = "c_ffi_tests")]
+    cc::Build::new()
         .std("c11")
         .file("tests/c_inspect_array.c")
         .compile("cinspect_array");
