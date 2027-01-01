@@ -589,9 +589,8 @@ pub enum AAMaker {
     },
     /// Dictionary-encoded categorical array that keeps the dictionary of
     /// `source`, the first input array, without copying it. Consolidated
-    /// tables use it under `shared_dict`, where the inputs share one
+    /// tables use it, where the inputs share one
     /// dictionary and their codes are valid against it.
-    #[cfg(feature = "shared_dict")]
     SharedCategorical {
         indices: ArenaRegion,
         mask: Option<ArenaRegion>,
@@ -792,7 +791,6 @@ impl AAMaker {
                 )))
             }
 
-            #[cfg(feature = "shared_dict")]
             (
                 ArrowType::Dictionary(CategoricalIndexType::UInt32),
                 AAMaker::SharedCategorical {
@@ -813,7 +811,7 @@ impl AAMaker {
                     ),
                 )))
             }
-            #[cfg(all(feature = "shared_dict", feature = "default_categorical_8"))]
+            #[cfg(feature = "default_categorical_8")]
             (
                 ArrowType::Dictionary(CategoricalIndexType::UInt8),
                 AAMaker::SharedCategorical {
@@ -834,7 +832,7 @@ impl AAMaker {
                     ),
                 )))
             }
-            #[cfg(all(feature = "shared_dict", feature = "extended_categorical"))]
+            #[cfg(feature = "extended_categorical")]
             (
                 ArrowType::Dictionary(CategoricalIndexType::UInt16),
                 AAMaker::SharedCategorical {
@@ -855,7 +853,7 @@ impl AAMaker {
                     ),
                 )))
             }
-            #[cfg(all(feature = "shared_dict", feature = "extended_categorical"))]
+            #[cfg(feature = "extended_categorical")]
             (
                 ArrowType::Dictionary(CategoricalIndexType::UInt64),
                 AAMaker::SharedCategorical {
@@ -1158,23 +1156,11 @@ pub(crate) fn consolidate_array_arena(chunks: &[&Array], dtype: &ArrowType) -> A
                 let AAMaker::Primitive { data, mask } = aa else {
                     unreachable!()
                 };
-                // Under `shared_dict` the output keeps the first input's dictionary.
-                #[cfg(feature = "shared_dict")]
+                // The output keeps the first input's dictionary.
                 let region = AAMaker::SharedCategorical {
                     indices: data,
                     mask,
                     source: Array::clone(first),
-                };
-                #[cfg(not(feature = "shared_dict"))]
-                let region = {
-                    let Array::TextArray(TextArray::Categorical32(c)) = first else {
-                        unreachable!()
-                    };
-                    AAMaker::Categorical {
-                        indices: data,
-                        mask,
-                        unique_values: Vec64::from(c.unique_values().to_vec()),
-                    }
                 };
                 region
             }
@@ -1194,23 +1180,11 @@ pub(crate) fn consolidate_array_arena(chunks: &[&Array], dtype: &ArrowType) -> A
                 let AAMaker::Primitive { data, mask } = aa else {
                     unreachable!()
                 };
-                // Under `shared_dict` the output keeps the first input's dictionary.
-                #[cfg(feature = "shared_dict")]
+                // The output keeps the first input's dictionary.
                 let region = AAMaker::SharedCategorical {
                     indices: data,
                     mask,
                     source: Array::clone(first),
-                };
-                #[cfg(not(feature = "shared_dict"))]
-                let region = {
-                    let Array::TextArray(TextArray::Categorical8(c)) = first else {
-                        unreachable!()
-                    };
-                    AAMaker::Categorical {
-                        indices: data,
-                        mask,
-                        unique_values: Vec64::from(c.unique_values().to_vec()),
-                    }
                 };
                 region
             }
@@ -1230,23 +1204,11 @@ pub(crate) fn consolidate_array_arena(chunks: &[&Array], dtype: &ArrowType) -> A
                 let AAMaker::Primitive { data, mask } = aa else {
                     unreachable!()
                 };
-                // Under `shared_dict` the output keeps the first input's dictionary.
-                #[cfg(feature = "shared_dict")]
+                // The output keeps the first input's dictionary.
                 let region = AAMaker::SharedCategorical {
                     indices: data,
                     mask,
                     source: Array::clone(first),
-                };
-                #[cfg(not(feature = "shared_dict"))]
-                let region = {
-                    let Array::TextArray(TextArray::Categorical16(c)) = first else {
-                        unreachable!()
-                    };
-                    AAMaker::Categorical {
-                        indices: data,
-                        mask,
-                        unique_values: Vec64::from(c.unique_values().to_vec()),
-                    }
                 };
                 region
             }
@@ -1266,23 +1228,11 @@ pub(crate) fn consolidate_array_arena(chunks: &[&Array], dtype: &ArrowType) -> A
                 let AAMaker::Primitive { data, mask } = aa else {
                     unreachable!()
                 };
-                // Under `shared_dict` the output keeps the first input's dictionary.
-                #[cfg(feature = "shared_dict")]
+                // The output keeps the first input's dictionary.
                 let region = AAMaker::SharedCategorical {
                     indices: data,
                     mask,
                     source: Array::clone(first),
-                };
-                #[cfg(not(feature = "shared_dict"))]
-                let region = {
-                    let Array::TextArray(TextArray::Categorical64(c)) = first else {
-                        unreachable!()
-                    };
-                    AAMaker::Categorical {
-                        indices: data,
-                        mask,
-                        unique_values: Vec64::from(c.unique_values().to_vec()),
-                    }
                 };
                 region
             }
@@ -1402,7 +1352,7 @@ pub(crate) fn consolidate_tables_arena(
 /// - `n_rows` is the total length of the windows in each column.
 ///
 /// Category codes are written unchanged, and the output keeps the dictionary of
-/// the column's first window. Under `shared_dict`, callers merge differing
+/// the column's first window. Callers merge differing
 /// dictionaries beforehand.
 ///
 /// # Panics
@@ -1627,23 +1577,11 @@ pub(crate) fn consolidate_windows_arena<'a>(
                     let AAMaker::Primitive { data, mask } = aa else {
                         unreachable!()
                     };
-                    // Under `shared_dict` the output keeps the first input's dictionary.
-                    #[cfg(feature = "shared_dict")]
+                    // The output keeps the first input's dictionary.
                     let region = AAMaker::SharedCategorical {
                         indices: data,
                         mask,
                         source: Array::clone(first),
-                    };
-                    #[cfg(not(feature = "shared_dict"))]
-                    let region = {
-                        let Array::TextArray(TextArray::Categorical32(a)) = first else {
-                            unreachable!()
-                        };
-                        AAMaker::Categorical {
-                            indices: data,
-                            mask,
-                            unique_values: Vec64::from(a.unique_values().to_vec()),
-                        }
                     };
                     region
                 }
@@ -1662,23 +1600,11 @@ pub(crate) fn consolidate_windows_arena<'a>(
                     let AAMaker::Primitive { data, mask } = aa else {
                         unreachable!()
                     };
-                    // Under `shared_dict` the output keeps the first input's dictionary.
-                    #[cfg(feature = "shared_dict")]
+                    // The output keeps the first input's dictionary.
                     let region = AAMaker::SharedCategorical {
                         indices: data,
                         mask,
                         source: Array::clone(first),
-                    };
-                    #[cfg(not(feature = "shared_dict"))]
-                    let region = {
-                        let Array::TextArray(TextArray::Categorical8(a)) = first else {
-                            unreachable!()
-                        };
-                        AAMaker::Categorical {
-                            indices: data,
-                            mask,
-                            unique_values: Vec64::from(a.unique_values().to_vec()),
-                        }
                     };
                     region
                 }
@@ -1697,23 +1623,11 @@ pub(crate) fn consolidate_windows_arena<'a>(
                     let AAMaker::Primitive { data, mask } = aa else {
                         unreachable!()
                     };
-                    // Under `shared_dict` the output keeps the first input's dictionary.
-                    #[cfg(feature = "shared_dict")]
+                    // The output keeps the first input's dictionary.
                     let region = AAMaker::SharedCategorical {
                         indices: data,
                         mask,
                         source: Array::clone(first),
-                    };
-                    #[cfg(not(feature = "shared_dict"))]
-                    let region = {
-                        let Array::TextArray(TextArray::Categorical16(a)) = first else {
-                            unreachable!()
-                        };
-                        AAMaker::Categorical {
-                            indices: data,
-                            mask,
-                            unique_values: Vec64::from(a.unique_values().to_vec()),
-                        }
                     };
                     region
                 }
@@ -1732,23 +1646,11 @@ pub(crate) fn consolidate_windows_arena<'a>(
                     let AAMaker::Primitive { data, mask } = aa else {
                         unreachable!()
                     };
-                    // Under `shared_dict` the output keeps the first input's dictionary.
-                    #[cfg(feature = "shared_dict")]
+                    // The output keeps the first input's dictionary.
                     let region = AAMaker::SharedCategorical {
                         indices: data,
                         mask,
                         source: Array::clone(first),
-                    };
-                    #[cfg(not(feature = "shared_dict"))]
-                    let region = {
-                        let Array::TextArray(TextArray::Categorical64(a)) = first else {
-                            unreachable!()
-                        };
-                        AAMaker::Categorical {
-                            indices: data,
-                            mask,
-                            unique_values: Vec64::from(a.unique_values().to_vec()),
-                        }
                     };
                     region
                 }
@@ -1825,7 +1727,6 @@ pub(crate) fn consolidate_windows_arena<'a>(
                 | AAMaker::String { mask, .. }
                 | AAMaker::Boolean { mask, .. }
                 | AAMaker::Categorical { mask, .. } => *mask = Some(region),
-                #[cfg(feature = "shared_dict")]
                 AAMaker::SharedCategorical { mask, .. } => *mask = Some(region),
                 #[cfg(feature = "datetime")]
                 AAMaker::Temporal { mask, .. } => *mask = Some(region),
@@ -2134,7 +2035,6 @@ mod tests {
     /// Consolidating tables with a categorical column over one shared
     /// dictionary keeps that dictionary on the output, with the codes of
     /// every input in order.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn test_consolidate_keeps_the_shared_categorical_dictionary() {
         use crate::{CategoricalArray, Dictionary, FieldArray, Table};

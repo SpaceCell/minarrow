@@ -50,8 +50,6 @@ use std::ptr::NonNull;
 use std::slice::{Iter, from_raw_parts, from_raw_parts_mut};
 use std::str::{from_utf8_unchecked, from_utf8_unchecked_mut};
 
-#[cfg(not(feature = "shared_dict"))]
-use ::vec64::Vec64;
 
 /// UTF-8 text, equivalent to a `String`.
 ///
@@ -105,28 +103,6 @@ impl Utf8 {
     #[inline]
     pub fn capacity(&self) -> usize {
         self.cap
-    }
-
-    /// Converts a list of strings within its own allocation, without copying the text.
-    #[cfg(not(feature = "shared_dict"))]
-    pub(crate) fn from_strings(values: Vec64<String>) -> Vec64<Utf8> {
-        const {
-            assert!(size_of::<String>() == size_of::<Utf8>());
-            assert!(align_of::<String>() == align_of::<Utf8>());
-        }
-        let mut values = ManuallyDrop::new(values);
-        let (len, cap) = (values.len(), values.capacity());
-        let strings = values.as_mut_ptr();
-        let converted = strings.cast::<Utf8>();
-        // SAFETY: Both types have the same size and alignment, therefore `Utf8` fits in
-        // the place of the `String` that was read from it. Converting does not panic,
-        // and the allocation then belongs to the returned `Vec64`.
-        unsafe {
-            for i in 0..len {
-                converted.add(i).write(Utf8::from(strings.add(i).read()));
-            }
-            Vec64::from_raw_parts(converted, len, cap)
-        }
     }
 }
 

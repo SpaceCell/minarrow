@@ -47,7 +47,6 @@ use rayon::iter::ParallelIterator;
 use crate::aliases::CategoricalAVT;
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
-#[cfg(feature = "shared_dict")]
 use crate::structs::dictionary::Dictionary;
 use crate::structs::utf8::{Utf8, Utf8s, Utf8sIter};
 use crate::traits::concatenate::Concatenate;
@@ -112,25 +111,17 @@ pub struct CategoricalArray<T: Integer> {
     pub data: Buffer<T>,
     /// Dictionary values, i.e., the unique strings indexed by `data`.
     ///
-    /// The values read as `&str`, and are created from a `&str` or `String` with
-    /// `.into()`. Consider [`unique_values()`](Self::unique_values) for reading, as
-    /// it is available with and without `shared_dict`.
-    #[cfg(not(feature = "shared_dict"))]
-    pub unique_values: Vec64<Utf8>,
-    /// When the `shared_dict` feature is on, a shared dictionary
-    /// reference is used to ensure that categories remain aligned across
-    /// related categorical arrays.
-    #[cfg(feature = "shared_dict")]
+    /// A shared dictionary reference is used to ensure that categories remain
+    /// aligned across related categorical arrays. Consider
+    /// [`unique_values()`](Self::unique_values) for reading the values as `&str`.
     pub dictionary: Arc<Dictionary<T>>,
     /// Optional null mask (bit-packed; 1=valid, 0=null).
     pub null_mask: Option<Bitmask>,
 }
 
-// Fail the build if the array exceeds three 64-byte cache lines on
-// 64-bit platforms, or two with a shared dictionary.
-#[cfg(all(target_pointer_width = "64", not(feature = "shared_dict")))]
-const _: () = assert!(size_of::<CategoricalArray<u32>>() == 192);
-#[cfg(feature = "shared_dict")]
+// Fail the build if the array exceeds two 64-byte cache lines on
+// 64-bit platforms.
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<CategoricalArray<u32>>() == 128);
 const _: () = assert!(align_of::<CategoricalArray<u32>>() == 64);
 
@@ -138,9 +129,6 @@ const _: () = assert!(align_of::<CategoricalArray<u32>>() == 64);
 const _: () = {
     let dictionary = size_of::<Buffer<u32>>();
     assert!(offset_of!(CategoricalArray<u32>, data) == 0);
-    #[cfg(not(feature = "shared_dict"))]
-    assert!(offset_of!(CategoricalArray<u32>, unique_values) == dictionary);
-    #[cfg(feature = "shared_dict")]
     assert!(offset_of!(CategoricalArray<u32>, dictionary) == dictionary);
 };
 
@@ -169,7 +157,6 @@ impl<T: Integer> CategoricalArray<T> {
         unique_values: Vec64<String>,
         null_mask: Option<Bitmask>,
     ) -> Result<Self, MinarrowError> {
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut data: Buffer<T> = data.into();
         try_validate_null_mask_len(data.len(), &null_mask)?;
         // Per the Arrow spec, values at null positions are unspecified, so we
@@ -191,29 +178,22 @@ impl<T: Integer> CategoricalArray<T> {
             )));
         }
 
-        #[cfg(feature = "shared_dict")]
         let dictionary = Arc::new(Dictionary::default());
-        #[cfg(feature = "shared_dict")]
-        {
-            let mut codes = Vec64::with_capacity(unique_values.len());
-            for value in &unique_values {
-                codes.push(dictionary.add_cat(value)?);
-            }
-            // The dictionary only stores repeated values once, therefore the values after it
-            // have new codes.
-            if dictionary.len() < unique_values.len() {
-                for code in data.as_mut_slice() {
-                    if let Some(&new_code) = codes.get(Integer::to_usize(*code)) {
-                        *code = new_code;
-                    }
+        let mut codes = Vec64::with_capacity(unique_values.len());
+        for value in &unique_values {
+            codes.push(dictionary.add_cat(value)?);
+        }
+        // The dictionary only stores repeated values once, therefore the values after it
+        // have new codes.
+        if dictionary.len() < unique_values.len() {
+            for code in data.as_mut_slice() {
+                if let Some(&new_code) = codes.get(Integer::to_usize(*code)) {
+                    *code = new_code;
                 }
             }
         }
         Ok(Self {
             data,
-            #[cfg(not(feature = "shared_dict"))]
-            unique_values: Utf8::from_strings(unique_values),
-            #[cfg(feature = "shared_dict")]
             dictionary,
             null_mask,
         })
@@ -225,7 +205,6 @@ impl<T: Integer> CategoricalArray<T> {
     /// other array sharing that dictionary. Used by streaming batch
     /// consolidation and by FFI imports that have already deduplicated
     /// dictionaries upstream.
-    #[cfg(feature = "shared_dict")]
     #[inline]
     pub fn new_existing_dict(
         data: impl Into<Buffer<T>>,
@@ -252,9 +231,6 @@ impl<T: Integer> CategoricalArray<T> {
     ) -> Self {
         Self {
             data: Vec64::with_capacity(cap).into(),
-            #[cfg(not(feature = "shared_dict"))]
-            unique_values: unique_values.map(Utf8::from_strings).unwrap_or_default(),
-            #[cfg(feature = "shared_dict")]
             dictionary: Arc::new(unique_values.map(Dictionary::from).unwrap_or_default()),
             null_mask: if null_mask {
                 // All-valid (1) default - reserved null mask slots default to
@@ -304,9 +280,6 @@ impl<T: Integer> CategoricalArray<T> {
 
         Ok(Self {
             data: codes.into(),
-            #[cfg(not(feature = "shared_dict"))]
-            unique_values: Utf8::from_strings(unique_values),
-            #[cfg(feature = "shared_dict")]
             dictionary: Arc::new(Dictionary::from(unique_values)),
             null_mask,
         })
@@ -340,9 +313,6 @@ impl<T: Integer> CategoricalArray<T> {
     ) -> Self {
         Self {
             data: data.into(),
-            #[cfg(not(feature = "shared_dict"))]
-            unique_values: Utf8::from_strings(unique_values),
-            #[cfg(feature = "shared_dict")]
             dictionary: Arc::new(Dictionary::from(unique_values)),
             null_mask,
         }
@@ -361,9 +331,6 @@ impl<T: Integer> CategoricalArray<T> {
         let dict_values: Vec64<String> = Vec64::from_slice_clone(unique_values);
         Self {
             data: Vec64::from_slice(indices).into(),
-            #[cfg(not(feature = "shared_dict"))]
-            unique_values: Utf8::from_strings(dict_values),
-            #[cfg(feature = "shared_dict")]
             dictionary: Arc::new(Dictionary::from(dict_values)),
             null_mask: None,
         }
@@ -374,7 +341,7 @@ impl<T: Integer> CategoricalArray<T> {
     /// Use `to_vec()` for a `Vec<String>`, such as for functions that expect a
     /// `&[String]`.
     ///
-    /// Under `shared_dict` the dictionary may be updated concurrently
+    /// The dictionary may be updated concurrently
     /// by other clones in the sharing group; this method returns the
     /// published prefix at the moment of the call.
     ///
@@ -395,14 +362,7 @@ impl<T: Integer> CategoricalArray<T> {
     /// ```
     #[inline]
     pub fn unique_values(&self) -> &Utf8s {
-        #[cfg(not(feature = "shared_dict"))]
-        {
-            Utf8s::from_slice(&self.unique_values)
-        }
-        #[cfg(feature = "shared_dict")]
-        {
-            self.dictionary.values()
-        }
+        self.dictionary.values()
     }
 
     /// Returns the dictionary indices as a slice.
@@ -437,7 +397,7 @@ impl<T: Integer> CategoricalArray<T> {
     /// no longer mean what they previously meant. For adding new values,
     /// `push_str` is the append-only path.
     ///
-    /// Under `shared_dict` this categorical's dictionary is detached
+    /// This categorical's dictionary is detached
     /// from its sharing group first, so sibling chunks in any parent
     /// `SuperArray` / `SuperTable` keep pointing at the
     /// original dictionary.
@@ -456,17 +416,10 @@ impl<T: Integer> CategoricalArray<T> {
         &mut self,
     ) -> impl DoubleEndedIterator<Item = impl DerefMut<Target = String> + Display + Debug>
     + ExactSizeIterator {
-        #[cfg(not(feature = "shared_dict"))]
-        {
-            Utf8::strings_mut(&mut self.unique_values)
-        }
-        #[cfg(feature = "shared_dict")]
-        {
-            self.dictionary.detach_to_owned();
-            self.dictionary
-                .try_values_iter_mut()
-                .expect("detach_to_owned just left this Arc unique")
-        }
+        self.dictionary.detach_to_owned();
+        self.dictionary
+            .try_values_iter_mut()
+            .expect("detach_to_owned just left this Arc unique")
     }
 
     /// Extend with an iterator of &str.
@@ -479,9 +432,6 @@ impl<T: Integer> CategoricalArray<T> {
     /// Append string, adding to dictionary if new. Returns dictionary index used.
     #[inline]
     pub fn push_str(&mut self, value: &str) -> T {
-        #[cfg(not(feature = "shared_dict"))]
-        let code: T = add_category(&mut self.unique_values, value);
-        #[cfg(feature = "shared_dict")]
         let code: T = self.dictionary.add_cat(value).expect(
             "Dictionary category interning failed: cardinality exceeded capacity \
              of the categorical integer. Consider a CategoricalArray<T> with a \
@@ -504,9 +454,6 @@ impl<T: Integer> CategoricalArray<T> {
     #[inline(always)]
     pub unsafe fn push_str_unchecked(&mut self, value: &str) {
         let idx = self.data.len();
-        #[cfg(not(feature = "shared_dict"))]
-        let code: T = add_category(&mut self.unique_values, value);
-        #[cfg(feature = "shared_dict")]
         let code: T = self.dictionary.add_cat(value).expect(
             "Dictionary category interning failed: cardinality exceeded capacity \
              of the categorical integer. Consider a CategoricalArray<T> with a \
@@ -550,9 +497,6 @@ impl<T: Integer> CategoricalArray<T> {
     pub fn set_str(&mut self, idx: usize, value: &str) {
         assert!(idx < self.data.len(), "index out of bounds");
 
-        #[cfg(not(feature = "shared_dict"))]
-        let code: T = add_category(&mut self.unique_values, value);
-        #[cfg(feature = "shared_dict")]
         let code: T = self.dictionary.add_cat(value).expect(
             "Dictionary category interning failed: cardinality exceeded capacity \
              of the categorical integer. Consider a CategoricalArray<T> with a \
@@ -570,9 +514,6 @@ impl<T: Integer> CategoricalArray<T> {
     /// Like `set`, but skips all bounds checks.
     #[inline(always)]
     pub unsafe fn set_str_unchecked(&mut self, idx: usize, value: &str) {
-        #[cfg(not(feature = "shared_dict"))]
-        let code: T = add_category(&mut self.unique_values, value);
-        #[cfg(feature = "shared_dict")]
         let code: T = self.dictionary.add_cat(value).expect(
             "Dictionary category interning failed: cardinality exceeded capacity \
              of the categorical integer. Consider a CategoricalArray<T> with a \
@@ -664,9 +605,6 @@ impl<T: Integer> CategoricalArray<T> {
 
         Self {
             data: idx_buf.into(),
-            #[cfg(not(feature = "shared_dict"))]
-            unique_values: Utf8::from_strings(dict),
-            #[cfg(feature = "shared_dict")]
             dictionary: Arc::new(Dictionary::from(dict)),
             null_mask: None,
         }
@@ -681,9 +619,6 @@ impl<T: Integer> CategoricalArray<T> {
     ) -> Self {
         Self {
             data: indices.into(),
-            #[cfg(not(feature = "shared_dict"))]
-            unique_values: Utf8::from_strings(unique_values),
-            #[cfg(feature = "shared_dict")]
             dictionary: Arc::new(Dictionary::from(unique_values)),
             null_mask,
         }
@@ -698,7 +633,7 @@ impl<T: Integer> CategoricalArray<T> {
     ///
     /// ## Shared dictionaries
     ///
-    /// Under `shared_dict`, this array is detached from its sharing group
+    /// This array is detached from its sharing group
     /// and holds a new dictionary of its own. The shared dictionary and the
     /// other arrays in the group are unchanged, as their codes index into
     /// the shared entries.
@@ -711,16 +646,8 @@ impl<T: Integer> CategoricalArray<T> {
     /// which remaps divergent codes.
     pub fn compact_dict(&mut self) {
         let codes = self.data.as_mut_slice();
-        #[cfg(not(feature = "shared_dict"))]
-        {
-            let kept = compact_codes(codes, self.null_mask.as_ref(), &self.unique_values);
-            self.unique_values = Utf8::from_strings(kept);
-        }
-        #[cfg(feature = "shared_dict")]
-        {
-            let kept = compact_codes(codes, self.null_mask.as_ref(), self.dictionary.values());
-            self.dictionary = Arc::new(Dictionary::from(kept));
-        }
+        let kept = compact_codes(codes, self.null_mask.as_ref(), self.dictionary.values());
+        self.dictionary = Arc::new(Dictionary::from(kept));
     }
 
     /// Materialise the categorical as a contiguous StringArray<T>.
@@ -764,9 +691,6 @@ impl<T: Integer> CategoricalArray<T> {
         });
         Some(Self {
             data,
-            #[cfg(not(feature = "shared_dict"))]
-            unique_values: self.unique_values.clone(),
-            #[cfg(feature = "shared_dict")]
             dictionary: self.dictionary.clone(),
             null_mask,
         })
@@ -876,9 +800,6 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
     /// Prefer `set_str_unchecked` when you have a `&str` to avoid the `String` allocation.
     #[inline]
     unsafe fn set_unchecked(&mut self, idx: usize, value: Self::LogicalType) {
-        #[cfg(not(feature = "shared_dict"))]
-        let code: T = add_category(&mut self.unique_values, &value);
-        #[cfg(feature = "shared_dict")]
         let code: T = self.dictionary.add_cat(&value).expect(
             "Dictionary category interning failed: cardinality exceeded capacity \
              of the categorical integer. Consider a CategoricalArray<T> with a \
@@ -992,9 +913,6 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
             .map(|nm| nm.slice_clone(offset, len));
         Self {
             data: data.into(),
-            #[cfg(not(feature = "shared_dict"))]
-            unique_values: self.unique_values.clone(),
-            #[cfg(feature = "shared_dict")]
             dictionary: self.dictionary.clone(),
             null_mask,
         }
@@ -1022,9 +940,6 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
     fn resize(&mut self, n: usize, value: Self::LogicalType) {
         let current_len = self.len();
 
-        #[cfg(not(feature = "shared_dict"))]
-        let encoded: T = add_category(&mut self.unique_values, &value);
-        #[cfg(feature = "shared_dict")]
         let encoded: T = self.dictionary.add_cat(&value).expect(
             "Dictionary category interning failed: cardinality exceeded capacity \
              of the categorical integer. Consider a CategoricalArray<T> with a \
@@ -1066,11 +981,8 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
 
     fn adjacent_window(&self, other: &Self) -> Option<Self> {
         // Codes are only interchangeable against the same dictionary.
-        #[cfg(feature = "shared_dict")]
         let same_dictionary = self.dictionary.shares_with(&other.dictionary)
             || self.dictionary.values() == other.dictionary.values();
-        #[cfg(not(feature = "shared_dict"))]
-        let same_dictionary = self.unique_values == other.unique_values;
         if !same_dictionary {
             return None;
         }
@@ -1200,15 +1112,6 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         // Map each of `other`'s dictionary codes to the code that the
         // same string will have in `self`. Existing strings are looked
         // up; novel strings are added.
-        #[cfg(not(feature = "shared_dict"))]
-        let mut index_map: Vec<T> = {
-            let mut m = Vec::with_capacity(other.unique_values.len());
-            for other_value in other.unique_values.iter() {
-                m.push(add_category(&mut self.unique_values, other_value));
-            }
-            m
-        };
-        #[cfg(feature = "shared_dict")]
         let mut index_map: Vec<T> = {
             let mut m = Vec::with_capacity(other.dictionary.len());
             for other_value in other.dictionary.values().iter() {
@@ -1310,13 +1213,9 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         // Split null mask
         let after_mask = self.null_mask.as_mut().map(|mask| mask.split_off(index));
 
-        // Both arrays share the same dictionary handle (cheap clone:
-        // a `Vec64` clone under no `shared_dict`; an Arc bump under it).
+        // Both arrays share the same dictionary handle through an Arc bump.
         let after = CategoricalArray {
             data: after_data,
-            #[cfg(not(feature = "shared_dict"))]
-            unique_values: self.unique_values.clone(),
-            #[cfg(feature = "shared_dict")]
             dictionary: self.dictionary.clone(),
             null_mask: after_mask,
         };
@@ -1342,18 +1241,13 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         }
         for (i, value) in values.iter().enumerate() {
             let owned = value.to_string();
-            #[cfg(not(feature = "shared_dict"))]
-            let code: T = add_category(&mut self.unique_values, &owned);
-            #[cfg(feature = "shared_dict")]
             let code: T = self.dictionary.add_cat(&owned).expect(
                 "Dictionary category interning failed: cardinality exceeded capacity \
                  of the categorical integer. Consider a CategoricalArray<T> with a \
                  greater `T` capacity.",
             );
-            {
-                let data = self.data.as_mut_slice();
-                data[start_len + i] = code;
-            }
+            let data = self.data.as_mut_slice();
+            data[start_len + i] = code;
             if let Some(mask) = &mut self.null_mask {
                 unsafe { mask.set_unchecked(start_len + i, true) };
             }
@@ -1374,18 +1268,13 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         }
         for (i, value) in slice.iter().enumerate() {
             let owned = value.to_string();
-            #[cfg(not(feature = "shared_dict"))]
-            let code: T = add_category(&mut self.unique_values, &owned);
-            #[cfg(feature = "shared_dict")]
             let code: T = self.dictionary.add_cat(&owned).expect(
                 "Dictionary category interning failed: cardinality exceeded capacity \
                  of the categorical integer. Consider a CategoricalArray<T> with a \
                  greater `T` capacity.",
             );
-            {
-                let data = self.data.as_mut_slice();
-                data[start_len + i] = code;
-            }
+            let data = self.data.as_mut_slice();
+            data[start_len + i] = code;
             if let Some(mask) = &mut self.null_mask {
                 unsafe { mask.set_unchecked(start_len + i, true) };
             }
@@ -1401,9 +1290,6 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         array.data.resize(count, T::from_usize(0));
         // Fresh array; dictionary holds one entry once we intern.
         let owned_value = value.to_string();
-        #[cfg(not(feature = "shared_dict"))]
-        let dict_index: T = add_category(&mut array.unique_values, &owned_value);
-        #[cfg(feature = "shared_dict")]
         let dict_index: T = array.dictionary.add_cat(&owned_value).expect(
             "Dictionary category interning failed: cardinality exceeded capacity \
              of the categorical integer. Consider a CategoricalArray<T> with a \
@@ -1411,35 +1297,11 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         );
         // Now use unchecked operations since we have proper length
         for i in 0..count {
-            {
-                let data = array.data.as_mut_slice();
-                data[i] = dict_index;
-            }
+            let data = array.data.as_mut_slice();
+            data[i] = dict_index;
         }
         array
     }
-}
-
-/// Without `shared_dict`, returns the existing code for `value` if it
-/// is already in `unique_values`, else pushes it and returns the new
-/// code. Linear scan. Panics if the new cardinality would exceed the
-/// capacity of `T`.
-#[cfg(not(feature = "shared_dict"))]
-#[inline]
-fn add_category<T: Integer>(unique_values: &mut Vec64<Utf8>, value: &str) -> T {
-    if let Some(pos) = unique_values.iter().position(|s| s.as_str() == value) {
-        return T::from_usize(pos);
-    }
-    let i = unique_values.len();
-    let c = T::try_from(i).ok().unwrap_or_else(|| {
-        panic!(
-            "Categorical cardinality exceeded the capacity of the index \
-             type {}. Consider a wider index width.",
-            std::any::type_name::<T>()
-        )
-    });
-    unique_values.push(value.into());
-    c
 }
 
 /// Remaps `codes` to a new dictionary containing only entries from `values`
@@ -1602,52 +1464,47 @@ impl<'a, T: Integer> crate::traits::consolidate::Consolidate
         );
 
         // Fast path: all chunks point at the same Shared dictionary Arc.
-        // `shares_with` is always `false` without the `shared_dict`
-        // feature, so this branch is only ever taken under it.
-        #[cfg(feature = "shared_dict")]
-        {
-            use crate::structs::bitmask::Bitmask;
-            use crate::traits::consolidate::extend_null_mask;
+        use crate::structs::bitmask::Bitmask;
+        use crate::traits::consolidate::extend_null_mask;
 
-            let first_dict = &self[0].0.dictionary;
-            let all_same_dict = self
-                .iter()
-                .all(|(arr, _, _)| arr.dictionary.shares_with(first_dict));
+        let first_dict = &self[0].0.dictionary;
+        let all_same_dict = self
+            .iter()
+            .all(|(arr, _, _)| arr.dictionary.shares_with(first_dict));
 
-            if all_same_dict {
-                let total_len: usize = self.iter().map(|(_, _, len)| *len).sum();
-                let has_nulls = self.iter().any(|(arr, _, _)| arr.null_mask.is_some());
+        if all_same_dict {
+            let total_len: usize = self.iter().map(|(_, _, len)| *len).sum();
+            let has_nulls = self.iter().any(|(arr, _, _)| arr.null_mask.is_some());
 
-                let mut result_data: Vec64<T> = Vec64::with_capacity(total_len);
-                let mut result_mask: Option<Bitmask> = if has_nulls {
-                    Some(Bitmask::default())
-                } else {
-                    None
-                };
-                let mut current_len = 0;
+            let mut result_data: Vec64<T> = Vec64::with_capacity(total_len);
+            let mut result_mask: Option<Bitmask> = if has_nulls {
+                Some(Bitmask::default())
+            } else {
+                None
+            };
+            let mut current_len = 0;
 
-                for (arr, offset, len) in &self {
-                    let data: &[T] = &arr.data[*offset..*offset + *len];
-                    result_data.extend_from_slice(data);
-                    extend_null_mask(
-                        &mut result_mask,
-                        current_len,
-                        arr.null_mask(),
-                        *offset,
-                        *len,
-                    );
-                    current_len += *len;
-                }
-
-                // `Dictionary` is always Arc-backed under `shared_dict`;
-                // clone bumps the Arc to join the same sharing group.
-                let dict_handle = first_dict.clone();
-                return CategoricalArray::<T>::new_existing_dict(
-                    result_data,
-                    dict_handle,
-                    result_mask,
+            for (arr, offset, len) in &self {
+                let data: &[T] = &arr.data[*offset..*offset + *len];
+                result_data.extend_from_slice(data);
+                extend_null_mask(
+                    &mut result_mask,
+                    current_len,
+                    arr.null_mask(),
+                    *offset,
+                    *len,
                 );
+                current_len += *len;
             }
+
+            // `Dictionary` is always Arc-backed;
+            // clone bumps the Arc to join the same sharing group.
+            let dict_handle = first_dict.clone();
+            return CategoricalArray::<T>::new_existing_dict(
+                result_data,
+                dict_handle,
+                result_mask,
+            );
         }
 
         // Fallback: divergent dictionaries. Slice-clone each view and
@@ -1686,8 +1543,7 @@ impl<T: Integer> Concatenate for CategoricalArray<T> {
     ///    missing entries into `self`'s dictionary via `intern` (O(1) per
     ///    string) and remap `other`'s codes into the combined space.
     ///
-    /// Without `shared_dict`, equal dictionaries take the first path. On the
-    /// paths that append codes as they are, consecutive windows over one
+    /// On the paths that append codes as they are, consecutive windows over one
     /// allocation join without copying.
     fn concat(
         mut self,
@@ -1700,57 +1556,31 @@ impl<T: Integer> Concatenate for CategoricalArray<T> {
             return Ok(self);
         }
 
-        #[cfg(feature = "shared_dict")]
+        let share = self.dictionary.shares_with(&other.dictionary);
+        if share {
+            // Same dictionary instance: pure buffer concat.
+            self.append_array(&other);
+            return Ok(self);
+        } else if other.dictionary.values().len() <= self.dictionary.values().len()
+            && other.dictionary.is_prefix_of(&self.dictionary)
         {
-            let share = self.dictionary.shares_with(&other.dictionary);
-            if share {
-                // Same dictionary instance: pure buffer concat.
-                self.append_array(&other);
-                return Ok(self);
-            } else if other.dictionary.values().len() <= self.dictionary.values().len()
-                && other.dictionary.is_prefix_of(&self.dictionary)
-            {
-                // `other`'s codes are already valid against the longer `self` dictionary.
-                self.append_array(&other);
-                return Ok(self);
-            } else if self.dictionary.is_prefix_of(&other.dictionary) {
-                // `self`'s codes are valid against the longer `other` dictionary.
-                // Adopt `other`'s dictionary and append `other`'s data verbatim.
-                self.dictionary = other.dictionary.clone();
-                self.append_array(&other);
-                return Ok(self);
-            } else {
-                // Divergent: bring missing entries from other into self's
-                // dictionary, then remap other's codes through the union.
-                let n_other_codes = other.dictionary.values().len();
-                let mut remap: Vec<T> = Vec::with_capacity(n_other_codes);
-                for other_value in other.dictionary.values().iter() {
-                    let code = self.dictionary.add_cat(other_value)?;
-                    remap.push(code);
-                }
-                // Null rows may contain codes outside the dictionary. These are clamped to the
-                // last position in the map, which is set to code 0.
-                remap.push(T::from_usize(0));
-                let last = remap.len() - 1;
-                for &other_code in other.data.iter() {
-                    let mapped = remap[other_code.to_usize().min(last)];
-                    self.data.push(mapped);
-                }
-            }
-        }
-        #[cfg(not(feature = "shared_dict"))]
-        {
-            // Codes appended against an equal dictionary need no remapping.
-            if self.unique_values == other.unique_values {
-                self.append_array(&other);
-                return Ok(self);
-            }
-            // Without `shared_dict` each categorical owns its dictionary
-            // outright; merge by interning every entry of `other`'s
-            // dictionary into `self`'s, then remap `other`'s codes.
-            let mut remap: Vec<T> = Vec::with_capacity(other.unique_values.len());
-            for other_value in other.unique_values.iter() {
-                remap.push(add_category(&mut self.unique_values, other_value));
+            // `other`'s codes are already valid against the longer `self` dictionary.
+            self.append_array(&other);
+            return Ok(self);
+        } else if self.dictionary.is_prefix_of(&other.dictionary) {
+            // `self`'s codes are valid against the longer `other` dictionary.
+            // Adopt `other`'s dictionary and append `other`'s data verbatim.
+            self.dictionary = other.dictionary.clone();
+            self.append_array(&other);
+            return Ok(self);
+        } else {
+            // Divergent: bring missing entries from other into self's
+            // dictionary, then remap other's codes through the union.
+            let n_other_codes = other.dictionary.values().len();
+            let mut remap: Vec<T> = Vec::with_capacity(n_other_codes);
+            for other_value in other.dictionary.values().iter() {
+                let code = self.dictionary.add_cat(other_value)?;
+                remap.push(code);
             }
             // Null rows may contain codes outside the dictionary. These are clamped to the
             // last position in the map, which is set to code 0.
@@ -1875,7 +1705,6 @@ mod tests {
 
     // Detached dictionaries have room for every string of the original, also when it was
     // created with more than the default capacity.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn detach_keeps_strings_beyond_the_default_capacity() {
         let n = (1 << 20) + 1;
@@ -2597,7 +2426,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn try_new_rejects_more_unique_values_than_the_dictionary_holds() {
         let unique: Vec64<String> = (0..257).map(|i| i.to_string()).collect();

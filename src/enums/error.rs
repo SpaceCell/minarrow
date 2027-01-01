@@ -27,7 +27,6 @@
 use std::error::Error;
 use std::fmt;
 
-#[cfg(feature = "shared_dict")]
 use crate::structs::dictionary::DictionaryError;
 
 /// Catch all error types for `Minarrow`
@@ -80,7 +79,6 @@ pub enum MinarrowError {
     DictionaryOverflow,
 }
 
-#[cfg(feature = "shared_dict")]
 impl From<DictionaryError> for MinarrowError {
     fn from(source: DictionaryError) -> Self {
         match source {

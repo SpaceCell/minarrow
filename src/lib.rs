@@ -209,11 +209,9 @@ pub mod structs {
     pub mod ctmap;
     #[cfg(feature = "cube")]
     pub mod cube;
-    #[cfg(feature = "shared_dict")]
     pub mod dictionary;
     pub mod field;
     pub mod field_array;
-    #[cfg(any(feature = "cube", feature = "shared_dict"))]
     mod hash;
     #[cfg(feature = "decimal")]
     pub mod int128;
@@ -328,7 +326,6 @@ pub use structs::column::{Column, column};
 pub use structs::ctmap::CTMap;
 #[cfg(feature = "cube")]
 pub use structs::cube::Cube;
-#[cfg(feature = "shared_dict")]
 pub use structs::dictionary::Dictionary;
 pub use structs::field::Field;
 pub use structs::field_array::{FieldArray, field_array};

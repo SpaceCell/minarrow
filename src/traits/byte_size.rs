@@ -206,14 +206,11 @@ impl<T: crate::traits::type_unions::Integer> ByteSize for CategoricalArray<T> {
     #[inline]
     fn est_bytes(&self) -> usize {
         let data_bytes = self.data.est_bytes();
-        // The dictionary allocates in two parts. The Vec64 stores the
+        // The dictionary allocates in two parts. It stores the
         // String structs at 24 bytes each, and every String owns its
         // character buffer as a separate allocation, so both count.
-        // Under shared_dict the published prefix stands in for the
-        // struct count, as the sharing group owns the allocation.
-        #[cfg(not(feature = "shared_dict"))]
-        let struct_bytes = self.unique_values.capacity() * std::mem::size_of::<String>();
-        #[cfg(feature = "shared_dict")]
+        // The published prefix stands in for the struct count, as the
+        // sharing group owns the allocation.
         let struct_bytes = self.unique_values().len() * std::mem::size_of::<String>();
         let character_bytes: usize = self.unique_values().iter().map(|s| s.capacity()).sum();
         let mask_bytes = self.null_mask.as_ref().map_or(0, |m| m.est_bytes());

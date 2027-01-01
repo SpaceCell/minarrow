@@ -182,7 +182,6 @@ impl SuperArrayV {
 
         // Categorical columns: merge dictionaries across all resolved
         // batches so codes are mutually meaningful.
-        #[cfg(feature = "shared_dict")]
         {
             use crate::ffi::arrow_dtype::ArrowType;
             use crate::structs::dictionary::CategoryManagerT;

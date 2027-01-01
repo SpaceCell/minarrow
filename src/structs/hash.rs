@@ -13,7 +13,6 @@
 //! string. Copyright (c) 2018 Tom Kaitchuck, used under the Apache License,
 //! Version 2.0.
 
-#[cfg(feature = "shared_dict")]
 use std::hash::{BuildHasher, RandomState as StdRandomState};
 
 /// Seeds of the string hash.
@@ -41,7 +40,6 @@ impl RandomState {
 
     /// Creates a state with random seeds, from the same source as the standard
     /// library's hash maps.
-    #[cfg(feature = "shared_dict")]
     pub(super) fn new() -> Self {
         let random = StdRandomState::new();
         Self::with_seeds([0u64, 1, 2, 3].map(|i| random.hash_one(i)))
