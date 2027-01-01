@@ -72,6 +72,10 @@ const _: () = {
     assert!(offset_of!(Utf8, ptr) == 0);
     assert!(offset_of!(Utf8, len) == size_of::<usize>());
     assert!(offset_of!(Utf8, cap) == 2 * size_of::<usize>());
+
+    // `None` is stored as a zero pointer, which leaves the size unchanged.
+    assert!(size_of::<Option<Utf8>>() == size_of::<Utf8>());
+    assert!(align_of::<Option<Utf8>>() == align_of::<Utf8>());
 };
 
 impl Utf8 {

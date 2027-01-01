@@ -185,8 +185,8 @@ impl PyChunkedNdArray {
     #[getter]
     fn name(&self) -> Option<String> {
         let name = match &self.0 {
-            PyChunkedNdArrayInner::F32(a) => a.name.as_str(),
-            PyChunkedNdArrayInner::F64(a) => a.name.as_str(),
+            PyChunkedNdArrayInner::F32(a) => a.name(),
+            PyChunkedNdArrayInner::F64(a) => a.name(),
             PyChunkedNdArrayInner::F32View(v) => v.name(),
             PyChunkedNdArrayInner::F64View(v) => v.name(),
         };

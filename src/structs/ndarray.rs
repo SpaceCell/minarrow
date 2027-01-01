@@ -67,13 +67,16 @@
 
 use std::fmt;
 use std::fmt::{Display, Formatter};
+use std::mem::{forget, offset_of};
 use std::ops::{Index, IndexMut, Range, RangeFrom, RangeFull, RangeTo};
+use std::ptr::from_ref;
 use std::sync::Arc;
 
 use ::vec64::CVec;
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 use crate::structs::buffer::Buffer;
+use crate::structs::utf8::Utf8;
 use crate::traits::print::print_ndarray_body;
 #[cfg(all(feature = "views", feature = "select"))]
 use crate::traits::selection::{AxisSelection, DataSelector, RowSelection};
@@ -99,13 +102,26 @@ use crate::ffi::dlpack::{
 /// Backed by [`Buffer<T>`] for zero-copy interop with external memory.
 /// Compact column-major layout with a 64-byte aligned allocation start.
 ///
+/// The layout is C-ABI compatible.
+///
 /// See the [module-level documentation](self) for design rationale.
+#[repr(C)]
 #[derive(Clone)]
 pub struct NdArray<T> {
     pub(crate) data: Arc<Buffer<T>>,
     pub(crate) dims: NdDims,
-    pub name: Option<String>,
+    pub(crate) name: Option<Utf8>,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    const WORD: usize = size_of::<usize>();
+    assert!(size_of::<NdArray<f64>>() == 15 * WORD);
+    assert!(align_of::<NdArray<f64>>() == align_of::<usize>());
+    assert!(offset_of!(NdArray<f64>, data) == 0);
+    assert!(offset_of!(NdArray<f64>, dims) == WORD);
+    assert!(offset_of!(NdArray<f64>, name) == 12 * WORD);
+};
 
 /// Logical equality over shape and values in logical order. Strides and
 /// the name do not affect equality, matching the view and SuperNdArray types.
@@ -136,7 +152,7 @@ impl<T: Float> NdArray<T> {
     /// Create a zeroed NdArray with a name.
     pub fn new_named(shape: &[usize], name: impl Into<String>) -> Self {
         let mut arr = Self::new(shape);
-        arr.name = Some(name.into());
+        arr.set_name(name);
         arr
     }
 
@@ -349,10 +365,16 @@ impl<T: Float> NdArray<T> {
 
     // *** Metadata ************************************************
 
+    /// Returns the array name.
+    #[inline]
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
     /// Set the array name.
     #[inline]
     pub fn set_name(&mut self, name: impl Into<String>) {
-        self.name = Some(name.into());
+        self.name = Some(Utf8::from(name.into()));
     }
 
     /// Immutable reference to the full flat buffer.
@@ -994,7 +1016,9 @@ impl NdArray<f64> {
 
         let name = self.name.clone();
         let compact: Vec64<f64> = self.into_iter().collect();
-        Ok(Matrix::from_f64_unaligned(&compact, n_rows, n_cols, name))
+        let mut matrix = Matrix::from_f64_unaligned(&compact, n_rows, n_cols, None);
+        matrix.name = name;
+        Ok(matrix)
     }
 }
 
@@ -1006,22 +1030,77 @@ impl NdArray<f64> {
 ///
 /// Inline arrays for 1D-5D to avoid heap allocation; the `Dn` variant
 /// handles 6+ dimensions.
+///
+/// The variant numbers are part of the layout. For 1D-5D they equal the number
+/// of dimensions. `Dn` is 0 and also covers rank-zero arrays, with the number of
+/// dimensions given by the length of `shape`.
+#[repr(C, u8)]
 #[derive(Clone, PartialEq)]
 pub(crate) enum NdDims {
-    D1 { shape: [usize; 1], strides: [usize; 1] },
-    D2 { shape: [usize; 2], strides: [usize; 2] },
-    D3 { shape: [usize; 3], strides: [usize; 3] },
-    D4 { shape: [usize; 4], strides: [usize; 4] },
-    D5 { shape: [usize; 5], strides: [usize; 5] },
-    Dn { shape: CVec<usize>, strides: CVec<usize> },
+    D1 { shape: [usize; 1], strides: [usize; 1] } = 1,
+    D2 { shape: [usize; 2], strides: [usize; 2] } = 2,
+    D3 { shape: [usize; 3], strides: [usize; 3] } = 3,
+    D4 { shape: [usize; 4], strides: [usize; 4] } = 4,
+    D5 { shape: [usize; 5], strides: [usize; 5] } = 5,
+    Dn { shape: CVec<usize>, strides: CVec<usize> } = 0,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    const WORD: usize = size_of::<usize>();
+    assert!(size_of::<NdDims>() == 11 * WORD);
+    assert!(align_of::<NdDims>() == align_of::<usize>());
+
+    /// Checks the variant number, and that `shape` and `strides` follow it in order.
+    const fn check(dims: NdDims, number: u8, shape_words: usize) {
+        let start = from_ref(&dims).cast::<u8>();
+        let (shape, strides): (*const u8, *const u8) = match &dims {
+            NdDims::D1 { shape, strides } => (from_ref(shape).cast(), from_ref(strides).cast()),
+            NdDims::D2 { shape, strides } => (from_ref(shape).cast(), from_ref(strides).cast()),
+            NdDims::D3 { shape, strides } => (from_ref(shape).cast(), from_ref(strides).cast()),
+            NdDims::D4 { shape, strides } => (from_ref(shape).cast(), from_ref(strides).cast()),
+            NdDims::D5 { shape, strides } => (from_ref(shape).cast(), from_ref(strides).cast()),
+            NdDims::Dn { shape, strides } => (from_ref(shape).cast(), from_ref(strides).cast()),
+        };
+        // SAFETY: all three pointers are within `dims`, and its first byte is the
+        // variant number.
+        unsafe {
+            assert!(start.read() == number);
+            assert!(shape.offset_from_unsigned(start) == WORD);
+            assert!(strides.offset_from_unsigned(start) == WORD + shape_words * WORD);
+        }
+        forget(dims);
+    }
+
+    check(NdDims::D1 { shape: [0; 1], strides: [0; 1] }, 1, 1);
+    check(NdDims::D2 { shape: [0; 2], strides: [0; 2] }, 2, 2);
+    check(NdDims::D3 { shape: [0; 3], strides: [0; 3] }, 3, 3);
+    check(NdDims::D4 { shape: [0; 4], strides: [0; 4] }, 4, 4);
+    check(NdDims::D5 { shape: [0; 5], strides: [0; 5] }, 5, 5);
+    check(NdDims::Dn { shape: CVec::new(), strides: CVec::new() }, 0, 3);
+};
 
 impl NdDims {
     /// Build dims from a shape slice, computing compact column-major
     /// strides.
     pub(crate) fn from_shape(shape: &[usize]) -> Self {
-        let strides = col_major_strides(shape);
-        Self::from_shape_and_strides(shape, &strides)
+        match *shape {
+            [a] => NdDims::D1 { shape: [a], strides: [1] },
+            [a, b] => NdDims::D2 { shape: [a, b], strides: [1, a] },
+            [a, b, c] => NdDims::D3 { shape: [a, b, c], strides: [1, a, a * b] },
+            [a, b, c, d] => NdDims::D4 {
+                shape: [a, b, c, d],
+                strides: [1, a, a * b, a * b * c],
+            },
+            [a, b, c, d, e] => NdDims::D5 {
+                shape: [a, b, c, d, e],
+                strides: [1, a, a * b, a * b * c, a * b * c * d],
+            },
+            _ => NdDims::Dn {
+                shape: shape.into(),
+                strides: col_major_strides(shape).into(),
+            },
+        }
     }
 
     /// Build dims from explicit shape and strides.
@@ -1391,7 +1470,9 @@ impl<T: Float> Concatenate for NdArray<T> {
             flat.extend(&self);
             flat.extend(&other);
             let mut result = NdArray::from_slice(&flat, &new_shape);
-            result.name = name;
+            if let Some(name) = name {
+                result.set_name(name);
+            }
             return Ok(result);
         }
 
@@ -1407,11 +1488,15 @@ impl<T: Float> Concatenate for NdArray<T> {
                 dst[dst_start..dst_start + s1[0]].copy_from_slice(self.col(c));
                 dst[dst_start + s1[0]..dst_start + s1[0] + s2[0]].copy_from_slice(other.col(c));
             }
-            return Ok(NdArray {
+            let mut result = NdArray {
                 data: Arc::new(Buffer::from_vec64(buf)),
                 dims: new_dims,
-                name,
-            });
+                name: None,
+            };
+            if let Some(name) = name {
+                result.set_name(name);
+            }
+            return Ok(result);
         }
 
         // General case: interleave the axis-0 run of each operand per
@@ -1435,11 +1520,15 @@ impl<T: Float> Concatenate for NdArray<T> {
                 dst[base + n1 + i] = it_b.next().unwrap();
             }
         }
-        Ok(NdArray {
+        let mut result = NdArray {
             data: Arc::new(Buffer::from_vec64(buf)),
             dims: new_dims,
-            name,
-        })
+            name: None,
+        };
+        if let Some(name) = name {
+            result.set_name(name);
+        }
+        Ok(result)
     }
 }
 
@@ -1485,7 +1574,7 @@ impl<T: Float> RowSelection for NdArray<T> {
         NdArrayV::from_ndarray(gather_obs_mask_impl(
             &mask,
             self.shape(),
-            self.name.clone(),
+            self.name(),
             |idx| self.get(idx),
         ))
     }
@@ -1504,7 +1593,7 @@ impl<T: Float> RowSelection for NdArray<T> {
 pub(crate) fn gather_obs_impl<T: Float>(
     indices: &[usize],
     shape: &[usize],
-    name: Option<String>,
+    name: Option<impl Into<String>>,
     get: impl Fn(&[usize]) -> T,
 ) -> NdArray<T> {
     let mut out_shape = shape.to_vec();
@@ -1534,7 +1623,9 @@ pub(crate) fn gather_obs_impl<T: Float>(
         }
     }
     let mut result = NdArray::from_slice(&flat, &out_shape);
-    result.name = name;
+    if let Some(name) = name {
+        result.set_name(name);
+    }
     result
 }
 
@@ -1545,7 +1636,7 @@ pub(crate) fn gather_obs_impl<T: Float>(
 pub(crate) fn gather_obs_mask_impl<T: Float>(
     mask: &Bitmask,
     shape: &[usize],
-    name: Option<String>,
+    name: Option<impl Into<String>>,
     get: impl Fn(&[usize]) -> T,
 ) -> NdArray<T> {
     let n_selected = mask.count_ones();
@@ -1576,7 +1667,9 @@ pub(crate) fn gather_obs_mask_impl<T: Float>(
         }
     }
     let mut result = NdArray::from_slice(&flat, &out_shape);
-    result.name = name;
+    if let Some(name) = name {
+        result.set_name(name);
+    }
     result
 }
 
@@ -1975,8 +2068,11 @@ impl TryFrom<&Table> for NdArray<f64> {
             }
         }
 
-        let name = if table.name().is_empty() { None } else { Some(table.name().to_string()) };
-        Ok(NdArray { data: Arc::new(Buffer::from_vec64(buf)), dims, name })
+        let mut array = NdArray { data: Arc::new(Buffer::from_vec64(buf)), dims, name: None };
+        if !table.name().is_empty() {
+            array.set_name(table.name());
+        }
+        Ok(array)
     }
 }
 
@@ -2193,7 +2289,7 @@ mod tests {
         a.set_name("m");
         let b = a.apply(|x| x * 10.0);
         assert_eq!(b.get(&[1, 1]), 40.0);
-        assert_eq!(b.name.as_deref(), Some("m"));
+        assert_eq!(b.name(), Some("m"));
         // The source is untouched.
         assert_eq!(a.get(&[1, 1]), 4.0);
     }
@@ -2296,7 +2392,7 @@ mod tests {
     #[test]
     fn new_named() {
         let a = NdArray::<f64>::new_named(&[3, 3], "covariance");
-        assert_eq!(a.name.as_deref(), Some("covariance"));
+        assert_eq!(a.name(), Some("covariance"));
     }
 
     #[test]
@@ -2385,20 +2481,20 @@ mod tests {
     fn equality_ignores_name() {
         let a = NdArray::from_slice(&[1.0, 2.0], &[2]);
         let mut b = a.clone();
-        b.name = Some("named".to_string());
+        b.set_name("named");
         assert_eq!(a, b);
     }
 
     #[test]
     fn name_survives_reshape_and_concat() {
         let mut a = NdArray::from_slice(&[1.0, 2.0, 3.0, 4.0], &[4]);
-        a.name = Some("px".to_string());
-        assert_eq!(a.reshape(&[2, 2]).unwrap().name.as_deref(), Some("px"));
+        a.set_name("px");
+        assert_eq!(a.reshape(&[2, 2]).unwrap().name(), Some("px"));
 
         let mut b = NdArray::from_slice(&[5.0, 6.0], &[2]);
-        b.name = Some("qty".to_string());
+        b.set_name("qty");
         let joined = a.concat(b).unwrap();
-        assert_eq!(joined.name.as_deref(), Some("px+qty"));
+        assert_eq!(joined.name(), Some("px+qty"));
     }
 
     // ****************************************************************
@@ -2855,7 +2951,7 @@ mod tests {
         let mat = Matrix::from_f64_unaligned(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 3, 2, Some("m".into()));
         let a = NdArray::from(mat);
         assert_eq!(a.shape(), &[3, 2]);
-        assert_eq!(a.name.as_deref(), Some("m"));
+        assert_eq!(a.name(), Some("m"));
         assert_eq!(a.col(0), &[1.0, 2.0, 3.0]);
         assert_eq!(a.col(1), &[4.0, 5.0, 6.0]);
     }
@@ -2900,7 +2996,7 @@ mod tests {
         assert_eq!(a.shape(), &[3, 2]);
         assert_eq!(a.col(0), &[1.0, 2.0, 3.0]);
         assert_eq!(a.col(1), &[4.0, 5.0, 6.0]);
-        assert_eq!(a.name.as_deref(), Some("data"));
+        assert_eq!(a.name(), Some("data"));
     }
 
     #[test]

@@ -184,9 +184,9 @@ impl PyXArray {
         match &self.0 {
             PyXArrayInner::F32(a) => {
                 for axis in a.axes() {
-                    if let Some(coords) = &axis.coords {
+                    if let Some(coords) = axis.coords() {
                         result.set_item(
-                            &axis.name,
+                            axis.name(),
                             Py::new(py, PyArray(PyArrayInner::from(coords.clone())))?,
                         )?;
                     }
@@ -194,9 +194,9 @@ impl PyXArray {
             }
             PyXArrayInner::F64(a) => {
                 for axis in a.axes() {
-                    if let Some(coords) = &axis.coords {
+                    if let Some(coords) = axis.coords() {
                         result.set_item(
-                            &axis.name,
+                            axis.name(),
                             Py::new(py, PyArray(PyArrayInner::from(coords.clone())))?,
                         )?;
                     }

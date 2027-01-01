@@ -19,12 +19,14 @@
 
 use std::fmt;
 use std::fmt::{Display, Formatter};
+use std::mem::offset_of;
 use std::sync::Arc;
 
 use crate::aliases::MatrixVT;
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 use crate::structs::buffer::Buffer;
+use crate::structs::utf8::Utf8;
 use crate::traits::print::print_float_grid;
 use crate::traits::{concatenate::Concatenate, shape::Shape};
 use crate::{Array, Bitmask, Field, FieldArray, FloatArray, NumericArray, Table, Vec64};
@@ -51,7 +53,8 @@ use crate::{SharedBuffer, TableV};
 /// - `data`: Column-major buffer with stride padding, stored in an `Arc`.
 ///   Access is provided through [`Matrix::as_slice`] and
 ///   [`Matrix::as_mut_slice`].
-/// - `name`: Optional matrix name for diagnostics.
+/// - `name`: Optional matrix name for diagnostics. Access is provided through
+///   [`Matrix::name`] and [`Matrix::set_name`].
 ///
 /// ### Sharing and mutation
 ///
@@ -82,6 +85,9 @@ use crate::{SharedBuffer, TableV};
 ///
 /// Both layouts deliver fast per-column SIMD scans. They differ on row-append
 /// flexibility and on how cheaply the buffer can be handed to LAPACK.
+///
+/// ### Layout
+/// The layout is C-ABI compatible.
 #[repr(C, align(64))]
 #[derive(Clone, PartialEq)]
 pub struct Matrix {
@@ -102,8 +108,20 @@ pub struct Matrix {
     /// Read access is provided by [`Matrix::as_slice`], and mutable access by
     /// [`Matrix::as_mut_slice`].
     pub(crate) data: Arc<Buffer<f64>>,
-    pub name: Option<String>,
+    pub(crate) name: Option<Utf8>,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    const WORD: usize = size_of::<usize>();
+    assert!(size_of::<Matrix>() == 64);
+    assert!(align_of::<Matrix>() == 64);
+    assert!(offset_of!(Matrix, n_rows) == 0);
+    assert!(offset_of!(Matrix, n_cols) == WORD);
+    assert!(offset_of!(Matrix, stride) == 2 * WORD);
+    assert!(offset_of!(Matrix, data) == 3 * WORD);
+    assert!(offset_of!(Matrix, name) == 4 * WORD);
+};
 
 /// Number of f64 elements per 64-byte alignment boundary.
 const ALIGN_ELEMS: usize = 64 / std::mem::size_of::<f64>(); // 8
@@ -122,14 +140,11 @@ impl Matrix {
         let len = stride * n_cols;
         // The allocator's zeroed path hands back untouched zero pages
         let vec = Vec64::zeros(len);
-        let data = Arc::new(Buffer::from_vec64(vec));
-        Matrix {
-            n_rows,
-            n_cols,
-            stride,
-            data,
-            name: name.map(Into::into),
+        let mut matrix = Self::from_f64_aligned(vec, n_rows, n_cols, None);
+        if let Some(name) = name {
+            matrix.set_name(name);
         }
+        matrix
     }
 
     /// Constructs a Matrix with shape, optional name and every element set to
@@ -161,13 +176,17 @@ impl Matrix {
             stride * n_cols,
             "Matrix: padded buffer length does not match stride * n_cols"
         );
-        Matrix {
+        let mut matrix = Matrix {
             n_rows,
             n_cols,
             stride,
             data: Arc::new(Buffer::from_vec64(data)),
-            name,
+            name: None,
+        };
+        if let Some(name) = name {
+            matrix.set_name(name);
         }
+        matrix
     }
 
     /// Constructs a Matrix from a flat column-major buffer without stride padding.
@@ -187,13 +206,7 @@ impl Matrix {
         if stride == n_rows {
             // No padding needed, take ownership directly
             let vec = Vec64::from(src);
-            return Matrix {
-                n_rows,
-                n_cols,
-                stride,
-                data: Arc::new(Buffer::from_vec64(vec)),
-                name,
-            };
+            return Self::from_f64_aligned(vec, n_rows, n_cols, name);
         }
         // Re-layout with padding between columns
         let mut vec = Vec64::<f64>::zeros(stride * n_cols);
@@ -203,13 +216,7 @@ impl Matrix {
             vec.as_mut_slice()[dst_start..dst_start + n_rows]
                 .copy_from_slice(&src[src_start..src_start + n_rows]);
         }
-        Matrix {
-            n_rows,
-            n_cols,
-            stride,
-            data: Arc::new(Buffer::from_vec64(vec)),
-            name,
-        }
+        Self::from_f64_aligned(vec, n_rows, n_cols, name)
     }
 
     /// Constructs a Matrix from a slice of `FloatArray<f64>` columns. Each
@@ -271,13 +278,11 @@ impl Matrix {
                 vec.extend_from_slice(&[0.0; ALIGN_ELEMS][..pad]);
             }
         }
-        Ok(Matrix {
-            n_rows,
-            n_cols,
-            stride,
-            data: Arc::new(Buffer::from_vec64(vec)),
-            name: name.map(Into::into),
-        })
+        let mut matrix = Self::from_f64_aligned(vec, n_rows, n_cols, None);
+        if let Some(name) = name {
+            matrix.set_name(name);
+        }
+        Ok(matrix)
     }
 
     /// Returns the value at (row, col) (0-based). Panics if out of bounds.
@@ -447,10 +452,16 @@ impl Matrix {
         dst
     }
 
+    /// Returns the matrix name.
+    #[inline]
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
     /// Sets the matrix name.
     #[inline]
     pub fn set_name(&mut self, name: impl Into<String>) {
-        self.name = Some(name.into());
+        self.name = Some(Utf8::from(name.into()));
     }
 
     /// Returns the number of columns.
@@ -709,18 +720,11 @@ impl TableV {
             base_offset,
             total_elems,
         ));
-        let name = if self.name().is_empty() {
-            None
-        } else {
-            Some(self.name().to_string())
-        };
-        Ok(Matrix {
-            n_rows,
-            n_cols,
-            stride,
-            data,
-            name,
-        })
+        let mut matrix = Matrix { n_rows, n_cols, stride, data, name: None };
+        if !self.name().is_empty() {
+            matrix.set_name(self.name());
+        }
+        Ok(matrix)
     }
 }
 
@@ -869,7 +873,7 @@ impl From<Vec<FloatArray<f64>>> for Matrix {
 impl From<(Vec<FloatArray<f64>>, String)> for Matrix {
     fn from((columns, name): (Vec<FloatArray<f64>>, String)) -> Self {
         let mut mat = Matrix::from(columns);
-        mat.name = Some(name);
+        mat.set_name(name);
         mat
     }
 }
@@ -946,13 +950,7 @@ impl TryFrom<&Table> for Matrix {
             }
         }
 
-        Ok(Matrix {
-            n_rows,
-            n_cols,
-            stride,
-            data: Arc::new(Buffer::from_vec64(vec)),
-            name,
-        })
+        Ok(Self::from_f64_aligned(vec, n_rows, n_cols, name))
     }
 }
 
@@ -1048,13 +1046,7 @@ impl TryFrom<&TableV> for Matrix {
                 vec.extend_from_slice(&[0.0; ALIGN_ELEMS][..pad]);
             }
         }
-        Ok(Matrix {
-            n_rows,
-            n_cols,
-            stride,
-            data: Arc::new(Buffer::from_vec64(vec)),
-            name,
-        })
+        Ok(Self::from_f64_aligned(vec, n_rows, n_cols, name))
     }
 }
 
@@ -1446,7 +1438,7 @@ mod buffer_sharing_tests {
     fn fill_sets_every_element_and_leaves_padding_zeroed() {
         let m = Matrix::fill(3, 2, f64::NAN, Some("filled"));
         assert_eq!((m.n_rows, m.n_cols, m.stride), (3, 2, 8));
-        assert_eq!(m.name.as_deref(), Some("filled"));
+        assert_eq!(m.name(), Some("filled"));
         for j in 0..2 {
             assert!(m.col(j).iter().all(|v| v.is_nan()));
             assert!(m.as_slice()[j * m.stride + 3..(j + 1) * m.stride].iter().all(|&v| v == 0.0));

@@ -31,6 +31,7 @@
 
 use std::fmt;
 use std::fmt::{Display, Formatter};
+use std::mem::offset_of;
 
 use ::vec64::CVec;
 use crate::enums::error::MinarrowError;
@@ -43,6 +44,7 @@ use crate::traits::shape::Shape;
 use crate::traits::print::nested_text;
 use crate::traits::type_unions::Float;
 use crate::structs::ndarray::NdArrayIter;
+use crate::structs::utf8::Utf8;
 #[cfg(feature = "views")]
 use crate::Vec64;
 #[cfg(all(feature = "views", feature = "select"))]
@@ -63,23 +65,39 @@ use rayon::prelude::*;
 /// Only the leading axis (axis 0) may differ between batches.
 /// Global indices address the combined axis-0 range and are resolved to the
 /// corresponding batch internally.
+///
+/// The layout is C-ABI compatible.
+#[repr(C)]
 #[derive(Clone)]
 pub struct SuperNdArray<T> {
     pub batches: CVec<NdArray<T>>,
     ndim: usize,
     inner_shape: CVec<usize>,
-    pub name: String,
+    pub(crate) name: Utf8,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    const WORD: usize = size_of::<usize>();
+    assert!(size_of::<SuperNdArray<f64>>() == 10 * WORD);
+    assert!(align_of::<SuperNdArray<f64>>() == align_of::<usize>());
+    assert!(offset_of!(SuperNdArray<f64>, batches) == 0);
+    assert!(offset_of!(SuperNdArray<f64>, ndim) == 3 * WORD);
+    assert!(offset_of!(SuperNdArray<f64>, inner_shape) == 4 * WORD);
+    assert!(offset_of!(SuperNdArray<f64>, name) == 7 * WORD);
+};
 
 impl<T: Float> SuperNdArray<T> {
     /// Create an empty SuperNdArray.
     pub fn new(name: impl Into<String>) -> Self {
-        SuperNdArray {
+        let mut array = SuperNdArray {
             batches: Default::default(),
             ndim: 0,
             inner_shape: Default::default(),
-            name: name.into(),
-        }
+            name: Default::default(),
+        };
+        array.set_name(name);
+        array
     }
 
     /// Create from existing batches. Panics if shapes are incompatible.
@@ -150,6 +168,16 @@ impl<T: Float> SuperNdArray<T> {
     // ****************************************************************
     // Introspection
     // ****************************************************************
+
+    /// Returns the array name.
+    #[inline]
+    pub fn name(&self) -> &str { &self.name }
+
+    /// Sets the array name.
+    #[inline]
+    pub fn set_name(&mut self, name: impl Into<String>) {
+        self.name = Utf8::from(name.into());
+    }
 
     /// Number of batches.
     #[inline]
@@ -578,7 +606,7 @@ impl<T: Float> SuperNdArray<T> {
             row_offset += n;
         }
 
-        *self = SuperNdArray { ndim, inner_shape: inner_shape.into(), batches: new_batches.into(), name };
+        *self = SuperNdArray::from_batches(new_batches, name);
         Ok(())
     }
 }
@@ -1024,7 +1052,7 @@ mod tests {
         );
         let out = snd.apply(|x| x * 10.0);
         assert_eq!(out.n_batches(), 2);
-        assert_eq!(out.name, "stream");
+        assert_eq!(out.name(), "stream");
         let vals: Vec<f64> = (&out).into_iter().collect();
         assert_eq!(vals, vec![10.0, 20.0, 30.0]);
     }
@@ -1299,9 +1327,9 @@ mod tests {
         let snd = SuperNdArray::from_batches(vec![a.clone()], "one");
         let result = snd.consolidate();
         // The single-batch shortcut carries the SuperNdArray's name.
-        assert_eq!(result.name.as_deref(), Some("one"));
+        assert_eq!(result.name(), Some("one"));
         let mut expected = a;
-        expected.name = Some("one".to_string());
+        expected.set_name("one");
         assert_eq!(result, expected);
     }
 
@@ -1333,7 +1361,7 @@ mod tests {
         );
         let window = snd.slice(1, 2);
         assert_eq!(window.name(), "ticks");
-        assert_eq!(window.consolidate().name.as_deref(), Some("ticks"));
+        assert_eq!(window.consolidate().name(), Some("ticks"));
     }
 
     #[test]

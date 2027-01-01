@@ -80,6 +80,15 @@ fn main() {
     #[cfg(feature = "c_ffi_tests")]
     println!("cargo:rerun-if-changed=tests/c_inspect_shared_buffer.c");
 
+    #[cfg(feature = "c_ffi_tests")]
+    cc::Build::new()
+        .std("c11")
+        .file("tests/c_inspect_ndarray.c")
+        .compile("cinspect_ndarray");
+
+    #[cfg(feature = "c_ffi_tests")]
+    println!("cargo:rerun-if-changed=tests/c_inspect_ndarray.c");
+
     // The layout of a table depends on these features.
     #[cfg(feature = "c_ffi_tests")]
     {

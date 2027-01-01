@@ -9,6 +9,7 @@
 
 use std::fmt;
 use std::fmt::{Display, Formatter};
+use std::mem::offset_of;
 use std::ops::Index;
 
 use crate::enums::error::MinarrowError;
@@ -38,12 +39,25 @@ use crate::structs::matrix::Matrix;
 /// shared internal buffer, with its own offset and dimension metadata.
 /// This enables slicing, axis selection, transposition, and axis
 /// permutation without copying the underlying data.
+///
+/// The layout is C-ABI compatible.
+#[repr(C)]
 #[derive(Clone)]
 pub struct NdArrayV<T> {
     pub(crate) source: NdArray<T>,
     pub(crate) offset: usize,
     pub(crate) dims: NdDims,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    const WORD: usize = size_of::<usize>();
+    assert!(size_of::<NdArrayV<f64>>() == 27 * WORD);
+    assert!(align_of::<NdArrayV<f64>>() == align_of::<usize>());
+    assert!(offset_of!(NdArrayV<f64>, source) == 0);
+    assert!(offset_of!(NdArrayV<f64>, offset) == 15 * WORD);
+    assert!(offset_of!(NdArrayV<f64>, dims) == 16 * WORD);
+};
 
 impl<T: Float> NdArrayV<T> {
     /// Create a view over an NdArray with the given offset and dimensions.
@@ -456,7 +470,7 @@ impl<T: Float> RowSelection for NdArrayV<T> {
         NdArrayV::from_ndarray(gather_obs_mask_impl(
             &mask,
             self.dims.shape(),
-            self.source.name.clone(),
+            self.source.name(),
             |idx| self.get(idx),
         ))
     }

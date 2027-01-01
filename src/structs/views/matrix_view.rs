@@ -57,6 +57,7 @@
 //! ```
 use std::fmt;
 use std::fmt::{Display, Formatter};
+use std::mem::offset_of;
 use std::sync::Arc;
 
 use crate::aliases::MatrixVT;
@@ -92,6 +93,9 @@ use crate::traits::selection::{DataSelector, RowSelection};
 /// - Columns are positional and have no names or null masks. Column selection
 ///   is not supported. Use [`MatrixV::col`] for individual columns or convert
 ///   to `Table` for named-column operations.
+///
+/// The layout is C-ABI compatible.
+#[repr(C)]
 #[derive(Clone)]
 pub struct MatrixV {
     /// Backing matrix shared by all views over the same data.
@@ -101,6 +105,16 @@ pub struct MatrixV {
     /// Number of rows in the window.
     pub len: usize,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    const WORD: usize = size_of::<usize>();
+    assert!(size_of::<MatrixV>() == 3 * WORD);
+    assert!(align_of::<MatrixV>() == align_of::<usize>());
+    assert!(offset_of!(MatrixV, matrix) == 0);
+    assert!(offset_of!(MatrixV, offset) == WORD);
+    assert!(offset_of!(MatrixV, len) == 2 * WORD);
+};
 
 impl MatrixV {
     /// Creates a view over rows `[offset .. offset + len)` of the matrix.
@@ -620,7 +634,7 @@ mod tests {
 
         assert_eq!(owned.n_rows, 3);
         assert_eq!(owned.n_cols, 3);
-        assert_eq!(owned.name.as_deref(), Some("m"));
+        assert_eq!(owned.name(), Some("m"));
         for c in 0..3 {
             assert_eq!(owned.col(c), v.col(c));
             assert_eq!(owned.col(c), &src.col(c)[1..4]);
