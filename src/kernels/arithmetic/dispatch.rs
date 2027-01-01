@@ -398,7 +398,7 @@ macro_rules! impl_apply_fma_float {
                             if bits[i / 8] & bit != 0 {
                                 out[i] = lhs[i] * rhs[i] + acc[i];
                             } else {
-                                out[i] = 0 as $ty;  // Initialize masked values to zero
+                                out[i] = 0 as $ty;  // Initialise masked values to zero
                                 out_bits[i / 8] &= !bit;
                             }
                         }
