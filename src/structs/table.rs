@@ -227,10 +227,13 @@ impl Table {
     /// Adds a column with a name.
     pub fn add_col(&mut self, field_array: FieldArray) {
         let array_len = field_array.len();
-        if self.cols.is_empty() {
-            self.n_rows = array_len;
-        } else {
-            assert!(self.n_rows == array_len, "Column length mismatch");
+        // Null columns do not set the row count.
+        if !matches!(field_array.array, Array::Null) {
+            if self.cols.iter().all(|col| matches!(col.array, Array::Null)) {
+                self.n_rows = array_len;
+            } else {
+                assert!(self.n_rows == array_len, "Column length mismatch");
+            }
         }
         self.cols.push(field_array);
     }
@@ -412,11 +415,12 @@ impl Table {
 
     // Keeps total rows cache up to date
     fn recalc_n_rows(&mut self) {
-        if let Some(col) = self.cols.first() {
-            self.n_rows = col.len();
-        } else {
-            self.n_rows = 0;
-        }
+        self.n_rows = self
+            .cols
+            .iter()
+            .find(|col| !matches!(col.array, Array::Null))
+            .map(|col| col.len())
+            .unwrap_or(0);
     }
 
     #[inline]
@@ -1076,7 +1080,7 @@ impl Concatenate for Table {
         }
 
         // Create result table
-        let n_rows = result_cols.first().map(|c| c.len()).unwrap_or(0);
+        let n_rows = self.n_rows + other.n_rows;
         // Appending batches of one table keeps that table's name rather than
         // repeating it.
         let name = if self.name == other.name {
@@ -1181,7 +1185,7 @@ fn consolidate_vec_concat(tables: Vec<Table>) -> Table {
         });
     }
 
-    let n_rows = unified_cols.first().map(|c| c.len()).unwrap_or(0);
+    let n_rows = tables.iter().map(|table| table.n_rows).sum();
     let name = tables[0].name.clone();
     let table = Table::build(unified_cols, n_rows, name);
     #[cfg(feature = "table_metadata")]
@@ -1485,6 +1489,43 @@ mod tests {
     fn a_table_of_null_columns_has_no_rows() {
         let table = Table::new("only_null", Some(vec![null_column("a"), null_column("b")]));
         assert_eq!(table.n_rows(), 0);
+    }
+
+    #[test]
+    fn joined_tables_with_a_leading_null_column_count_every_row() {
+        let table = Table::new("t", Some(vec![null_column("empty"), fa_i64!("values", 1, 2, 3)]));
+        assert_eq!(table.clone().concat(table.clone()).unwrap().n_rows(), 6);
+        #[cfg(feature = "chunked")]
+        assert_eq!(vec![table.clone(), table].consolidate().n_rows(), 6);
+    }
+
+    #[test]
+    fn removing_a_column_ahead_of_a_null_column_keeps_the_row_count() {
+        let table = Table::new(
+            "t",
+            Some(vec![fa_i32!("ids", 1, 2, 3), null_column("empty"), fa_i64!("values", 4, 5, 6)]),
+        );
+        let mut by_name = table.clone();
+        assert!(by_name.remove_col("ids"));
+        assert_eq!(by_name.n_rows(), 3);
+        let mut by_index = table;
+        assert!(by_index.remove_col_at(0));
+        assert_eq!(by_index.n_rows(), 3);
+
+        // Only the null column is left.
+        assert!(by_index.remove_col("values"));
+        assert_eq!(by_index.n_rows(), 0);
+    }
+
+    #[test]
+    fn adding_null_columns_does_not_set_the_row_count() {
+        let mut table = Table::new_empty();
+        table.add_col(null_column("first"));
+        assert_eq!(table.n_rows(), 0);
+        table.add_col(fa_i64!("values", 1, 2, 3));
+        table.add_col(null_column("last"));
+        assert_eq!(table.n_rows(), 3);
+        assert_eq!(table.n_cols(), 3);
     }
 
     #[cfg(all(feature = "views", feature = "chunked", feature = "size"))]

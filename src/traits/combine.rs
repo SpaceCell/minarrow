@@ -33,7 +33,7 @@ use crate::Cube;
 #[cfg(feature = "views")]
 use crate::TableV;
 use crate::enums::error::MinarrowError;
-use crate::{FieldArray, Table};
+use crate::{Array, FieldArray, Table};
 
 /// Build a new container from `elements`, inheriting `&self`'s name,
 /// metadata, and grouping keys. Views produce owned output without
@@ -54,9 +54,13 @@ impl Combine for Table {
     type Output = Table;
 
     fn combine(&self, elements: Vec<Self::Element>) -> Result<Self::Output, MinarrowError> {
-        let n_rows = elements.first().map(|fa| fa.array.len()).unwrap_or(0);
+        let n_rows = elements
+            .iter()
+            .find(|fa| !matches!(fa.array, Array::Null))
+            .map(|fa| fa.array.len())
+            .unwrap_or(0);
         for (i, fa) in elements.iter().enumerate() {
-            if fa.array.len() != n_rows {
+            if !matches!(fa.array, Array::Null) && fa.array.len() != n_rows {
                 return Err(MinarrowError::ColumnLengthMismatch {
                     col: i,
                     expected: n_rows,
@@ -80,9 +84,13 @@ impl Combine for TableV {
     type Output = Table;
 
     fn combine(&self, elements: Vec<Self::Element>) -> Result<Self::Output, MinarrowError> {
-        let n_rows = elements.first().map(|fa| fa.array.len()).unwrap_or(0);
+        let n_rows = elements
+            .iter()
+            .find(|fa| !matches!(fa.array, Array::Null))
+            .map(|fa| fa.array.len())
+            .unwrap_or(0);
         for (i, fa) in elements.iter().enumerate() {
-            if fa.array.len() != n_rows {
+            if !matches!(fa.array, Array::Null) && fa.array.len() != n_rows {
                 return Err(MinarrowError::ColumnLengthMismatch {
                     col: i,
                     expected: n_rows,
@@ -114,5 +122,32 @@ impl Combine for Cube {
             self.name.clone(),
             self.third_dim_index.clone(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ffi::arrow_dtype::ArrowType;
+    use crate::{Field, fa_i32, fa_i64, tbl};
+
+    // Null columns do not set the row count, in any position. Other columns must have
+    // equal lengths.
+    #[test]
+    fn combine_accepts_null_columns() {
+        let null = FieldArray::new(Field::new("empty", ArrowType::Null, true, None), Array::Null);
+        let table = tbl!("t", null.clone(), fa_i64!("values", 1, 2, 3), null.clone());
+        let uneven = vec![null, fa_i64!("values", 1, 2, 3), fa_i32!("ids", 1, 2)];
+        let error = MinarrowError::ColumnLengthMismatch { col: 2, expected: 3, found: 2 };
+
+        assert_eq!(table.combine(table.cols.clone()), Ok(table.clone()));
+        assert_eq!(table.combine(uneven.clone()), Err(error));
+
+        #[cfg(feature = "views")]
+        {
+            let view = TableV::from(table.clone());
+            assert_eq!(view.combine(table.cols.clone()).unwrap().n_rows(), 3);
+            assert!(view.combine(uneven).is_err());
+        }
     }
 }
