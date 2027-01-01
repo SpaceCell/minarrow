@@ -24,7 +24,7 @@
 
 use std::mem;
 
-use crate::Utf8;
+use crate::structs::utf8::Utf8;
 
 use super::super::borrow::DormantMutRef;
 use super::super::node::{Handle, NodeRef, marker};

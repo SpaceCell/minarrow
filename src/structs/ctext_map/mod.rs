@@ -18,7 +18,7 @@
 //! compatible layout. Minarrow uses it for the metadata of fields, tables and schemas.
 //!
 //! `CTextMap` is the standard library's `BTreeMap`, lifted into Minarrow and limited to
-//! [`Utf8`](crate::Utf8) keys and values. The standard library can change its node
+//! text keys and values. The standard library can change its node
 //! layout and balancing rules in any release, whereas here they are fixed.
 //!
 //! ## Structure

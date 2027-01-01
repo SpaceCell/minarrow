@@ -24,7 +24,7 @@
 
 use std::{hint, ptr};
 
-use crate::Utf8;
+use crate::structs::utf8::Utf8;
 
 use super::node::ForceResult::*;
 use super::node::{Handle, NodeRef, marker};

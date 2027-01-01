@@ -61,7 +61,7 @@ use std::num::NonZero;
 use std::ptr::{self, NonNull};
 use std::slice::SliceIndex;
 
-use crate::Utf8;
+use crate::structs::utf8::Utf8;
 
 const B: usize = 6;
 pub(super) const CAPACITY: usize = 2 * B - 1;

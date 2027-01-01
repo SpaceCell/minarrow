@@ -28,7 +28,7 @@ use std::iter::FusedIterator;
 use std::mem::{ManuallyDrop, forget, offset_of, replace};
 use std::ptr::{self, NonNull};
 
-use crate::Utf8;
+use crate::structs::utf8::Utf8;
 
 use super::borrow::DormantMutRef;
 use super::navigate::LazyLeafRange;
@@ -57,8 +57,8 @@ pub(super) const MIN_LEN: usize = node::MIN_LEN_AFTER_SPLIT;
 ///
 /// Ordered map of text keys to text values with a C-ABI compatible layout.
 ///
-/// Equivalent to a `BTreeMap<String, String>`, with [`Utf8`] keys and values. Minarrow
-/// uses it for metadata on fields, tables and schemas.
+/// Equivalent to a `BTreeMap<String, String>`. Minarrow uses it for metadata on fields,
+/// tables and schemas.
 ///
 /// ## Behaviour
 /// - Entries are ordered by the bytes of their keys, as they are for `String`.

@@ -21,7 +21,7 @@
 //! MIT licence, which is reproduced in `NOTICE`. The changes are listed in
 //! [`ctext_map`](super).
 
-use crate::Utf8;
+use crate::structs::utf8::Utf8;
 
 use super::map::MIN_LEN;
 use super::node::ForceResult::*;
