@@ -544,7 +544,7 @@ impl<T> Buffer<T> {
         let byte_size = len.checked_mul(std::mem::size_of::<T>()).ok_or_else(|| {
             Error::new(ErrorKind::InvalidInput, "len * size_of::<T>() overflows")
         })?;
-        let memfd = MemfdBuffer::reopen(creator_pid, fd, byte_size)?;
+        let memfd = MemfdBuffer::open(creator_pid, fd, byte_size)?;
         // Use from_memfd_owner to preserve fd extraction capability
         let shared = SharedBuffer::from_memfd_owner(memfd);
 

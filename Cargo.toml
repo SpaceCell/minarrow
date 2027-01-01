@@ -310,7 +310,7 @@ select = []
 
 # Enables memfd-backed buffers for zero-copy cross-process sharing (Linux only).
 # Use `MemfdBuffer::new()` to create a buffer, then pass the fd to child processes.
-# Children call `MemfdBuffer::reopen()` to access the same physical memory.
+# Children call `MemfdBuffer::open()` to access the same physical memory.
 memfd = ["dep:libc"]
 
 # Consider enabling this for improved Vec64 performance on Linux.
