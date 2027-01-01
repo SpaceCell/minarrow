@@ -10,17 +10,18 @@ build = "build.rs"
 links = "minarrow"
 license = "Apache-2.0"
 readme = "README.md"
-repository = "https://github.com/pbower/minarrow"
+homepage = "https://minarrow.com"
+repository = "https://github.com/SpaceCell/minarrow"
 documentation = "https://docs.rs/minarrow/"
 keywords = [
-    "arrow",
     "apache-arrow",
-    "polars",
-    "data",
+    "arrow",
+    "columnar",
+    "zero-copy",
     "simd",
 ]
-categories = ["data-structures", "science", "parsing", "external-ffi-bindings"]
-description = "Apache Arrow-compatible, Rust-first columnar data library for high-performance computing, native streaming, and embedded workloads. Minimal dependencies, ultra-low-latency access, automatic 64-byte SIMD alignment, and fast compile times. Great for real-time analytics, HPC pipelines, and systems integration."
+categories = ["data-structures", "algorithms", "science", "external-ffi-bindings", "memory-management", "mathematics"]
+description = "Independent native Rust implementation of the Apache Arrow columnar memory format, with zero-copy interoperability, SIMD-aligned buffers, typed arrays, enum ergonomics and high-performance streaming."
 # All of the below external dependencies do not need to be enabled directly
 # See [features] for the relevant feature that enables them.
 [dependencies]
@@ -216,7 +217,7 @@ datetime_ops = ["dep:time", "datetime"]
 # - Display, component extraction, truncation and month arithmetic on the wall time
 #   of the time zone
 #
-# Stored values are still UTC integers with this feature on. The IANA Time Zone Database 
+# Stored values are still UTC integers with this feature on. The IANA Time Zone Database
 # is compiled into the binary as static data, which adds about 440 KB to the release binary
 # (roughly ~%40 of the total size).
 #
