@@ -151,20 +151,23 @@ pub const UNIX_EPOCH_JULIAN_DAY: i64 = 2_440_588;
 pub struct DatetimeArray<T> {
     /// Backing buffer of time values (e.g., milliseconds since epoch).
     pub data: Buffer<T>,
-    /// Optional null mask (bit-packed; 1=valid, 0=null). An empty mask means no nulls.
-    pub(crate) null_mask: Bitmask,
     /// The temporal type of the stored values, including their time unit.
     pub dtype: Dt,
+    /// Optional null mask (bit-packed; 1=valid, 0=null). An empty mask means no nulls.
+    pub(crate) null_mask: Bitmask,
 }
 
 // Fail the build if the array exceeds three 64-byte cache lines.
-const _: () = assert!(size_of::<DatetimeArray<i64>>() == 192);
+const _: () = assert!(size_of::<DatetimeArray<i64>>() <= 192);
 const _: () = assert!(align_of::<DatetimeArray<i64>>() == 64);
 
 // Compile-time checks for the C-ABI compatible layout.
 const _: () = assert!(offset_of!(DatetimeArray<i64>, data) == 0);
-const _: () = assert!(offset_of!(DatetimeArray<i64>, null_mask) == 64);
-const _: () = assert!(offset_of!(DatetimeArray<i64>, dtype) == 128);
+const _: () = assert!(offset_of!(DatetimeArray<i64>, dtype) == size_of::<Buffer<i64>>());
+const _: () = assert!(
+    offset_of!(DatetimeArray<i64>, null_mask) + size_of::<Bitmask>()
+        == size_of::<DatetimeArray<i64>>()
+);
 
 impl<T: Integer> DatetimeArray<T> {
     /// Constructs a new array from a buffer, an optional null mask and its temporal type.

@@ -65,6 +65,13 @@ mod table_c_integration {
         ) -> c_int;
         fn c_int64_column_check(table: *const Table, col: usize, expected: *const i64) -> c_int;
         fn c_string_column_check(table: *const Table, col: usize, expected: *const Text) -> c_int;
+        #[cfg(feature = "datetime")]
+        fn c_timestamp_dtype_check(
+            table: *const Table,
+            col: usize,
+            unit: u8,
+            timezone: *const Text,
+        ) -> c_int;
         fn c_field_metadata(table: *const Table, col: usize) -> *const CTMap;
         #[cfg(feature = "table_metadata")]
         fn c_table_metadata(table: *const Table) -> *const CTMap;
@@ -173,6 +180,22 @@ mod table_c_integration {
             )
         };
         ok == 1
+    }
+
+    #[cfg(feature = "datetime")]
+    #[test]
+    fn c_reads_the_time_unit_and_timezone() {
+        use minarrow::{Dt, TimeUnit, arr_dt64};
+
+        let dtype = Dt::Timestamp(TimeUnit::Microseconds, Some("Australia/Sydney".into()));
+        let time = FieldArray::from_arr("time", arr_dt64!(dtype; &[1, 2]));
+        let table = tbl!("times", fa_i64!("id", 1, 2), time);
+        let check = |unit, timezone: &str| unsafe {
+            c_timestamp_dtype_check(&table, 1, unit as u8, &timezone.into()) == 1
+        };
+        assert!(check(TimeUnit::Microseconds, "Australia/Sydney"));
+        assert!(!check(TimeUnit::Seconds, "Australia/Sydney"));
+        assert!(!check(TimeUnit::Microseconds, "UTC"));
     }
 
     fn prices() -> Table {

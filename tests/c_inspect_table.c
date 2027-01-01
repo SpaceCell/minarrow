@@ -30,23 +30,24 @@ typedef struct CTMap {
     size_t length;
 } CTMap;
 
-typedef struct ArrowType {
+/* The number of the variant comes first in every member of these unions. */
+#ifdef MINARROW_DATETIME
+typedef union Dt {
     uint8_t number;
-    union {
-        uint8_t index_type;
+    struct { uint8_t number; uint8_t unit; } time;
+    struct { uint8_t number; uint8_t unit; String timezone; } timestamp;
+} Dt;
+#endif
+
+typedef union ArrowType {
+    uint8_t number;
+    struct { uint8_t number; uint8_t index_type; } dictionary;
 #ifdef MINARROW_DECIMAL
-        struct { uint8_t precision; int8_t scale; } decimal;
+    struct { uint8_t number; uint8_t precision; int8_t scale; } decimal;
 #endif
 #ifdef MINARROW_DATETIME
-        struct {
-            uint8_t number;
-            union {
-                uint8_t unit;
-                struct { uint8_t unit; String timezone; } timestamp;
-            };
-        } datetime;
+    struct { uint8_t number; Dt dtype; } datetime;
 #endif
-    };
 } ArrowType;
 
 typedef struct Field {
@@ -163,6 +164,8 @@ typedef struct TableV {
 #define ARRAY_TEXT 2
 #define NUMERIC_INT64 4
 #define TEXT_STRING32 1
+#define DTYPE_DATETIME 12
+#define DT_TIMESTAMP 6
 
 _Static_assert(sizeof(Buffer) == 7 * sizeof(void *), "Buffer size");
 _Static_assert(sizeof(FieldArray) == 192, "FieldArray size");
@@ -192,6 +195,16 @@ int c_column_check(const Table *table, size_t col, uint8_t dtype_number, bool nu
     return field->dtype.number == dtype_number && field->nullable == nullable &&
            column->null_count == null_count;
 }
+
+#ifdef MINARROW_DATETIME
+/* Returns 1 when the column is a timestamp with the expected time unit and timezone. */
+int c_timestamp_dtype_check(const Table *table, size_t col, uint8_t unit, const Text *timezone) {
+    const ArrowType *dtype = &table->cols[col].field->value.dtype;
+    return dtype->number == DTYPE_DATETIME && dtype->datetime.dtype.number == DT_TIMESTAMP &&
+           dtype->datetime.dtype.timestamp.unit == unit &&
+           same(&dtype->datetime.dtype.timestamp.timezone, timezone);
+}
+#endif
 
 /* Returns 1 when the column is an int64 array with the expected values. */
 int c_int64_column_check(const Table *table, size_t col, const int64_t *expected) {

@@ -52,16 +52,17 @@ typedef struct StringArray {
     Bitmask null_mask;
 } StringArray;
 
-/* The fields after the null mask are omitted. */
+/* The temporal type is four words, and is not read here. */
 typedef struct DatetimeArray {
     _Alignas(64) Buffer data;
+    size_t dtype[4];
     Bitmask null_mask;
 } DatetimeArray;
 
 typedef struct BooleanArray {
     Bitmask data;
-    Bitmask null_mask;
     size_t len;
+    Bitmask null_mask;
 } BooleanArray;
 
 /* Array sizes on the Rust side, including the null mask. They are multiples of 64 bytes, and
