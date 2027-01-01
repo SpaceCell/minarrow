@@ -327,12 +327,16 @@ impl<T: Float> NdArray<T> {
     /// Like `get`, but skips bounds checks.
     ///
     /// # Safety
-    /// The caller guarantees each index is within its dimension, and that there are
-    /// no more indices than dimensions.
+    /// The caller guarantees each index is within its dimension.
     #[inline(always)]
     pub unsafe fn get_unchecked(&self, indices: &[usize]) -> T {
+        let strides = self.dims.strides();
+        let mut off = 0;
+        for d in 0..indices.len() {
+            off += indices[d] * strides[d];
+        }
         // SAFETY: in-bounds indices produce an in-bounds flat offset.
-        unsafe { *self.data.as_slice().get_unchecked(self.dims.offset_unchecked(indices)) }
+        unsafe { *self.data.as_slice().get_unchecked(off) }
     }
 
     /// Set element by N-dimensional index. Panics if out of bounds.
@@ -1080,23 +1084,8 @@ impl NdDims {
     /// Build dims from a shape slice, computing compact column-major
     /// strides.
     pub(crate) fn from_shape(shape: &[usize]) -> Self {
-        match *shape {
-            [a] => NdDims::D1 { shape: [a], strides: [1] },
-            [a, b] => NdDims::D2 { shape: [a, b], strides: [1, a] },
-            [a, b, c] => NdDims::D3 { shape: [a, b, c], strides: [1, a, a * b] },
-            [a, b, c, d] => NdDims::D4 {
-                shape: [a, b, c, d],
-                strides: [1, a, a * b, a * b * c],
-            },
-            [a, b, c, d, e] => NdDims::D5 {
-                shape: [a, b, c, d, e],
-                strides: [1, a, a * b, a * b * c, a * b * c * d],
-            },
-            _ => NdDims::Dn {
-                shape: shape.into(),
-                strides: col_major_strides(shape).into(),
-            },
-        }
+        let strides = col_major_strides(shape);
+        Self::from_shape_and_strides(shape, &strides)
     }
 
     /// Build dims from explicit shape and strides.
@@ -1173,33 +1162,6 @@ impl NdDims {
             NdDims::D5 { strides, .. } => strides,
             NdDims::Dn { strides, .. } => strides,
         }
-    }
-
-    /// Returns the sum of each index multiplied by its stride.
-    ///
-    /// The strides are located from the variant number, which avoids a branch for
-    /// each number of dimensions.
-    ///
-    /// # Safety
-    /// There must be no more indices than dimensions.
-    #[inline(always)]
-    pub(crate) unsafe fn offset_unchecked(&self, indices: &[usize]) -> usize {
-        debug_assert!(indices.len() <= self.ndim());
-        let strides = match self {
-            NdDims::Dn { strides, .. } => strides.as_ptr(),
-            dims => {
-                let start = from_ref(dims);
-                // SAFETY: The compile-time checks on `NdDims` confirm that the first byte is
-                // the number of dimensions, and that the shape and strides follow it.
-                unsafe { start.cast::<usize>().add(1 + usize::from(start.cast::<u8>().read())) }
-            }
-        };
-        let mut offset = 0;
-        for (d, index) in indices.iter().enumerate() {
-            // SAFETY: The caller guarantees that there is a stride for each index.
-            offset += index * unsafe { *strides.add(d) };
-        }
-        offset
     }
 
     /// Total logical element count i.e. the product of all dimensions.

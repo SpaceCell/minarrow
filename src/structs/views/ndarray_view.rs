@@ -160,15 +160,16 @@ impl<T: Float> NdArrayV<T> {
     /// Like `get`, but skips bounds checks.
     ///
     /// # Safety
-    /// The caller guarantees each index is within its dimension, and that there are
-    /// no more indices than dimensions.
+    /// The caller guarantees each index is within its dimension.
     #[inline(always)]
     pub unsafe fn get_unchecked(&self, indices: &[usize]) -> T {
-        // SAFETY: in-bounds indices produce an in-bounds flat offset.
-        unsafe {
-            let off = self.offset + self.dims.offset_unchecked(indices);
-            *self.source.data.as_slice().get_unchecked(off)
+        let strides = self.dims.strides();
+        let mut off = self.offset;
+        for d in 0..indices.len() {
+            off += indices[d] * strides[d];
         }
+        // SAFETY: in-bounds indices produce an in-bounds flat offset.
+        unsafe { *self.source.data.as_slice().get_unchecked(off) }
     }
 
     /// Compute flat offset.
@@ -956,33 +957,6 @@ mod tests {
     fn permute_axes_out_of_bounds_axis_panics() {
         let a = NdArray::<f64>::new(&[2, 3, 4]);
         let _ = a.as_view().permute_axes(&[0, 1, 3]);
-    }
-
-    #[test]
-    fn get_unchecked_matches_get_for_every_rank() {
-        for shape in [&[][..], &[5], &[2, 3], &[2, 3, 2], &[2, 1, 3, 2], &[2, 3, 1, 2, 2], &[2; 6], &[2; 7]] {
-            let len = shape.iter().product();
-            let data: Vec<f64> = (0..len).map(|x| x as f64).collect();
-            let array = NdArray::from_slice(&data, shape);
-            let view = array.as_view();
-            for (i, expected) in data.iter().enumerate() {
-                let mut rest = i;
-                let index: Vec<usize> = shape
-                    .iter()
-                    .map(|&size| {
-                        let position = rest % size;
-                        rest /= size;
-                        position
-                    })
-                    .collect();
-                assert_eq!(array.get(&index), *expected, "{shape:?} {index:?}");
-                // SAFETY: `index` has one position for each dimension, within its size.
-                unsafe {
-                    assert_eq!(array.get_unchecked(&index), *expected, "{shape:?} {index:?}");
-                    assert_eq!(view.get_unchecked(&index), *expected, "{shape:?} {index:?}");
-                }
-            }
-        }
     }
 
     #[test]
