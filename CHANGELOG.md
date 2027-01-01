@@ -44,6 +44,7 @@ While some of these improvements introduce breaking changes, making them at this
 - Improved `Bitmask::window_bytes` performance by exploiting byte adjacency.
 - Accelerated nullable integer arithmetic for addition, subtraction and multiplication.
 - Accelerated nullable floating-point arithmetic for addition, subtraction, multiplication, division and fused multiply-add.
+- `Dictionary` has been optimised.
 - Improved `all_eq` performance when compiled without SIMD.
 
 ### Bug fixes
@@ -74,6 +75,7 @@ While some of these improvements introduce breaking changes, making them at this
 - `all_ne` now returns `true` only when every corresponding bit differs, as documented.
 - `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` now accept multiple input collection types, consistent with the other array macros.
 - Removed `Duration32` to align with the Arrow specification. `Duration64` now supports all duration time units.
+- Removed the `fast_dict` feature, along with the `hashbrown` and `parking_lot` dependencies, as the new custom native dictionary is faster when `shared_dict` is on.
 - Replaced `MemfdBuffer::reopen` with `MemfdBuffer::open`, which is read-only, and `MemfdBuffer::open_mut`, which is writable. `MemfdBuffer::new` now requires a `writable` argument, which specifies whether other processes can write to the buffer. `open_mut` returns an error if they cannot. `Buffer::from_memfd` and `Buffer::from_memfd_remote` now accept numeric types only, through the `Numeric` trait.
 
 #### C ABI and type changes
@@ -86,6 +88,9 @@ While some of these improvements introduce breaking changes, making them at this
 - `Scalar::String32` and `Scalar::String64` now use C-compatible strings. `Scalar::Decimal128` uses `I128` to constrain the enum's size. Owned `String` and `i128` values require `.into()`, and the native `i128` value can be retrieved using `get()`.
 - Names on `SuperTable`, `TableV`, `Matrix`, `NdArray`, `SuperNdArray` and `Axis` are now accessed through `name()` and modified through `set_name()`. Axis coordinates are accessed through `coords()`.
 - Named constructors now accept `&str` directly. For example, use `SuperTable::new("trades")` rather than `SuperTable::new("trades".into())`.
+- Migrated categorical dictionary storage to C ABI-compatible strings, preserving existing read access through `CategoricalArray::unique_values()` and `Dictionary::values()` as `&str`, and owned conversion through `to_vec()` as `Vec<String>`.
+- Mutable iteration through `CategoricalArray::values_iter_mut` and `Dictionary::try_values_iter_mut` continues to expose `String` values, and now requires a mutable binding, for example `for mut value in array.values_iter_mut()`.
+- With `shared_dict`, `CategoricalArray::dictionary` is now an `Arc<Dictionary<T>>`, and `Dictionary` no longer implements `Clone`. Share it with `Arc::clone`.
 
 ## 0.20.0 - 2026-12-20
 

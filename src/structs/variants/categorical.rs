@@ -36,6 +36,8 @@
 
 use std::collections::HashMap;
 use std::fmt::{Debug, Display, Formatter};
+use std::mem::offset_of;
+use std::ops::DerefMut;
 use std::slice::{Iter, IterMut};
 use std::sync::Arc;
 
@@ -47,6 +49,7 @@ use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 #[cfg(feature = "shared_dict")]
 use crate::structs::dictionary::Dictionary;
+use crate::structs::utf8::{Utf8, Utf8s, Utf8sIter};
 use crate::traits::concatenate::Concatenate;
 use crate::traits::shape::Shape;
 use crate::traits::print::preview_len;
@@ -108,13 +111,17 @@ pub struct CategoricalArray<T: Integer> {
     /// Indices buffer (references into the dictionary).
     pub data: Buffer<T>,
     /// Dictionary values, i.e., the unique strings indexed by `data`.
+    ///
+    /// The values read as `&str`, and are created from a `&str` or `String` with
+    /// `.into()`. Consider [`unique_values()`](Self::unique_values) for reading, as
+    /// it is available with and without `shared_dict`.
     #[cfg(not(feature = "shared_dict"))]
-    pub unique_values: Vec64<String>,
+    pub unique_values: Vec64<Utf8>,
     /// When the `shared_dict` feature is on, a shared dictionary
     /// reference is used to ensure that categories remain aligned across
     /// related categorical arrays.
     #[cfg(feature = "shared_dict")]
-    pub dictionary: Dictionary<T>,
+    pub dictionary: Arc<Dictionary<T>>,
     /// Optional null mask (bit-packed; 1=valid, 0=null).
     pub null_mask: Option<Bitmask>,
 }
@@ -126,6 +133,16 @@ const _: () = assert!(size_of::<CategoricalArray<u32>>() == 192);
 #[cfg(feature = "shared_dict")]
 const _: () = assert!(size_of::<CategoricalArray<u32>>() == 128);
 const _: () = assert!(align_of::<CategoricalArray<u32>>() == 64);
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    let dictionary = size_of::<Buffer<u32>>();
+    assert!(offset_of!(CategoricalArray<u32>, data) == 0);
+    #[cfg(not(feature = "shared_dict"))]
+    assert!(offset_of!(CategoricalArray<u32>, unique_values) == dictionary);
+    #[cfg(feature = "shared_dict")]
+    assert!(offset_of!(CategoricalArray<u32>, dictionary) == dictionary);
+};
 
 impl<T: Integer> CategoricalArray<T> {
     /// Constructs a new CategoricalArray
@@ -175,7 +192,7 @@ impl<T: Integer> CategoricalArray<T> {
         }
 
         #[cfg(feature = "shared_dict")]
-        let dictionary = Dictionary::default();
+        let dictionary = Arc::new(Dictionary::default());
         #[cfg(feature = "shared_dict")]
         {
             let mut codes = Vec64::with_capacity(unique_values.len());
@@ -195,7 +212,7 @@ impl<T: Integer> CategoricalArray<T> {
         Ok(Self {
             data,
             #[cfg(not(feature = "shared_dict"))]
-            unique_values,
+            unique_values: Utf8::from_strings(unique_values),
             #[cfg(feature = "shared_dict")]
             dictionary,
             null_mask,
@@ -203,7 +220,7 @@ impl<T: Integer> CategoricalArray<T> {
     }
 
     /// Constructs a `CategoricalArray` that joins an existing dictionary's
-    /// sharing group. The provided `Dictionary` is cloned (Arc bump), so
+    /// sharing group. The provided `Arc` is kept without copying the dictionary, so
     /// the resulting array's codes are mutually meaningful with every
     /// other array sharing that dictionary. Used by streaming batch
     /// consolidation and by FFI imports that have already deduplicated
@@ -212,7 +229,7 @@ impl<T: Integer> CategoricalArray<T> {
     #[inline]
     pub fn new_existing_dict(
         data: impl Into<Buffer<T>>,
-        dictionary: Dictionary<T>,
+        dictionary: Arc<Dictionary<T>>,
         null_mask: Option<Bitmask>,
     ) -> Self {
         let data: Buffer<T> = data.into();
@@ -236,9 +253,9 @@ impl<T: Integer> CategoricalArray<T> {
         Self {
             data: Vec64::with_capacity(cap).into(),
             #[cfg(not(feature = "shared_dict"))]
-            unique_values: unique_values.unwrap_or_default(),
+            unique_values: unique_values.map(Utf8::from_strings).unwrap_or_default(),
             #[cfg(feature = "shared_dict")]
-            dictionary: unique_values.map(Dictionary::from).unwrap_or_default(),
+            dictionary: Arc::new(unique_values.map(Dictionary::from).unwrap_or_default()),
             null_mask: if null_mask {
                 // All-valid (1) default - reserved null mask slots default to
                 // valid under Arrow's 1=valid, 0=null convention.
@@ -288,9 +305,9 @@ impl<T: Integer> CategoricalArray<T> {
         Ok(Self {
             data: codes.into(),
             #[cfg(not(feature = "shared_dict"))]
-            unique_values,
+            unique_values: Utf8::from_strings(unique_values),
             #[cfg(feature = "shared_dict")]
-            dictionary: Dictionary::from(unique_values),
+            dictionary: Arc::new(Dictionary::from(unique_values)),
             null_mask,
         })
     }
@@ -324,9 +341,9 @@ impl<T: Integer> CategoricalArray<T> {
         Self {
             data: data.into(),
             #[cfg(not(feature = "shared_dict"))]
-            unique_values,
+            unique_values: Utf8::from_strings(unique_values),
             #[cfg(feature = "shared_dict")]
-            dictionary: Dictionary::from(unique_values),
+            dictionary: Arc::new(Dictionary::from(unique_values)),
             null_mask,
         }
     }
@@ -345,23 +362,42 @@ impl<T: Integer> CategoricalArray<T> {
         Self {
             data: Vec64::from_slice(indices).into(),
             #[cfg(not(feature = "shared_dict"))]
-            unique_values: dict_values,
+            unique_values: Utf8::from_strings(dict_values),
             #[cfg(feature = "shared_dict")]
-            dictionary: Dictionary::from(dict_values),
+            dictionary: Arc::new(Dictionary::from(dict_values)),
             null_mask: None,
         }
     }
 
     /// Returns the current dictionary values as a slice.
     ///
+    /// Use `to_vec()` for a `Vec<String>`, such as for functions that expect a
+    /// `&[String]`.
+    ///
     /// Under `shared_dict` the dictionary may be updated concurrently
     /// by other clones in the sharing group; this method returns the
     /// published prefix at the moment of the call.
+    ///
+    /// ## Example
+    /// ```rust
+    /// use minarrow::CategoricalArray;
+    ///
+    /// let arr = CategoricalArray::<u32>::from_values(["apple", "zebra", "apple"]);
+    /// let values = arr.unique_values();
+    /// assert_eq!(values, &["apple", "zebra"]);
+    /// assert!(values.contains("zebra"));
+    ///
+    /// let first: &str = &values[0];
+    /// assert_eq!(first, "apple");
+    ///
+    /// let owned: Vec<String> = values.to_vec();
+    /// assert_eq!(owned, ["apple", "zebra"]);
+    /// ```
     #[inline]
-    pub fn unique_values(&self) -> &[String] {
+    pub fn unique_values(&self) -> &Utf8s {
         #[cfg(not(feature = "shared_dict"))]
         {
-            &self.unique_values
+            Utf8s::from_slice(&self.unique_values)
         }
         #[cfg(feature = "shared_dict")]
         {
@@ -385,7 +421,7 @@ impl<T: Integer> CategoricalArray<T> {
     }
 
     /// Returns an iterator of dictionary values (unique strings).
-    pub fn values_iter(&self) -> Iter<'_, String> {
+    pub fn values_iter(&self) -> Utf8sIter<'_> {
         self.unique_values().iter()
     }
 
@@ -405,10 +441,24 @@ impl<T: Integer> CategoricalArray<T> {
     /// from its sharing group first, so sibling chunks and any parent
     /// `SuperArray` / `SuperTable` manager keep pointing at the
     /// original dictionary.
-    pub fn values_iter_mut(&mut self) -> IterMut<'_, String> {
+    ///
+    /// ## Example
+    /// ```rust
+    /// use minarrow::CategoricalArray;
+    ///
+    /// let mut arr = CategoricalArray::<u32>::from_values(["apple", "zebra"]);
+    /// for mut value in arr.values_iter_mut() {
+    ///     value.push_str("_2");
+    /// }
+    /// assert_eq!(arr.unique_values(), &["apple_2", "zebra_2"]);
+    /// ```
+    pub fn values_iter_mut(
+        &mut self,
+    ) -> impl DoubleEndedIterator<Item = impl DerefMut<Target = String> + Display + Debug>
+    + ExactSizeIterator {
         #[cfg(not(feature = "shared_dict"))]
         {
-            self.unique_values.iter_mut()
+            Utf8::strings_mut(&mut self.unique_values)
         }
         #[cfg(feature = "shared_dict")]
         {
@@ -615,9 +665,9 @@ impl<T: Integer> CategoricalArray<T> {
         Self {
             data: idx_buf.into(),
             #[cfg(not(feature = "shared_dict"))]
-            unique_values: dict,
+            unique_values: Utf8::from_strings(dict),
             #[cfg(feature = "shared_dict")]
-            dictionary: Dictionary::from(dict),
+            dictionary: Arc::new(Dictionary::from(dict)),
             null_mask: None,
         }
     }
@@ -632,9 +682,9 @@ impl<T: Integer> CategoricalArray<T> {
         Self {
             data: indices.into(),
             #[cfg(not(feature = "shared_dict"))]
-            unique_values,
+            unique_values: Utf8::from_strings(unique_values),
             #[cfg(feature = "shared_dict")]
-            dictionary: Dictionary::from(unique_values),
+            dictionary: Arc::new(Dictionary::from(unique_values)),
             null_mask,
         }
     }
@@ -663,12 +713,13 @@ impl<T: Integer> CategoricalArray<T> {
         let codes = self.data.as_mut_slice();
         #[cfg(not(feature = "shared_dict"))]
         {
-            self.unique_values = compact_codes(codes, self.null_mask.as_ref(), &self.unique_values);
+            let kept = compact_codes(codes, self.null_mask.as_ref(), &self.unique_values);
+            self.unique_values = Utf8::from_strings(kept);
         }
         #[cfg(feature = "shared_dict")]
         {
             let kept = compact_codes(codes, self.null_mask.as_ref(), self.dictionary.values());
-            self.dictionary = Dictionary::from(kept);
+            self.dictionary = Arc::new(Dictionary::from(kept));
         }
     }
 
@@ -1375,7 +1426,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
 /// capacity of `T`.
 #[cfg(not(feature = "shared_dict"))]
 #[inline]
-fn add_category<T: Integer>(unique_values: &mut Vec64<String>, value: &str) -> T {
+fn add_category<T: Integer>(unique_values: &mut Vec64<Utf8>, value: &str) -> T {
     if let Some(pos) = unique_values.iter().position(|s| s.as_str() == value) {
         return T::from_usize(pos);
     }
@@ -1387,7 +1438,7 @@ fn add_category<T: Integer>(unique_values: &mut Vec64<String>, value: &str) -> T
             std::any::type_name::<T>()
         )
     });
-    unique_values.push(value.to_owned());
+    unique_values.push(value.into());
     c
 }
 
@@ -1400,7 +1451,7 @@ fn add_category<T: Integer>(unique_values: &mut Vec64<String>, value: &str) -> T
 pub(crate) fn compact_codes<T: Integer>(
     codes: &mut [T],
     null_mask: Option<&Bitmask>,
-    values: &[String],
+    values: &[Utf8],
 ) -> Vec64<String> {
     const UNSEEN: usize = usize::MAX;
     let mut remap = vec![UNSEEN; values.len()];
@@ -1822,6 +1873,23 @@ mod tests {
         assert_eq!(arr.get_str(3), Some("d"));
     }
 
+    // Detached dictionaries have room for every string of the original, also when it was
+    // created with more than the default capacity.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn detach_keeps_strings_beyond_the_default_capacity() {
+        let n = (1 << 20) + 1;
+        let original: Arc<Dictionary<u32>> = Arc::new(Dictionary::with_capacity(n));
+        for i in 0..n {
+            original.add_cat(&i.to_string()).unwrap();
+        }
+        let mut detached = original.clone();
+        detached.detach_to_owned();
+        assert!(!detached.shares_with(&original));
+        assert_eq!(detached, original);
+        assert_eq!(detached.lookup("1048576"), Some(1_048_576));
+    }
+
     #[test]
     fn test_new_and_with_capacity() {
         let mut arr = CategoricalArray::<u32>::with_capacity(8, None, true);
@@ -2006,14 +2074,7 @@ mod tests {
         let mut mask = Bitmask::new_set_all(3, true);
         mask.set(1, false); // second entry is null
 
-        let cat = CategoricalArray {
-            data: data.into(),
-            #[cfg(not(feature = "shared_dict"))]
-            unique_values: unique,
-            #[cfg(feature = "shared_dict")]
-            dictionary: Dictionary::from(unique),
-            null_mask: Some(mask),
-        };
+        let cat = CategoricalArray::from_parts(data, unique, Some(mask));
 
         let str_arr = cat.to_string_array();
 

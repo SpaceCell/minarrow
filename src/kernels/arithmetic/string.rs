@@ -40,8 +40,6 @@ use std::collections::HashMap;
 
 use crate::enums::error::{KernelError, log_length_mismatch};
 use crate::kernels::bitmask::merge_bitmasks_to_new;
-#[cfg(feature = "shared_dict")]
-use crate::structs::dictionary::Dictionary;
 use crate::structs::variants::categorical::CategoricalArray;
 #[cfg(feature = "str_arithmetic")]
 use memchr::memmem::Finder;
@@ -458,7 +456,7 @@ fn apply_dict_dict_impl<T: Integer>(
         .iter()
         .chain(rhs_array.unique_values().iter())
     {
-        if !dict.contains_key(v) {
+        if !dict.contains_key(v.as_str()) {
             let idx = T::from_usize(uniq.len());
             uniq.push(v.clone());
             dict.insert(uniq.last().unwrap().clone(), idx);
@@ -607,14 +605,7 @@ fn apply_dict_dict_impl<T: Integer>(
 
     debug_assert_eq!(write_ptr, total_out);
 
-    Ok(CategoricalArray {
-        data: out_data.into(),
-        #[cfg(not(feature = "shared_dict"))]
-        unique_values: uniq,
-        #[cfg(feature = "shared_dict")]
-        dictionary: Dictionary::from(uniq),
-        null_mask: Some(out_mask),
-    })
+    Ok(CategoricalArray::from_parts(out_data, uniq, Some(out_mask)))
 }
 
 /// Applies an element-wise binary operation between two `StringArray`s,
@@ -993,14 +984,7 @@ where
 
     debug_assert_eq!(write_ptr, total_out);
 
-    Ok(CategoricalArray {
-        data: out_data.into(),
-        #[cfg(not(feature = "shared_dict"))]
-        unique_values: uniq,
-        #[cfg(feature = "shared_dict")]
-        dictionary: Dictionary::from(uniq),
-        null_mask: Some(out_null),
-    })
+    Ok(CategoricalArray::from_parts(out_data, uniq, Some(out_null)))
 }
 
 /// Applies element-wise binary arithmetic ops between `StringArray<T>` and `CategoricalArray<u32>`
@@ -1252,14 +1236,7 @@ where
         }
     }
 
-    Ok(CategoricalArray {
-        data: data.into(),
-        #[cfg(not(feature = "shared_dict"))]
-        unique_values,
-        #[cfg(feature = "shared_dict")]
-        dictionary: Dictionary::from(unique_values),
-        null_mask: out_mask,
-    })
+    Ok(CategoricalArray::from_parts(data, unique_values, out_mask))
 }
 
 /// Strips '.0' from concatenated decimal values so 'Hello1.0' becomes 'Hello1'.

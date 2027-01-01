@@ -283,7 +283,6 @@ Performance:
 |---------|-------------|
 | `simd` | SIMD kernels for Bitmask, arithmetic and substring search. Requires nightly Rust |
 | `parallel_proc` | Rayon parallel iterators |
-| `fast_dict` | ~30% faster `shared_dict`, at cost of 3 dependencies |
 | `fast_hash` | Swaps hashing to `ahash` |
 | `arena` | Bump allocator for bulk array and Table construction |
 | `vmap64` | Mmap-backed `Vec64` on Linux |
