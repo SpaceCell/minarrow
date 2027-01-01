@@ -20,11 +20,10 @@
 //! `group_by` is the leading case: one table per distinct key, named by that
 //! key, so `cube["BTC"]` reads the group.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use minarrow::ffi::schema::Schema;
-use minarrow::{Cube, Field, Table};
+use minarrow::{CTMap, Cube, Field, Table};
 use pyo3::exceptions::{PyIndexError, PyKeyError, PyTypeError};
 use pyo3::prelude::*;
 
@@ -117,7 +116,7 @@ impl PyCube {
     #[getter]
     fn schema(&self) -> PySchema {
         let fields: Vec<Field> = self.0.schema().iter().map(|f| (**f).clone()).collect();
-        PySchema(Schema::new(fields, BTreeMap::new()))
+        PySchema(Schema::new(fields, CTMap::new()))
     }
 
     /// Every table, in order.

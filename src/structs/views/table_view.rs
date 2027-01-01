@@ -178,7 +178,7 @@ impl TableV {
             cols.push(ArrayV::new(fa.array.clone(), offset, len));
         }
 
-        Self::new(table.name.clone(), fields, cols, offset, len)
+        Self::new(table.name().to_string(), fields, cols, offset, len)
     }
 
     /// Creates a new `TableView` over `table[offset .. offset+len)`.
@@ -193,7 +193,7 @@ impl TableV {
             cols.push(ArrayV::new(fa.array.clone(), offset, len));
         }
 
-        Self::new(table.name.clone(), fields, cols, offset, len)
+        Self::new(table.name().to_string(), fields, cols, offset, len)
     }
 
     /// Derives a subwindow from this `TableView`, adjusted by `offset` and `len`.
@@ -342,10 +342,10 @@ impl TableV {
         if let Some(indices) = &self.active_col_selection {
             return indices
                 .iter()
-                .filter_map(|&i| self.fields.get(i).map(|f| f.name.as_str()))
+                .filter_map(|&i| self.fields.get(i).map(|f| f.name()))
                 .collect();
         }
-        self.fields.iter().map(|f| f.name.as_str()).collect()
+        self.fields.iter().map(|f| f.name()).collect()
     }
 
     /// Rename columns in place. Each pair is (old_name, new_name).
@@ -359,7 +359,7 @@ impl TableV {
         for &(old, _) in mapping {
             if !active
                 .iter()
-                .any(|&i| self.fields.get(i).is_some_and(|f| f.name == old))
+                .any(|&i| self.fields.get(i).is_some_and(|f| f.name() == old))
             {
                 return Err(MinarrowError::IndexError(format!(
                     "rename_columns: column '{}' not found",
@@ -370,19 +370,19 @@ impl TableV {
         for &idx in &active {
             if let Some(field_arc) = self.fields.get_mut(idx) {
                 for &(old, new) in mapping {
-                    if field_arc.name == old {
+                    if field_arc.name() == old {
                         match Arc::get_mut(field_arc) {
-                            Some(f) => f.name = new.to_string(),
+                            Some(f) => f.set_name(new),
                             None => {
                                 let f = field_arc.as_ref();
                                 *field_arc = Arc::new(Field::new(
                                     new,
                                     f.dtype.clone(),
                                     f.nullable,
-                                    if f.metadata.is_empty() {
+                                    if f.metadata().is_empty() {
                                         None
                                     } else {
-                                        Some(f.metadata.clone())
+                                        Some(f.metadata().clone())
                                     },
                                 ));
                             }
@@ -402,9 +402,9 @@ impl TableV {
         if let Some(indices) = &self.active_col_selection {
             return indices
                 .iter()
-                .position(|&i| self.fields.get(i).is_some_and(|f| f.name == name));
+                .position(|&i| self.fields.get(i).is_some_and(|f| f.name() == name));
         }
-        self.fields.iter().position(|f| f.name == name)
+        self.fields.iter().position(|f| f.name() == name)
     }
 
     /// Returns the window of the column at the given active index.
@@ -421,7 +421,7 @@ impl TableV {
     #[inline]
     pub fn col_name(&self, idx: usize) -> Option<&str> {
         let raw = self.resolve_col_index(idx)?;
-        self.fields.get(raw).map(|f| f.name.as_str())
+        self.fields.get(raw).map(|f| f.name())
     }
 
     /// Returns a `Vec<bool>` indicating which active columns are nullable.
@@ -603,7 +603,7 @@ impl Display for TableV {
         for &col_idx in &col_indices {
             if let Some(_col_view) = self.cols.get(col_idx) {
                 let hdr = if let Some(f) = self.fields.get(col_idx) {
-                    format!("{}:{}", f.name, f.dtype)
+                    format!("{}:{}", f.name(), f.dtype)
                 } else {
                     "unknown".to_string()
                 };
@@ -708,7 +708,7 @@ impl From<Table> for TableV {
 
         let cols: Vec<ArrayV> = table.cols.into_iter().map(|fa| ArrayV::from(fa)).collect();
 
-        TableV::new(table.name, fields, cols, 0, table.n_rows)
+        TableV::new(table.name.into(), fields, cols, 0, table.n_rows)
     }
 }
 
@@ -719,7 +719,7 @@ impl From<Arc<Table>> for TableV {
         let cols: Vec<ArrayV> = table.cols.iter().map(|fa| ArrayV::from(fa)).collect();
         let len = table.n_rows;
 
-        TableV::new(table.name.clone(), fields, cols, 0, len)
+        TableV::new(table.name().to_string(), fields, cols, 0, len)
     }
 }
 
@@ -853,7 +853,7 @@ mod tests {
         let mut tbl = Table::new_empty();
         tbl.add_col(fa_a);
         tbl.add_col(fa_b);
-        tbl.name = "TestTable".to_string();
+        tbl.set_name("TestTable");
 
         // Slice rows 1..4 (offset 1, len 3)
         let slice = TableV::from_table(tbl, 1, 3);
@@ -863,8 +863,8 @@ mod tests {
         assert_eq!(slice.n_rows(), 3);
         assert_eq!(slice.n_cols(), 2);
         assert_eq!(slice.name(), "TestTable");
-        assert_eq!(slice.fields[0].name, "a");
-        assert_eq!(slice.fields[1].name, "b");
+        assert_eq!(slice.fields[0].name(), "a");
+        assert_eq!(slice.fields[1].name(), "b");
         assert_eq!(slice.col_names(), vec!["a", "b"]);
         assert_eq!(slice.col_name_index("b"), Some(1));
         assert!(!slice.is_empty());
@@ -900,7 +900,7 @@ mod tests {
     #[test]
     fn get_returns_first_selected_column() {
         let col = three_col_view().c(&["b", "c"]).get("b").unwrap();
-        assert_eq!(col.field.name, "b");
+        assert_eq!(col.field.name(), "b");
         assert_eq!(col.array, arr_i32!(10, 20, 30));
     }
 
@@ -908,7 +908,7 @@ mod tests {
     #[test]
     fn get_returns_last_selected_column() {
         let col = three_col_view().c(&["b", "c"]).get("c").unwrap();
-        assert_eq!(col.field.name, "c");
+        assert_eq!(col.field.name(), "c");
         assert_eq!(col.array, arr_i32!(100, 200, 300));
     }
 
@@ -923,7 +923,7 @@ mod tests {
     fn get_without_a_selection_shares_the_array() {
         let view = three_col_view();
         let col = view.get("b").unwrap();
-        assert_eq!(col.field.name, "b");
+        assert_eq!(col.field.name(), "b");
         assert_eq!(col.array, arr_i32!(10, 20, 30));
         assert!(col.array.ptr_eq(&view.cols[1].array));
     }
@@ -935,11 +935,11 @@ mod tests {
         assert_eq!(view.col_names(), vec!["c", "a"]);
 
         let c = view.get("c").unwrap();
-        assert_eq!(c.field.name, "c");
+        assert_eq!(c.field.name(), "c");
         assert_eq!(c.array, arr_i32!(100, 200, 300));
 
         let a = view.get("a").unwrap();
-        assert_eq!(a.field.name, "a");
+        assert_eq!(a.field.name(), "a");
         assert_eq!(a.array, arr_i32!(1, 2, 3));
     }
 
@@ -988,7 +988,7 @@ mod tests {
                 col.array.len(),
                 5,
                 "Column '{}' should have 5 elements",
-                col.field.name
+                col.field.name()
             );
         }
 

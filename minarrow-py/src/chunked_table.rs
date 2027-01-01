@@ -19,11 +19,10 @@
 //! copy to one contiguous table. Maps to a PyArrow `Table` over the Arrow C
 //! Data Interface.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use minarrow::ffi::schema::Schema;
-use minarrow::{Field, SuperTable, Table};
+use minarrow::{CTMap, Field, SuperTable, Table};
 #[cfg(feature = "arrow_interop")]
 use minarrow_pyo3::ffi::{to_py, to_rust};
 #[cfg(feature = "arrow_interop")]
@@ -92,7 +91,7 @@ impl PyChunkedTable {
     /// The column names in order.
     #[getter]
     fn columns(&self) -> Vec<String> {
-        self.0.schema().iter().map(|field| field.name.clone()).collect()
+        self.0.schema().iter().map(|field| field.name().to_string()).collect()
     }
 
     /// The schema attached at construction, or the schema derived from the
@@ -103,7 +102,7 @@ impl PyChunkedTable {
             return PySchema(schema.clone());
         }
         let fields: Vec<Field> = self.0.schema().iter().map(|field| (**field).clone()).collect();
-        PySchema(Schema::new(fields, BTreeMap::new()))
+        PySchema(Schema::new(fields, CTMap::new()))
     }
 
     /// The batch at `index`, or `None` when out of range.

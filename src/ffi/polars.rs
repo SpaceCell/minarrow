@@ -174,7 +174,7 @@ pub fn import_chunk(
     }
 
     let (array, mut field) = unsafe { import_from_c_owned(arr_box, sch_box) };
-    field.name = name.to_string();
+    field.set_name(name);
     Ok((array, field))
 }
 

@@ -80,6 +80,28 @@ fn main() {
     #[cfg(feature = "c_ffi_tests")]
     println!("cargo:rerun-if-changed=tests/c_inspect_shared_buffer.c");
 
+    // The layout of a table depends on these features.
+    #[cfg(feature = "c_ffi_tests")]
+    {
+        let mut build = cc::Build::new();
+        if cfg!(feature = "datetime") {
+            build.define("MINARROW_DATETIME", None);
+        }
+        if cfg!(feature = "decimal") {
+            build.define("MINARROW_DECIMAL", None);
+        }
+        if cfg!(feature = "table_metadata") {
+            build.define("MINARROW_TABLE_METADATA", None);
+        }
+        build
+            .std("c11")
+            .file("tests/c_inspect_table.c")
+            .compile("cinspect_table");
+    }
+
+    #[cfg(feature = "c_ffi_tests")]
+    println!("cargo:rerun-if-changed=tests/c_inspect_table.c");
+
     // Target triple features supplied by `cargo` (`--print cfg`)
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let feats = env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default();

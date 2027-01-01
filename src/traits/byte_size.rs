@@ -422,7 +422,7 @@ impl ByteSize for Field {
     fn est_bytes(&self) -> usize {
         // Field is mostly metadata (name, dtype, etc.)
         // Name string allocation
-        self.name.capacity()
+        self.name().len()
     }
 
     #[inline]
@@ -430,9 +430,9 @@ impl ByteSize for Field {
         // The field counts the name plus every metadata key and value.
         // The dtype and nullable markers are fixed descriptors, so they
         // contribute no variable bytes.
-        self.name.len()
+        self.name().len()
             + self
-                .metadata
+                .metadata()
                 .iter()
                 .map(|(k, v)| k.len() + v.len())
                 .sum::<usize>()
@@ -461,7 +461,7 @@ impl ByteSize for Table {
     fn logical_bytes(&self) -> usize {
         // The table name plus each column, where every column counts its
         // field schema strings through FieldArray
-        self.name.len() + self.cols.iter().map(|col| col.logical_bytes()).sum::<usize>()
+        self.name().len() + self.cols.iter().map(|col| col.logical_bytes()).sum::<usize>()
     }
 }
 

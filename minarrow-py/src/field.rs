@@ -50,13 +50,13 @@ impl PyField {
         nullable: bool,
         metadata: Option<BTreeMap<String, String>>,
     ) -> Self {
-        PyField(Field::new(name, dtype.into(), nullable, metadata))
+        PyField(Field::new(name, dtype.into(), nullable, metadata.map(Into::into)))
     }
 
     /// The field name.
     #[getter]
     fn name(&self) -> String {
-        self.0.name.clone()
+        self.0.name().to_string()
     }
 
     /// Whether the field admits nulls.
@@ -80,21 +80,21 @@ impl PyField {
     /// The string metadata mapping.
     #[getter]
     fn metadata(&self) -> BTreeMap<String, String> {
-        self.0.metadata.clone()
+        self.0.metadata().clone().into()
     }
 
     fn __repr__(&self) -> String {
         format!(
             "Field(name: {}, arrow_type: {}, nullable: {})",
-            self.0.name, self.0.dtype, self.0.nullable
+            self.0.name(), self.0.dtype, self.0.nullable
         )
     }
 
     fn __eq__(&self, other: &Self) -> bool {
-        self.0.name == other.0.name
+        self.0.name() == other.0.name()
             && self.0.dtype == other.0.dtype
             && self.0.nullable == other.0.nullable
-            && self.0.metadata == other.0.metadata
+            && self.0.metadata() == other.0.metadata()
     }
 }
 
@@ -110,7 +110,7 @@ impl PySchema {
     #[pyo3(signature = (fields, metadata=None))]
     fn new(fields: Vec<PyField>, metadata: Option<BTreeMap<String, String>>) -> Self {
         let fields = fields.into_iter().map(|field| field.0).collect();
-        PySchema(Schema::new(fields, metadata.unwrap_or_default()))
+        PySchema(Schema::new(fields, metadata.unwrap_or_default().into()))
     }
 
     /// The fields in order.
@@ -122,13 +122,13 @@ impl PySchema {
     /// The field names in order.
     #[getter]
     fn names(&self) -> Vec<String> {
-        self.0.fields.iter().map(|field| field.name.clone()).collect()
+        self.0.fields.iter().map(|field| field.name().to_string()).collect()
     }
 
     /// The string metadata mapping.
     #[getter]
     fn metadata(&self) -> BTreeMap<String, String> {
-        self.0.metadata.clone()
+        self.0.metadata().clone().into()
     }
 
     fn __len__(&self) -> usize {
@@ -142,7 +142,7 @@ impl PySchema {
                 .0
                 .fields
                 .iter()
-                .find(|field| field.name == name)
+                .find(|field| field.name() == name)
                 .map(|field| PyField(field.clone()))
                 .ok_or_else(|| PyKeyError::new_err(format!("field '{}' not found", name)));
         }
@@ -160,7 +160,7 @@ impl PySchema {
             .0
             .fields
             .iter()
-            .map(|field| format!("{}: {}", field.name, field.dtype))
+            .map(|field| format!("{}: {}", field.name(), field.dtype))
             .collect();
         format!("Schema([{}])", fields.join(", "))
     }

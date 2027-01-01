@@ -1533,9 +1533,9 @@ fn test_import_mixed_table(py: Python<'_>) -> Result<(), String> {
         Array::TextArray(TextArray::String32(_)) => {}
         _ => return Err(format!("Col 2: expected String32, got unexpected variant")),
     }
-    assert_eq!(batch[0].1.name, "id");
-    assert_eq!(batch[1].1.name, "score");
-    assert_eq!(batch[2].1.name, "name");
+    assert_eq!(batch[0].1.name(), "id");
+    assert_eq!(batch[1].1.name(), "score");
+    assert_eq!(batch[2].1.name(), "name");
     Ok(())
 }
 
@@ -1557,10 +1557,10 @@ fn test_record_batch_name_roundtrip(py: Python) -> Result<(), String> {
         .extract()
         .map_err(|e| format!("import failed: {}", e))?;
     let recovered: Table = back.into();
-    if recovered.name != "my_batch_name" {
+    if recovered.name() != "my_batch_name" {
         return Err(format!(
             "table name not preserved: expected 'my_batch_name', got '{}'",
-            recovered.name
+            recovered.name()
         ));
     }
     Ok(())

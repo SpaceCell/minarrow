@@ -234,7 +234,7 @@ mod apache_arrow_test {
             let arrow_schema = unsafe { schema_ptr.read() };
             let array_data = unsafe { arrow_from_ffi(arrow_array, &arrow_schema) }
                 .expect("Arrow FFI import failed");
-            let field_name = &col.field.name;
+            let field_name = col.field.name();
             println!(
                 "Imported field '{}' as Arrow type {:?}",
                 field_name,

@@ -56,11 +56,11 @@ fn round_trip_array(a: MArray, name: &str) {
 /// Round-trip a `FieldArray` through arrow-rs preserving Field metadata.
 #[track_caller]
 fn round_trip_field_array(fa: FieldArray) {
-    let name = fa.field.name.clone();
+    let name = fa.field.name().to_string();
     let dtype = fa.field.dtype.clone();
     let ar = fa.to_apache_arrow();
     let back = FieldArray::from_apache_arrow(&name, &ar);
-    assert_eq!(back.field.name, name, "name lost");
+    assert_eq!(back.field.name(), name, "name lost");
     assert_eq!(back.field.dtype, dtype, "dtype lost");
     assert_eq!(back.array, fa.array, "data mismatch for '{}'", name);
 }
@@ -254,7 +254,7 @@ fn test_field_array_from_arrow_round_trip_preserves_field() {
     let arrow_ref = fa.to_apache_arrow();
     let back = FieldArray::from_apache_arrow("x", &arrow_ref);
 
-    assert_eq!(back.field.name, "x");
+    assert_eq!(back.field.name(), "x");
     assert_eq!(back.field.dtype, ArrowType::Int32);
     assert_eq!(back.len(), 3);
     assert_eq!(back.array, fa.array);
@@ -281,7 +281,7 @@ fn test_field_array_from_arrow_round_trip_timestamp() {
     let arrow_ref = fa.to_apache_arrow();
     let back = FieldArray::from_apache_arrow("ts_ns", &arrow_ref);
 
-    assert_eq!(back.field.name, "ts_ns");
+    assert_eq!(back.field.name(), "ts_ns");
     assert_eq!(
         back.field.dtype,
         ArrowType::DateTime(Dt::Timestamp(TimeUnit::Nanoseconds, None))
@@ -313,7 +313,7 @@ fn test_table_from_arrow_via_into() {
     let rb: RecordBatch = original.to_apache_arrow();
     let back: Table = (&rb).into();
     assert_eq!(back.n_rows(), 2);
-    assert_eq!(back.cols[0].field.name, "a");
+    assert_eq!(back.cols[0].field.name(), "a");
 }
 
 #[test]
@@ -344,7 +344,7 @@ fn test_super_array_apache_arrow_round_trip() {
     let back = SuperArray::from_apache_arrow("a", &chunks);
     assert_eq!(back.n_chunks(), 2);
     assert_eq!(back.len(), 5);
-    assert_eq!(back.field_ref().name, "a");
+    assert_eq!(back.field_ref().name(), "a");
     assert_eq!(back.field_ref().dtype, ArrowType::Int32);
 }
 

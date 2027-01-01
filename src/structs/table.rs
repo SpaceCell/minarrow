@@ -30,6 +30,7 @@
 //! `Result<_, MinarrowError>`.
 
 use std::fmt::{Display, Formatter};
+use std::mem::offset_of;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -47,12 +48,16 @@ use super::field_array::FieldArray;
 #[cfg(all(feature = "views", feature = "select"))]
 use crate::ArrayV;
 use crate::Array;
+#[cfg(feature = "table_metadata")]
+use crate::CTMap;
 use crate::Field;
 #[cfg(feature = "scalar_type")]
 use crate::Scalar;
 #[cfg(feature = "chunked")]
 use crate::SuperTable;
+use crate::Vec64;
 use crate::enums::{error::MinarrowError, shape_dim::ShapeDim};
+use crate::structs::utf8::Utf8;
 #[cfg(feature = "chunked")]
 use crate::traits::consolidate::Consolidate;
 #[cfg(all(feature = "views", feature = "select"))]
@@ -112,17 +117,27 @@ static UNNAMED_COUNTER: AtomicUsize = AtomicUsize::new(1);
 #[derive(Default, PartialEq, Clone, Debug)]
 pub struct Table {
     /// FieldArrays representing named columns.
-    pub cols: Vec<FieldArray>,
+    pub cols: Vec64<FieldArray>,
     /// Number of rows in the table.
     pub n_rows: usize,
     /// Table name
-    pub name: String,
+    pub(crate) name: Utf8,
     /// Schema-level metadata as key-value pairs.
     /// Captures metadata that Arrow producers like PyArrow embed
     /// in the top-level ArrowSchema.metadata, e.g. pandas categorical ordering.
     #[cfg(feature = "table_metadata")]
-    pub metadata: std::collections::BTreeMap<String, String>,
+    metadata: CTMap,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    assert!(offset_of!(Table, cols) == 0);
+    assert!(offset_of!(Table, n_rows) == 3 * size_of::<usize>());
+    assert!(offset_of!(Table, name) == 4 * size_of::<usize>());
+    #[cfg(feature = "table_metadata")]
+    assert!(offset_of!(Table, metadata) == 7 * size_of::<usize>());
+    assert!(align_of::<Table>() == 64);
+};
 
 impl Table {
     /// Internal constructor handling the conditional metadata field.
@@ -131,11 +146,11 @@ impl Table {
     #[inline(always)]
     pub(crate) fn build(cols: Vec<FieldArray>, n_rows: usize, name: String) -> Self {
         Self {
-            cols,
+            cols: cols.into(),
             n_rows,
-            name,
+            name: name.into(),
             #[cfg(feature = "table_metadata")]
-            metadata: std::collections::BTreeMap::new(),
+            metadata: CTMap::new(),
         }
     }
 
@@ -169,7 +184,7 @@ impl Table {
     pub fn new_with_metadata(
         name: String,
         cols: Option<Vec<FieldArray>>,
-        metadata: std::collections::BTreeMap<String, String>,
+        metadata: CTMap,
     ) -> Self {
         let mut table = Self::new(name, cols);
         table.metadata = metadata;
@@ -178,8 +193,14 @@ impl Table {
 
     /// Returns a reference to the schema-level metadata.
     #[cfg(feature = "table_metadata")]
-    pub fn metadata(&self) -> &std::collections::BTreeMap<String, String> {
+    pub fn metadata(&self) -> &CTMap {
         &self.metadata
+    }
+
+    /// Returns a mutable reference to the schema-level metadata.
+    #[cfg(feature = "table_metadata")]
+    pub fn metadata_mut(&mut self) -> &mut CTMap {
+        &mut self.metadata
     }
 
     /// Constructs a new, empty Table with a globally unique name.
@@ -262,7 +283,7 @@ impl Table {
 
     /// Returns the list of column names.
     pub fn col_names(&self) -> Vec<&str> {
-        self.cols.iter().map(|fa| fa.field.name.as_str()).collect()
+        self.cols.iter().map(|fa| fa.field.name()).collect()
     }
 
     /// Rename columns in place. Each pair is (old_name, new_name).
@@ -271,7 +292,7 @@ impl Table {
     /// This is metadata-only - array data is not touched.
     pub fn rename_columns(&mut self, mapping: &[(&str, &str)]) -> Result<(), MinarrowError> {
         for &(old, _) in mapping {
-            if !self.cols.iter().any(|fa| fa.field.name == old) {
+            if !self.cols.iter().any(|fa| fa.field.name() == old) {
                 return Err(MinarrowError::IndexError(format!(
                     "rename_columns: column '{}' not found",
                     old
@@ -280,16 +301,16 @@ impl Table {
         }
         for col in &mut self.cols {
             for &(old, new) in mapping {
-                if col.field.name == old {
+                if col.field.name() == old {
                     let f = &col.field;
                     col.field = Arc::new(Field::new(
                         new,
                         f.dtype.clone(),
                         f.nullable,
-                        if f.metadata.is_empty() {
+                        if f.metadata().is_empty() {
                             None
                         } else {
-                            Some(f.metadata.clone())
+                            Some(f.metadata().clone())
                         },
                     ));
                     break;
@@ -301,7 +322,7 @@ impl Table {
 
     /// Returns the index of a column by name.
     pub fn col_name_index(&self, name: &str) -> Option<usize> {
-        self.cols.iter().position(|fa| fa.field.name == name)
+        self.cols.iter().position(|fa| fa.field.name() == name)
     }
 
     /// Resolve a named column to a `NumericArrayV`.
@@ -428,9 +449,15 @@ impl Table {
         self.cols.iter_mut()
     }
 
+    /// Returns the name.
+    #[inline]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     #[inline]
     pub fn set_name(&mut self, name: impl Into<String>) {
-        self.name = name.into();
+        self.name = name.into().into();
     }
 
     #[inline]
@@ -543,7 +570,7 @@ impl Table {
     {
         self.cols
             .iter()
-            .find(|c| c.field.name == col_name)
+            .find(|c| c.field.name() == col_name)
             .map(func)
     }
 
@@ -555,7 +582,7 @@ impl Table {
     {
         let mut results = Vec::with_capacity(col_names.len());
         for name in col_names {
-            match self.cols.iter().find(|c| c.field.name == *name) {
+            match self.cols.iter().find(|c| c.field.name() == *name) {
                 Some(col) => results.push(func(col)),
                 None => {
                     warn!("Column '{}' not found in table '{}'", name, self.name);
@@ -662,13 +689,13 @@ impl Table {
             self.cols.iter_mut().zip(other.cols.iter()).enumerate()
         {
             // Check field compatibility
-            if self_col.field.name != other_col.field.name {
+            if self_col.field.name() != other_col.field.name() {
                 return Err(MinarrowError::IncompatibleTypeError {
                     from: "Table",
                     to: "Table",
                     message: Some(format!(
                         "Column {} name mismatch: '{}' vs '{}'",
-                        col_idx, self_col.field.name, other_col.field.name
+                        col_idx, self_col.field.name(), other_col.field.name()
                     )),
                 });
             }
@@ -679,7 +706,7 @@ impl Table {
                     to: "Table",
                     message: Some(format!(
                         "Column '{}' type mismatch: {:?} vs {:?}",
-                        self_col.field.name, self_col.field.dtype, other_col.field.dtype
+                        self_col.field.name(), self_col.field.dtype, other_col.field.dtype
                     )),
                 });
             }
@@ -690,7 +717,7 @@ impl Table {
                     to: "Table",
                     message: Some(format!(
                         "Column '{}' nullable mismatch: {} vs {}",
-                        self_col.field.name, self_col.field.nullable, other_col.field.nullable
+                        self_col.field.name(), self_col.field.nullable, other_col.field.nullable
                     )),
                 });
             }
@@ -772,7 +799,7 @@ impl Table {
 
         Ok(SuperTable::from_batches(
             vec![Arc::new(left_table), Arc::new(right_table)],
-            Some(self.name),
+            Some(self.name.into()),
         ))
     }
 }
@@ -823,7 +850,7 @@ impl Table {
         for (i, col) in self.cols.iter().enumerate() {
             let dt = arrays[i].data_type().clone();
             fields.push(arrow_schema::Field::new(
-                col.field.name.clone(),
+                col.field.name(),
                 dt,
                 col.field.nullable,
             ));
@@ -850,7 +877,7 @@ impl Table {
         let mut cols = Vec::with_capacity(self.cols.len());
         for fa in &self.cols {
             let series = fa.try_to_polars()?;
-            cols.push(Column::new(fa.field.name.clone().into(), series));
+            cols.push(Column::new(fa.field.name().into(), series));
         }
         Ok(DataFrame::new(self.n_rows, cols)?)
     }
@@ -971,7 +998,7 @@ impl<'a> IntoIterator for &'a mut Table {
 
 impl IntoIterator for Table {
     type Item = FieldArray;
-    type IntoIter = <Vec<FieldArray> as IntoIterator>::IntoIter;
+    type IntoIter = <Vec64<FieldArray> as IntoIterator>::IntoIter;
     #[inline]
     fn into_iter(self) -> Self::IntoIter {
         self.cols.into_iter()
@@ -1030,13 +1057,13 @@ impl Concatenate for Table {
             .enumerate()
         {
             // Check field compatibility
-            if self_col.field.name != other_col.field.name {
+            if self_col.field.name() != other_col.field.name() {
                 return Err(MinarrowError::IncompatibleTypeError {
                     from: "Table",
                     to: "Table",
                     message: Some(format!(
                         "Column {} name mismatch: '{}' vs '{}'",
-                        col_idx, self_col.field.name, other_col.field.name
+                        col_idx, self_col.field.name(), other_col.field.name()
                     )),
                 });
             }
@@ -1047,7 +1074,7 @@ impl Concatenate for Table {
                     to: "Table",
                     message: Some(format!(
                         "Column '{}' type mismatch: {:?} vs {:?}",
-                        self_col.field.name, self_col.field.dtype, other_col.field.dtype
+                        self_col.field.name(), self_col.field.dtype, other_col.field.dtype
                     )),
                 });
             }
@@ -1058,7 +1085,7 @@ impl Concatenate for Table {
                     to: "Table",
                     message: Some(format!(
                         "Column '{}' nullable mismatch: {} vs {}",
-                        self_col.field.name, self_col.field.nullable, other_col.field.nullable
+                        self_col.field.name(), self_col.field.nullable, other_col.field.nullable
                     )),
                 });
             }
@@ -1080,7 +1107,7 @@ impl Concatenate for Table {
         // Appending batches of one table keeps that table's name rather than
         // repeating it.
         let name = if self.name == other.name {
-            self.name
+            self.name.into()
         } else {
             format!("{}+{}", self.name, other.name)
         };
@@ -1122,7 +1149,7 @@ impl Consolidate for Vec<Table> {
         // Tables whose columns are consecutive windows over one allocation
         // join without copying. Cloning the first table's columns shares
         // their buffers.
-        let mut cols = self[0].cols.clone();
+        let mut cols = self[0].cols.to_vec();
         let adjacent = self[1..].iter().all(|table| {
             table.cols.len() == cols.len()
                 && cols.iter_mut().zip(&table.cols).all(|(col, next)| {
@@ -1208,7 +1235,7 @@ impl Display for Table {
         let mut widths: Vec<usize> = Vec::with_capacity(self.cols.len());
 
         for col in &self.cols {
-            let hdr = format!("{}:{}", col.field.name, col.field.dtype);
+            let hdr = format!("{}:{}", col.field.name(), col.field.dtype);
             widths.push(hdr.len());
             headers.push(hdr);
         }
@@ -1352,7 +1379,7 @@ impl RowSelection for Table {
 ///     fa_i32!("id", 1, 2, 3),
 ///     fa_f64!("qty", 10.0, 20.0, 30.0),
 /// );
-/// assert_eq!(t.name, "orders");
+/// assert_eq!(t.name(), "orders");
 /// assert_eq!(t.cols.len(), 2);
 /// assert_eq!(t.n_rows, 3);
 /// ```
@@ -1507,7 +1534,7 @@ mod tests {
     fn one_column_table_converts_to_its_field_array() {
         let t = crate::tbl!("single", crate::fa_i32!("x", 1, 2, 3));
         let column = FieldArray::try_from(t).unwrap();
-        assert_eq!(column.field.name, "x");
+        assert_eq!(column.field.name(), "x");
         assert_eq!(column.len(), 3);
     }
 
@@ -1651,7 +1678,7 @@ mod tests {
         let col_view = t.col("ints");
         assert_eq!(col_view.cols.len(), 1); // Column found
         let av = col_view.col_ix(0).unwrap();
-        assert_eq!(col_view.fields[0].name, "ints");
+        assert_eq!(col_view.fields[0].name(), "ints");
         match &av.array {
             Array::NumericArray(NumericArray::Int32(a)) => assert_eq!(a.len(), 2),
             _ => panic!("ints column type mismatch"),
@@ -1666,7 +1693,7 @@ mod tests {
         t.add_col(fa_bool!("bools", true, false));
 
         let view = t.c(vec!["bools", "ints"]);
-        let names: Vec<&str> = view.fields.iter().map(|f| f.name.as_str()).collect();
+        let names: Vec<&str> = view.fields.iter().map(|f| f.name()).collect();
         assert_eq!(names, ["bools", "ints"]);
         assert!(matches!(&view.col_ix(0).unwrap().array, Array::BooleanArray(_)));
     }
@@ -1736,10 +1763,10 @@ mod tests {
         t.add_col(fa_i32!("a", 1));
         t.add_col(fa_bool!("b", true));
 
-        let names: Vec<_> = t.iter().map(|fa| fa.field.name.as_str()).collect();
+        let names: Vec<_> = t.iter().map(|fa| fa.field.name()).collect();
         assert_eq!(names, ["a", "b"]);
 
-        let names2: Vec<_> = (&t).into_iter().map(|fa| fa.field.name.as_str()).collect();
+        let names2: Vec<_> = (&t).into_iter().map(|fa| fa.field.name()).collect();
         assert_eq!(names2, ["a", "b"]);
     }
 
@@ -1777,11 +1804,11 @@ mod tests {
         t.add_col(fa_i32!("b", 3, 4));
 
         // Test with all valid names
-        let results = t.map_cols_by_name(&["a", "b"], |fa| fa.field.name.clone());
+        let results = t.map_cols_by_name(&["a", "b"], |fa| fa.field.name().to_string());
         assert_eq!(results, vec!["a", "b"]);
 
         // Test with missing column (will warn but skip)
-        let results = t.map_cols_by_name(&["a", "missing", "b"], |fa| fa.field.name.clone());
+        let results = t.map_cols_by_name(&["a", "missing", "b"], |fa| fa.field.name().to_string());
         assert_eq!(results, vec!["a", "b"]);
     }
 
@@ -1792,11 +1819,11 @@ mod tests {
         t.add_col(fa_i32!("b", 3, 4));
 
         // Test with all valid indices
-        let results = t.map_cols_by_index(&[0, 1], |fa| fa.field.name.clone());
+        let results = t.map_cols_by_index(&[0, 1], |fa| fa.field.name().to_string());
         assert_eq!(results, vec!["a", "b"]);
 
         // Test with out-of-bounds index (will warn but skip)
-        let results = t.map_cols_by_index(&[0, 5, 1], |fa| fa.field.name.clone());
+        let results = t.map_cols_by_index(&[0, 5, 1], |fa| fa.field.name().to_string());
         assert_eq!(results, vec!["a", "b"]);
     }
 
@@ -2095,7 +2122,7 @@ mod tests {
                 col.array.len(),
                 5,
                 "Column '{}' has {} elements after r(0..5), expected 5",
-                col.field.name,
+                col.field.name(),
                 col.array.len()
             );
         }
@@ -2170,8 +2197,8 @@ mod tests {
             let table = Table::from_arena("test", &schema, arena, regions, 3);
             assert_eq!(table.n_rows(), 3);
             assert_eq!(table.n_cols(), 2);
-            assert_eq!(table.cols[0].field.name, "id");
-            assert_eq!(table.cols[1].field.name, "price");
+            assert_eq!(table.cols[0].field.name(), "id");
+            assert_eq!(table.cols[1].field.name(), "price");
 
             // Verify values
             if let crate::Array::NumericArray(crate::NumericArray::Int32(a)) = &table.cols[0].array
@@ -2583,7 +2610,7 @@ mod tests {
         }
 
         fn column<'a>(table: &'a Table, name: &str) -> &'a Array {
-            &table.cols.iter().find(|c| c.field.name == name).unwrap().array
+            &table.cols.iter().find(|c| c.field.name() == name).unwrap().array
         }
 
         #[test]
@@ -2593,14 +2620,14 @@ mod tests {
                 .cols
                 .iter()
                 .map(|c| {
-                    assert!(!values(&c.array, 0).2, "{} starts owned", c.field.name);
+                    assert!(!values(&c.array, 0).2, "{} starts owned", c.field.name());
                     (values(&c.array, 0).0, mask_bytes(&c.array).as_slice().as_ptr())
                 })
                 .collect();
 
             let shared = table.into_shared();
             for (col, (data, mask)) in shared.cols.iter().zip(before) {
-                let name = &col.field.name;
+                let name = col.field.name();
                 let (ptr, _, is_shared) = values(&col.array, 0);
                 assert!(is_shared, "{name} values are shared");
                 assert_eq!(ptr, data, "{name} values keep their address");
@@ -2632,7 +2659,7 @@ mod tests {
             let copied = shared.slice_clone(512, 20);
 
             for ((col, win), copy) in shared.cols.iter().zip(&window.cols).zip(&copied.cols) {
-                let name = &col.field.name;
+                let name = col.field.name();
                 let (base, pos, _) = values(&col.array, 512);
                 let (ptr, _, is_shared) = values(&win.array, 0);
                 assert!(is_shared, "{name} window values are shared");
@@ -2657,7 +2684,7 @@ mod tests {
                 let window = shared.slice(offset, 12).to_table();
                 let expected: Vec<bool> = (offset..offset + 12).map(|i| i % 3 != 0).collect();
                 for col in &window.cols {
-                    let name = &col.field.name;
+                    let name = col.field.name();
                     let mask = col.array.null_mask().unwrap();
                     assert_eq!(mask.bits.is_shared(), shares, "{name} at offset {offset}");
                     assert_eq!(mask.bits.as_slice().as_ptr() as usize % 64, 0, "{name} at offset {offset}");
@@ -2674,7 +2701,7 @@ mod tests {
             let shared = table.into_shared();
 
             for (col, original) in shared.cols.iter().zip(&held.cols) {
-                let name = &col.field.name;
+                let name = col.field.name();
                 let (ptr, _, is_shared) = values(&col.array, 0);
                 let (held_ptr, _, held_shared) = values(&original.array, 0);
                 assert!(is_shared, "{name} copy is shared");
@@ -2687,7 +2714,7 @@ mod tests {
             let window = shared.slice(512, 16).to_table();
             for (col, win) in shared.cols.iter().zip(&window.cols) {
                 let (base, pos, _) = values(&col.array, 512);
-                assert_eq!(values(&win.array, 0).0, base.wrapping_add(pos), "{}", col.field.name);
+                assert_eq!(values(&win.array, 0).0, base.wrapping_add(pos), "{}", col.field.name());
             }
         }
 
@@ -2704,7 +2731,7 @@ mod tests {
             let held = shared.clone();
             let again = shared.into_shared();
             for (col, (data, mask)) in again.cols.iter().zip(before) {
-                let name = &col.field.name;
+                let name = col.field.name();
                 assert_eq!(values(&col.array, 0).0, data, "{name} values are unchanged");
                 assert_eq!(mask_bytes(&col.array).as_slice().as_ptr(), mask, "{name} mask is unchanged");
             }
@@ -2741,7 +2768,7 @@ mod parallel_column_tests {
         table.add_col(fa_i32!("id", 1));
         table.add_col(fa_bool!("flag", true));
 
-        let mut names: Vec<&str> = table.par_iter().map(|fa| fa.field.name.as_str()).collect();
+        let mut names: Vec<&str> = table.par_iter().map(|fa| fa.field.name()).collect();
         names.sort_unstable(); // Ensure deterministic order for assert
         assert_eq!(names, vec!["flag", "id"]);
     }
@@ -2761,8 +2788,8 @@ mod tbl_macro_tests {
         assert_eq!(t.name, "orders");
         assert_eq!(t.cols.len(), 2);
         assert_eq!(t.n_rows, 3);
-        assert_eq!(t.cols[0].field.name, "id");
-        assert_eq!(t.cols[1].field.name, "qty");
+        assert_eq!(t.cols[0].field.name(), "id");
+        assert_eq!(t.cols[1].field.name(), "qty");
     }
 
     #[test]

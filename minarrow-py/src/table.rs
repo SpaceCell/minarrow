@@ -20,12 +20,13 @@
 //! selection traits: string keys select columns, integer and slice keys select
 //! positional rows, and a 2-tuple is `(rows, cols)`.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use minarrow::enums::error::MinarrowError;
 use minarrow::ffi::schema::Schema;
-use minarrow::{ArrayV, ColumnSelection, Field, FieldArray, RowSelection, Table, TableV};
+use minarrow::{
+    ArrayV, CTMap, ColumnSelection, Field, FieldArray, RowSelection, Table, TableV,
+};
 #[cfg(feature = "arrow_interop")]
 use minarrow_pyo3::ffi::{to_py, to_rust};
 use pyo3::exceptions::{PyIndexError, PyKeyError, PyTypeError, PyValueError};
@@ -153,7 +154,7 @@ impl PyTableInner {
             PyTableInner::Owned(table) => table
                 .cols
                 .iter()
-                .map(|fa| (fa.field.name.clone(), dtype_from_arrow(&fa.field.dtype)))
+                .map(|fa| (fa.field.name().to_string(), dtype_from_arrow(&fa.field.dtype)))
                 .collect(),
             PyTableInner::View(view) => {
                 let active = view
@@ -164,7 +165,7 @@ impl PyTableInner {
                     .into_iter()
                     .map(|i| {
                         let field = &view.fields[i];
-                        (field.name.clone(), dtype_from_arrow(&field.dtype))
+                        (field.name().to_string(), dtype_from_arrow(&field.dtype))
                     })
                     .collect()
             }
@@ -198,13 +199,13 @@ impl PyTableInner {
     /// The table name, or `None` if unnamed.
     pub fn name(&self) -> Option<String> {
         let name = match self {
-            PyTableInner::Owned(table) => &table.name,
+            PyTableInner::Owned(table) => table.name(),
             PyTableInner::View(view) => &view.name,
         };
         if name.is_empty() || name.starts_with("UnnamedTable") {
             None
         } else {
-            Some(name.clone())
+            Some(name.to_string())
         }
     }
 
@@ -275,8 +276,8 @@ pub fn build_table_typed(data: &Bound<'_, PyDict>, schema: &Schema) -> PyResult<
     let mut cols: Vec<FieldArray> = Vec::with_capacity(schema.fields.len());
     let mut n_rows: Option<usize> = None;
     for field in &schema.fields {
-        let value = data.get_item(field.name.as_str())?.ok_or_else(|| {
-            PyKeyError::new_err(format!("Table: schema column '{}' not in data", field.name))
+        let value = data.get_item(field.name())?.ok_or_else(|| {
+            PyKeyError::new_err(format!("Table: schema column '{}' not in data", field.name()))
         })?;
         let array = build_array_typed(&value, &field.dtype)?;
         let len = array.len();
@@ -285,7 +286,7 @@ pub fn build_table_typed(data: &Bound<'_, PyDict>, schema: &Schema) -> PyResult<
             Some(expected) if expected != len => {
                 return Err(PyValueError::new_err(format!(
                     "Table: column '{}' has length {}, expected {}",
-                    field.name, len, expected
+                    field.name(), len, expected
                 )));
             }
             _ => {}
@@ -405,7 +406,7 @@ impl PyTable {
             None => build_table(data)?,
         };
         if let Some(name) = name {
-            table.name = name;
+            table.set_name(name);
         }
         Ok(PyTable::from(table))
     }
@@ -659,7 +660,7 @@ impl PyTable {
     /// The table's schema: the column fields in order.
     #[getter]
     fn schema(&self) -> PySchema {
-        PySchema(Schema::new(self.0.schema_fields(), BTreeMap::new()))
+        PySchema(Schema::new(self.0.schema_fields(), CTMap::new()))
     }
 
     /// The table name, or `None` when unnamed.

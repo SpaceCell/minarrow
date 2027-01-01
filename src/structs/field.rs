@@ -25,15 +25,16 @@
 //! This module contains only the schema description - it does not hold
 //! any row data. Pair with `FieldArray` to bind a schema to actual values.
 
-use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
+use std::mem::offset_of;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[cfg(feature = "datetime")]
 use crate::TemporalArray;
 use crate::ffi::arrow_dtype::{ArrowType, CategoricalIndexType};
-use crate::{Array, MaskedArray, NumericArray, TextArray};
+use crate::structs::utf8::Utf8;
+use crate::{Array, CTMap, MaskedArray, NumericArray, TextArray};
 
 /// Global counter for unnamed fields
 static UNNAMED_FIELD_COUNTER: AtomicUsize = AtomicUsize::new(1);
@@ -65,13 +66,23 @@ static UNNAMED_FIELD_COUNTER: AtomicUsize = AtomicUsize::new(1);
 /// - This ensures that when sent over Arrow C-FFI (or `to_apache_arrow()`),
 /// it converts to the correct external type. Whilst, avoiding proliferating many
 /// specialised types prematurely, keeping the API and binary size minimal.
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Field {
-    pub name: String,
+    name: Utf8,
     pub dtype: ArrowType,
     pub nullable: bool,
-    pub metadata: BTreeMap<String, String>,
+    metadata: CTMap,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    assert!(offset_of!(Field, name) == 0);
+    assert!(offset_of!(Field, dtype) == size_of::<Utf8>());
+    assert!(offset_of!(Field, nullable) == size_of::<Utf8>() + size_of::<ArrowType>());
+    assert!(offset_of!(Field, metadata) == size_of::<Field>() - size_of::<CTMap>());
+    assert!(align_of::<Field>() == align_of::<usize>());
+};
 
 impl Field {
     /// Constructs a new `Field`. If the provided name is empty or only whitespace,
@@ -80,7 +91,7 @@ impl Field {
         name: T,
         dtype: ArrowType,
         nullable: bool,
-        metadata: Option<BTreeMap<String, String>>,
+        metadata: Option<CTMap>,
     ) -> Self {
         let mut name = name.into();
         if name.trim().is_empty() {
@@ -89,11 +100,35 @@ impl Field {
         }
 
         Field {
-            name,
+            name: name.into(),
             dtype,
             nullable,
             metadata: metadata.unwrap_or_default(),
         }
+    }
+
+    /// Returns the name.
+    #[inline]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Sets the name.
+    #[inline]
+    pub fn set_name(&mut self, name: impl Into<String>) {
+        self.name = name.into().into();
+    }
+
+    /// Returns a reference to the metadata.
+    #[inline]
+    pub fn metadata(&self) -> &CTMap {
+        &self.metadata
+    }
+
+    /// Returns a mutable reference to the metadata.
+    #[inline]
+    pub fn metadata_mut(&mut self) -> &mut CTMap {
+        &mut self.metadata
     }
 
     /// Constructs a new `Field` from an `Array` enum instance.
@@ -103,7 +138,7 @@ impl Field {
     pub fn from_array(
         name: impl Into<String>,
         array: &Array,
-        metadata: Option<BTreeMap<String, String>>,
+        metadata: Option<CTMap>,
     ) -> Self {
         let name = name.into();
         let metadata = metadata.unwrap_or_default();
@@ -259,7 +294,7 @@ mod tests {
         assert_eq!(field.dtype, ArrowType::String);
         assert!(field.metadata.is_empty());
 
-        let mut meta = BTreeMap::new();
+        let mut meta = CTMap::new();
         meta.insert("k".to_string(), "v".to_string());
         let field2 = Field::new("bar", ArrowType::Int64, false, Some(meta.clone()));
         assert_eq!(field2.metadata, meta);
@@ -272,5 +307,13 @@ mod tests {
         assert!(f1.name.starts_with("UnnamedField"));
         assert!(f2.name.starts_with("UnnamedField"));
         assert_ne!(f1.name, f2.name);
+    }
+    #[test]
+    fn test_field_set_name_and_metadata() {
+        let mut field = Field::new("price", ArrowType::Int64, false, None);
+        field.set_name("cost");
+        field.metadata_mut().insert("unit", "USD");
+        assert_eq!(field.name(), "cost");
+        assert_eq!(field.metadata().get("unit"), Some("USD"));
     }
 }

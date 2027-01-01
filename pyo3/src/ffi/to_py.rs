@@ -36,7 +36,7 @@ use minarrow::enums::time_units::TimeUnit;
 use minarrow::ffi::arrow_dtype::Dt;
 use minarrow::ffi::schema::Schema;
 use minarrow::{
-    Array, ArrayV, Field, SuperArray, SuperArrayV, SuperTable, SuperTableV, Table, TableV,
+    Array, ArrayV, CTMap, Field, SuperArray, SuperArrayV, SuperTable, SuperTableV, Table, TableV,
 };
 use pyo3::ffi::Py_uintptr_t;
 use pyo3::prelude::*;
@@ -153,14 +153,14 @@ fn arrow_type_to_pyarrow<'py>(
 ///
 /// Always includes the table name when non-empty. When the `table_metadata`
 /// feature is enabled, the table's metadata entries are included too.
-fn build_stream_metadata(table: &Table) -> Option<std::collections::BTreeMap<String, String>> {
+fn build_stream_metadata(table: &Table) -> Option<CTMap> {
     #[cfg(feature = "table_metadata")]
-    let mut m = table.metadata.clone();
+    let mut m = table.metadata().clone();
     #[cfg(not(feature = "table_metadata"))]
-    let mut m = std::collections::BTreeMap::new();
+    let mut m = CTMap::new();
 
-    if !table.name.is_empty() {
-        m.insert(TABLE_NAME_KEY.to_string(), table.name.clone());
+    if !table.name().is_empty() {
+        m.insert(TABLE_NAME_KEY.to_string(), table.name().to_string());
     }
     if m.is_empty() { None } else { Some(m) }
 }
@@ -237,7 +237,7 @@ pub fn table_to_py<'py>(table: &Table, py: Python<'py>) -> PyResult<Bound<'py, P
         // Extract the PyArrow field from the array's type to preserve type metadata
         let py_field = pyarrow.call_method1(
             "field",
-            (fa.field.name.clone(), py_array.getattr("type")?),
+            (fa.field.name().to_string(), py_array.getattr("type")?),
         )?;
         py_fields.push(py_field);
         py_arrays.push(py_array);
@@ -250,12 +250,12 @@ pub fn table_to_py<'py>(table: &Table, py: Python<'py>) -> PyResult<Bound<'py, P
     #[cfg(feature = "table_metadata")]
     {
         let mut meta_entries: Vec<(String, String)> = table
-            .metadata
+            .metadata()
             .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
-        if !table.name.is_empty() {
-            meta_entries.push((TABLE_NAME_KEY.to_string(), table.name.clone()));
+        if !table.name().is_empty() {
+            meta_entries.push((TABLE_NAME_KEY.to_string(), table.name().to_string()));
         }
         if !meta_entries.is_empty() {
             let metadata = meta_entries.into_py_dict(py)?;
@@ -263,8 +263,8 @@ pub fn table_to_py<'py>(table: &Table, py: Python<'py>) -> PyResult<Bound<'py, P
         }
     }
     #[cfg(not(feature = "table_metadata"))]
-    if !table.name.is_empty() {
-        let metadata = [(TABLE_NAME_KEY, &table.name)].into_py_dict(py)?;
+    if !table.name().is_empty() {
+        let metadata = [(TABLE_NAME_KEY, table.name())].into_py_dict(py)?;
         schema = schema.call_method1("with_metadata", (metadata,))?;
     }
 
@@ -292,7 +292,7 @@ pub fn super_table_to_py<'py>(
         let mut py_fields = Vec::with_capacity(super_table.schema.len());
         for f in &super_table.schema {
             let pa_type = arrow_type_to_pyarrow(&f.dtype, py)?;
-            let pa_field = pyarrow.call_method1("field", (&f.name, pa_type))?;
+            let pa_field = pyarrow.call_method1("field", (f.name(), pa_type))?;
             py_fields.push(pa_field);
         }
         let py_fields_list = PyList::new(py, &py_fields)?;
@@ -302,7 +302,7 @@ pub fn super_table_to_py<'py>(
             let mut meta_entries: Vec<(String, String)> = super_table
                 .metadata()
                 .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
+                .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect();
             if !super_table.name.is_empty() {
                 meta_entries.push((TABLE_NAME_KEY.to_string(), super_table.name.clone()));
@@ -352,7 +352,7 @@ pub fn super_table_to_py<'py>(
         let mut meta_entries: Vec<(String, String)> = super_table
             .metadata()
             .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         if !super_table.name.is_empty() {
             meta_entries.push((TABLE_NAME_KEY.to_string(), super_table.name.clone()));
@@ -714,7 +714,7 @@ pub fn table_view_to_py<'py>(
         let py_array = array_view_to_py(col, field, py)?;
         let py_field = pyarrow.call_method1(
             "field",
-            (field.name.clone(), py_array.getattr("type")?),
+            (field.name().to_string(), py_array.getattr("type")?),
         )?;
         py_fields.push(py_field);
         py_arrays.push(py_array);
@@ -906,7 +906,7 @@ pub fn table_view_to_stream_capsule<'py>(
     let metadata = if view.name.is_empty() {
         None
     } else {
-        let mut m = std::collections::BTreeMap::new();
+        let mut m = CTMap::new();
         m.insert(TABLE_NAME_KEY.to_string(), view.name.clone());
         Some(m)
     };
@@ -955,7 +955,7 @@ pub fn super_table_view_to_stream_capsule<'py>(
     let metadata = if first_name.is_empty() {
         None
     } else {
-        let mut m = std::collections::BTreeMap::new();
+        let mut m = CTMap::new();
         m.insert(TABLE_NAME_KEY.to_string(), first_name.clone());
         Some(m)
     };
