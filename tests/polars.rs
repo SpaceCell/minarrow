@@ -795,7 +795,7 @@ fn rt_polars_single_element_i32() {
 #[cfg(feature = "chunked")]
 #[test]
 fn rt_polars_empty_super_table() {
-    let st = minarrow::SuperTable::new("".into());
+    let st = minarrow::SuperTable::new("");
     let df = st.to_polars();
     assert_eq!(df.height(), 0);
     assert_eq!(df.width(), 0);
@@ -1188,7 +1188,7 @@ fn rt_polars_super_table_shared_categorical32() {
     let tbl_a = Table::new("t", Some(vec![mk_fa(cat_a)]));
     let tbl_b = Table::new("t", Some(vec![mk_fa(cat_b)]));
 
-    let mut st = SuperTable::new("st".into());
+    let mut st = SuperTable::new("st");
     st.push(Arc::new(tbl_a));
     st.push(Arc::new(tbl_b));
 

@@ -4545,7 +4545,7 @@ mod tests {
             .map(|(arr, f)| crate::FieldArray::from_arr(f.name(), (**arr).clone()))
             .collect();
         let table = crate::Table::new_with_metadata(
-            "test".to_string(),
+            "test",
             Some(imported_cols),
             table_meta.clone(),
         );

@@ -1079,7 +1079,7 @@ fn rt_arrow_empty_super_array() {
 #[cfg(feature = "chunked")]
 #[test]
 fn rt_arrow_empty_super_table() {
-    let st = minarrow::SuperTable::new("".into());
+    let st = minarrow::SuperTable::new("");
     let rbs = st.to_apache_arrow();
     assert_eq!(rbs.len(), 0);
     let back = minarrow::SuperTable::from_apache_arrow(&rbs);
@@ -1144,7 +1144,7 @@ fn rt_arrow_super_table_shared_categorical32() {
     let tbl_a = Table::new("t", Some(vec![fa_a]));
     let tbl_b = Table::new("t", Some(vec![fa_b]));
 
-    let mut st = SuperTable::new("st".into());
+    let mut st = SuperTable::new("st");
     st.push(Arc::new(tbl_a));
     st.push(Arc::new(tbl_b));
 

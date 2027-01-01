@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * In support of C-ABI compatibility, the names of `Matrix`, `NdArray`, `SuperNdArray` and `Axis` are now read through `name()` and updated through `set_name()`, in place of the public `name` field. The coordinates of an `Axis` are read through `coords()`.
 * The `simd` feature requires nightly, and given the crate now runs on stable `features = ["simd"]` is no longer enabled by default.
 * C-ABI compatible layout for `Table`, `Field`, `FieldArray` and `Schema`.
+* Constructors with a name now accept `&str` directly i.e. `SuperTable::new("trades")`, although using that example `SuperTable::new("trades".into())` no longer compiles.
   
 ## 0.20.0 - 2026-12-20
 

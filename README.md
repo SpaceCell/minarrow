@@ -121,7 +121,7 @@ use std::sync::Arc;
 use minarrow::{st, Consolidate, SuperTable};
 
 // Append batches as they arrive
-let mut stream = SuperTable::new("trades".into());
+let mut stream = SuperTable::new("trades");
 stream.push(Arc::new(batch1));
 stream.push(Arc::new(batch2));
 

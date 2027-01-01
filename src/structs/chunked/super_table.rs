@@ -117,12 +117,12 @@ impl PartialEq for SuperTable {
 
 impl SuperTable {
     /// Creates a new empty BatchedTable with a specified name.
-    pub fn new(name: String) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         Self {
             batches: Default::default(),
             schema: Default::default(),
             n_rows: 0,
-            name,
+            name: name.into(),
             #[cfg(feature = "shared_dict")]
             category_managers: Vec::new(),
         }
@@ -133,7 +133,7 @@ impl SuperTable {
     /// Panics if column count or field metadata are inconsistent.
     pub fn from_batches(batches: Vec<Arc<Table>>, name_override: Option<String>) -> Self {
         if batches.is_empty() {
-            return Self::new("Unnamed".into());
+            return Self::new("Unnamed");
         }
 
         let name = name_override.unwrap_or_else(|| batches[0].name().to_string());
@@ -510,7 +510,7 @@ impl SuperTable {
     }
 
     #[cfg(feature = "views")]
-    pub fn from_views(slices: &[TableV], name: String) -> Self {
+    pub fn from_views(slices: &[TableV], name: impl Into<String>) -> Self {
         assert!(!slices.is_empty(), "from_slices: no slices provided");
         let n_cols = slices[0].n_cols();
         let mut st = Self::new(name);
@@ -745,7 +745,7 @@ impl SuperTable {
 
 impl Default for SuperTable {
     fn default() -> Self {
-        Self::new("Unnamed".into())
+        Self::new("Unnamed")
     }
 }
 
@@ -1089,7 +1089,7 @@ impl SuperTable {
         batches: &[arrow::array::RecordBatch],
     ) -> Result<SuperTable, MinarrowError> {
         if batches.is_empty() {
-            return Ok(SuperTable::new(String::new()));
+            return Ok(SuperTable::new(""));
         }
         let mut tables = Vec::with_capacity(batches.len());
         for rb in batches {
@@ -1128,7 +1128,7 @@ impl SuperTable {
     pub fn try_from_polars(df: &polars_core::frame::DataFrame) -> Result<SuperTable, MinarrowError> {
         let columns = df.columns();
         if columns.is_empty() {
-            return Ok(SuperTable::new(String::new()));
+            return Ok(SuperTable::new(""));
         }
 
         // Materialise each column to a Series and read its chunk count.
@@ -1185,9 +1185,9 @@ impl From<&polars_core::frame::DataFrame> for SuperTable {
 impl From<SuperTableV> for SuperTable {
     fn from(super_table_v: SuperTableV) -> Self {
         if super_table_v.is_empty() {
-            return SuperTable::new("".to_string());
+            return SuperTable::new("");
         }
-        SuperTable::from_views(&super_table_v.slices, "SuperTable".to_string())
+        SuperTable::from_views(&super_table_v.slices, "SuperTable")
     }
 }
 
@@ -1237,7 +1237,7 @@ macro_rules! st {
         )
     };
     ($name:literal) => {
-        $crate::SuperTable::new(::std::string::String::from($name))
+        $crate::SuperTable::new($name)
     };
     ($($t:expr),+ $(,)?) => {
         $crate::SuperTable::from_batches(
@@ -1433,7 +1433,7 @@ mod tests {
         }
 
         // Reconstruct a new batched table
-        let rebuilt = SuperTable::from_views(&table_slices, "rebuilt".to_string());
+        let rebuilt = SuperTable::from_views(&table_slices, "rebuilt");
 
         assert_eq!(rebuilt.n_cols(), t.n_cols());
         assert_eq!(rebuilt.len(), t.len());
@@ -2099,7 +2099,7 @@ mod tests {
     #[cfg(feature = "shared_dict")]
     #[test]
     fn test_push_keeps_a_batch_on_the_shared_dictionary_uncopied() {
-        let mut st = SuperTable::new("t".into());
+        let mut st = SuperTable::new("t");
         st.push(Arc::new(Table::new(
             "t",
             Some(vec![fa_cat32!("sym", "a", "b"), fa_i64!("px", 1, 2)]),

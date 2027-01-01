@@ -211,7 +211,7 @@ mod table_c_integration {
     fn c_reads_table_metadata() {
         let entries = [("creator", "test"), ("pandas", "{}")];
         let mut table = Table::new_with_metadata(
-            "prices".to_string(),
+            "prices",
             Some(vec![fa_i64!("price", 1, 2)]),
             metadata(&entries),
         );

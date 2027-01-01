@@ -122,14 +122,14 @@ impl TableV {
     /// Each entry in `cols` is a window of `len` rows for the field in the same position.
     #[inline]
     pub fn new(
-        name: String,
+        name: impl Into<String>,
         fields: Vec<Arc<Field>>,
         cols: Vec<ArrayV>,
         offset: usize,
         len: usize,
     ) -> Self {
         Self {
-            name,
+            name: name.into(),
             fields: fields.into(),
             cols,
             offset,
@@ -708,7 +708,7 @@ impl From<Table> for TableV {
 
         let cols: Vec<ArrayV> = table.cols.into_iter().map(|fa| ArrayV::from(fa)).collect();
 
-        TableV::new(table.name.into(), fields, cols, 0, table.n_rows)
+        TableV::new(table.name, fields, cols, 0, table.n_rows)
     }
 }
 
@@ -719,7 +719,7 @@ impl From<Arc<Table>> for TableV {
         let cols: Vec<ArrayV> = table.cols.iter().map(|fa| ArrayV::from(fa)).collect();
         let len = table.n_rows;
 
-        TableV::new(table.name().to_string(), fields, cols, 0, len)
+        TableV::new(table.name(), fields, cols, 0, len)
     }
 }
 
