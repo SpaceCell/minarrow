@@ -12,17 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! # **CTextMap Module** - *Ordered Text Map with a C-ABI Compatible Layout*
+//! # **CTMap Module** - *Ordered Text Map with a C-ABI Compatible Layout*
 //!
-//! Provides the `CTextMap` type, an ordered map of text keys to text values with a C-ABI
+//! Provides the `CTMap` type, an ordered map of text keys to text values with a C-ABI
 //! compatible layout. Minarrow uses it for the metadata of fields, tables and schemas.
 //!
-//! `CTextMap` is the standard library's `BTreeMap`, lifted into Minarrow and limited to
+//! `CTMap` is the standard library's `BTreeMap`, lifted into Minarrow and limited to
 //! text keys and values. The standard library can change its node
 //! layout and balancing rules in any release, whereas here they are fixed.
 //!
 //! ## Structure
-//! - `map.rs`: the public `CTextMap` type and its iterator
+//! - `map.rs`: the public `CTMap` type and its iterator
 //! - `map/entry.rs`: insertion, replacement and removal at a position in the map
 //! - `node.rs`: node layout, splitting, merging and rebalancing
 //! - `navigate.rs`: iteration in key order, and freeing of nodes
@@ -100,4 +100,4 @@ mod node;
 mod remove;
 mod search;
 
-pub use map::{CTextMap, Iter};
+pub use map::{CTMap, Iter};

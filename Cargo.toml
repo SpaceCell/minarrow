@@ -417,7 +417,7 @@ name = "contains"
 harness = false
 
 [[bench]]
-name = "ctext_map"
+name = "ctmap"
 harness = false
 
 [[bench]]

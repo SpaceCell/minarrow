@@ -19,7 +19,7 @@
 //! Lifted from the Rust standard library, `alloc/src/collections/btree/fix.rs` in
 //! `nightly-2026-10-04`. Copyright (c) The Rust Project Contributors, used under the
 //! MIT licence, which is reproduced in `NOTICE`. The changes are listed in
-//! [`ctext_map`](super).
+//! [`ctmap`](super).
 
 use super::map::MIN_LEN;
 use super::node::LeftOrRight::*;

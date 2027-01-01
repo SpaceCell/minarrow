@@ -12,13 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Tests for the memory that `CTextMap` allocates and frees.
+//! Tests for the memory that `CTMap` allocates and frees.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
-use minarrow::CTextMap;
+use minarrow::CTMap;
 
 thread_local! {
     static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
@@ -52,8 +52,8 @@ fn assert_frees_all(f: impl FnOnce()) {
     assert_eq!(LIVE_BYTES.get(), before);
 }
 
-fn ascending(n: usize) -> CTextMap {
-    let mut map = CTextMap::new();
+fn ascending(n: usize) -> CTMap {
+    let mut map = CTMap::new();
     for i in 0..n {
         map.insert(format!("key_{i:05}"), format!("value_{i}"));
     }
@@ -63,12 +63,12 @@ fn ascending(n: usize) -> CTextMap {
 #[test]
 fn empty_map_does_not_allocate() {
     let before = ALLOCATIONS.get();
-    let map = CTextMap::new();
+    let map = CTMap::new();
     assert!(map.is_empty());
     assert!(map.get("unit").is_none());
     assert!(map.iter().next().is_none());
     assert!(map.clone() == map);
-    drop(CTextMap::from(BTreeMap::new()));
+    drop(CTMap::from(BTreeMap::new()));
     drop(BTreeMap::from(map));
     assert_eq!(ALLOCATIONS.get(), before);
 }
@@ -84,7 +84,7 @@ fn drop_and_clone_free_all() {
 #[test]
 fn clear_frees_all() {
     for n in [1, 12, 100, 2_000] {
-        let mut map = CTextMap::new();
+        let mut map = CTMap::new();
         let before = LIVE_BYTES.get();
         for _ in 0..2 {
             for i in 0..n {
@@ -124,7 +124,7 @@ fn conversion_does_not_copy_text() {
 
         // Only the nodes are allocated, as the text is moved.
         let before = ALLOCATIONS.get();
-        let map = CTextMap::from(source);
+        let map = CTMap::from(source);
         let back = BTreeMap::from(map);
         assert!(ALLOCATIONS.get() - before < 500);
         assert_eq!(back.len(), 1_000);
