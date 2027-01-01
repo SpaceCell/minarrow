@@ -275,7 +275,6 @@ Additional types:
 | `ndarray` | N-dimensional array for bridging into ML & AI, with a chunked version and native DLPack interchange |
 | `xarray` | N-dimensional array with named dims and coordinates for spatial queries |
 | `dlpack` | DLPack tensor interchange with PyTorch, JAX, TensorFlow |
-| `shared_dict` | Shared source of truth for categorical dictionaries. |
 
 Performance:
 

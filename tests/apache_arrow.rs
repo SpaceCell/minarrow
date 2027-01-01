@@ -1005,9 +1005,6 @@ fn arr_i32_like(vals: &[i32]) -> MArray {
 /// coherent shared dictionary (later snapshot is a superset of earlier),
 /// and that codes assigned in the first batch still decode the same in
 /// the rebuilt structure.
-#[cfg(all(
-    feature = "shared_dict"
-))]
 #[test]
 fn rt_arrow_super_table_shared_categorical32() {
     use minarrow::{CategoricalArray, SuperTable};

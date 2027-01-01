@@ -16,10 +16,6 @@
 //!
 //! Shared, append-only string dictionary for categorical arrays.
 //!
-//! Available with the `shared_dict` feature. Without this feature,
-//! `CategoricalArray<T>` stores unique values directly in
-//! `unique_values: Vec64<Utf8>`.
-//!
 //! ## Structure
 //!
 //! Categorical arrays hold an `Arc<Dictionary<T>>`. Cloning the `Arc` increments
@@ -114,10 +110,10 @@ const NEEDS_REBUILD: u32 = 1;
 /// The index is complete again. This stays set until the next edit.
 const REBUILT: u32 = 2;
 
-/// Append-only string dictionary backing `CategoricalArray<T>` under
-/// `shared_dict`. Arrays share it through an `Arc`, and all clones of the `Arc`
-/// observe the same updates immediately. `add_cat` takes `&self` and is
-/// concurrent-safe across many writers without global serialisation.
+/// Append-only string dictionary backing `CategoricalArray<T>`. Arrays share
+/// it through an `Arc`, and all clones of the `Arc` observe the same updates
+/// immediately. `add_cat` takes `&self` and is concurrent-safe across many
+/// writers without global serialisation.
 ///
 /// Reads of the value array via `values()`, and lookups of existing
 /// strings, are lock-free; `add_cat` briefly takes a per-shard mutex for the

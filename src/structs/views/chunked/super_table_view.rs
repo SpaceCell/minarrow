@@ -56,7 +56,6 @@ use crate::enums::shape_dim::ShapeDim;
 #[cfg(feature = "arena")]
 use crate::structs::arena::consolidate_windows_arena;
 use crate::structs::chunked::super_table::SuperTable;
-#[cfg(feature = "shared_dict")]
 use crate::structs::dictionary::CategoryManagerT;
 use crate::traits::concatenate::Concatenate;
 use crate::traits::consolidate::Consolidate;
@@ -64,7 +63,6 @@ use crate::traits::print::nested_text;
 use crate::traits::shape::Shape;
 #[cfg(not(feature = "arena"))]
 use crate::FieldArray;
-#[cfg(feature = "shared_dict")]
 use crate::ArrayV;
 use crate::{Field, Table, TableV};
 
@@ -241,7 +239,7 @@ impl Consolidate for SuperTableV {
     /// into a single allocation. Otherwise, each column is appended separately,
     /// and consecutive windows over one shared allocation join without copying.
     ///
-    /// Under `shared_dict`, categorical slices are merged into the dictionary of
+    /// Categorical slices are merged into the dictionary of
     /// the first slice, remapping their codes before they are written.
     ///
     /// The result table is named "part" to indicate it's a partial/consolidated view.
@@ -259,7 +257,6 @@ impl Consolidate for SuperTableV {
             return table;
         }
 
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut slices = self.slices;
         let n_cols = slices[0].n_cols();
         for slice in &slices {
@@ -268,7 +265,6 @@ impl Consolidate for SuperTableV {
 
         // Category codes are only comparable against one dictionary, therefore
         // merge each differing dictionary into that of the first slice.
-        #[cfg(feature = "shared_dict")]
         {
             let mut managers: Vec<Option<CategoryManagerT>> = vec![None; n_cols];
             for slice in &mut slices {
@@ -418,7 +414,6 @@ mod tests {
         fa_i32, fa_i32_opt, fa_i64, fa_i64_opt, fa_str32, fa_str32_opt, fa_u32, fa_u32_opt, fa_u64,
         fa_u64_opt,
     };
-    #[cfg(feature = "shared_dict")]
     use crate::arr_cat32_opt;
     #[cfg(feature = "decimal")]
     use crate::arr_dec64;
@@ -658,7 +653,6 @@ mod tests {
 
     /// Only the categories within the windows are merged, into the dictionary
     /// of the first slice.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn consolidate_merges_differing_dictionaries() {
         let first = Table::new("t", Some(vec![fa_cat32!("side", "a", "b", "c")]));

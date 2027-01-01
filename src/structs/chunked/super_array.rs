@@ -71,7 +71,6 @@ use crate::ArrayV;
 use crate::SuperArrayV;
 use crate::enums::{error::MinarrowError, shape_dim::ShapeDim};
 use crate::ffi::arrow_dtype::ArrowType;
-#[cfg(feature = "shared_dict")]
 use crate::structs::dictionary::CategoryManagerT;
 #[cfg(feature = "size")]
 use crate::traits::byte_size::ByteSize;
@@ -191,13 +190,11 @@ impl SuperArray {
                 );
             }
         }
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = Self {
             chunks: chunks.into(),
             field: None,
             null_counts: None,
         };
-        #[cfg(feature = "shared_dict")]
         CategoryManagerT::merge_all(&mut sa.chunks);
         sa
     }
@@ -244,13 +241,11 @@ impl SuperArray {
             }
         }
 
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = Self {
             chunks: chunks.into(),
             field: Some(field),
             null_counts: None,
         };
-        #[cfg(feature = "shared_dict")]
         CategoryManagerT::merge_all(&mut sa.chunks);
         Ok(sa)
     }
@@ -283,13 +278,11 @@ impl SuperArray {
             }
         }
 
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = Self {
             chunks: chunks.into(),
             field: None,
             null_counts: Some(null_counts.into()),
         };
-        #[cfg(feature = "shared_dict")]
         CategoryManagerT::merge_all(&mut sa.chunks);
         sa
     }
@@ -359,13 +352,11 @@ impl SuperArray {
         let null_counts = chunks.iter().map(|fa| fa.null_count).collect();
         let arrays: Vec<Array> = chunks.into_iter().map(|fa| fa.array).collect();
 
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = Self {
             chunks: arrays.into(),
             field: Some(field),
             null_counts: Some(null_counts),
         };
-        #[cfg(feature = "shared_dict")]
         CategoryManagerT::merge_all(&mut sa.chunks);
         Ok(sa)
     }
@@ -428,13 +419,11 @@ impl SuperArray {
         }
         let null_counts = slices.iter().map(|view| view.null_count()).collect();
 
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = Self {
             chunks: arrays.into(),
             field: Some(field),
             null_counts: Some(null_counts),
         };
-        #[cfg(feature = "shared_dict")]
         CategoryManagerT::merge_all(&mut sa.chunks);
         Ok(sa)
     }
@@ -598,9 +587,7 @@ impl SuperArray {
         if let Some(ref mut nc) = self.null_counts {
             nc.push(chunk.null_count());
         }
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut chunk = chunk;
-        #[cfg(feature = "shared_dict")]
         CategoryManagerT::merge_into(&self.chunks, &mut chunk);
         self.chunks.push(chunk);
     }
@@ -631,9 +618,7 @@ impl SuperArray {
                 );
             }
         }
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut chunk = chunk;
-        #[cfg(feature = "shared_dict")]
         CategoryManagerT::merge_into(&self.chunks, &mut chunk);
         self.chunks.push(chunk);
         self.null_counts.get_or_insert_default().push(null_count);
@@ -708,9 +693,7 @@ impl SuperArray {
             self.field = Some(chunk.field.clone());
         }
 
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut array = chunk.array;
-        #[cfg(feature = "shared_dict")]
         CategoryManagerT::merge_into(&self.chunks, &mut array);
         self.chunks.push(array);
         self.null_counts.get_or_insert_default().push(chunk.null_count);
@@ -742,7 +725,6 @@ impl SuperArray {
         index: usize,
         other: impl Into<SuperArray>,
     ) -> Result<(), MinarrowError> {
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut other = other.into();
         let total_len = self.len();
 
@@ -781,7 +763,6 @@ impl SuperArray {
             self.chunks = other.chunks;
             self.field = other.field;
             self.null_counts = other.null_counts;
-            #[cfg(feature = "shared_dict")]
             CategoryManagerT::merge_all(&mut self.chunks);
             return Ok(());
         }
@@ -818,7 +799,6 @@ impl SuperArray {
         });
 
         // Move the inserted chunks onto the existing dictionary
-        #[cfg(feature = "shared_dict")]
         for chunk in other.chunks.iter_mut() {
             CategoryManagerT::merge_into(&self.chunks, chunk);
         }
@@ -1150,7 +1130,7 @@ impl SuperArray {
     /// - Chunks that already match the target pass through without penalty.
     /// - The conversion per chunk delegates to `Array::check_unify_batch_dtype`.
     /// - Categorical dictionaries are merged across the resolved chunks
-    ///   via `CategoryManagerT::merge_all` when the `shared_dict` feature is on.
+    ///   via `CategoryManagerT::merge_all`.
     #[cfg(all(feature = "allow_mixed_array_batches", feature = "views"))]
     pub fn resolve_batches(self) -> SuperArray {
         if self.chunks.is_empty() {
@@ -1179,13 +1159,11 @@ impl SuperArray {
             .map(|chunk| Array::check_unify_batch_dtype(chunk, &dtype))
             .collect();
 
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = SuperArray {
             chunks: chunks.into(),
             field,
             null_counts: None,
         };
-        #[cfg(feature = "shared_dict")]
         CategoryManagerT::merge_all(&mut sa.chunks);
         sa
     }
@@ -1197,7 +1175,6 @@ impl SuperArray {
     /// whose dictionaries point at the same `Arc<Dictionary>` (check
     /// via `Dictionary::shares_with`) are in the same sharing group.
     /// New values arrive through `push(chunk)`, not through this handle.
-    #[cfg(feature = "shared_dict")]
     #[inline]
     pub fn category_manager(&self) -> Option<CategoryManagerT> {
         let first = self.chunks.iter().find(|chunk| chunk.is_categorical_array())?;
@@ -1307,7 +1284,6 @@ impl Consolidate for SuperArray {
     ///
     /// A zero-chunk SuperArray consolidates to a zero-row Array of the
     /// declared field's dtype, or `Array::Null` when no field is set.
-    #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
     fn consolidate(mut self) -> Array {
         if self.chunks.is_empty() {
             return match self.field.as_ref() {
@@ -1317,7 +1293,6 @@ impl Consolidate for SuperArray {
         }
         // Merge the dictionaries first, as chunks that were added through the `chunks`
         // field can have different ones.
-        #[cfg(feature = "shared_dict")]
         CategoryManagerT::merge_all(&mut self.chunks);
         #[cfg(feature = "arena")]
         {
@@ -1419,7 +1394,6 @@ impl Concatenate for SuperArray {
             _ => None,
         };
 
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = SuperArray {
             chunks: result_chunks,
             field: match mismatch {
@@ -1428,7 +1402,6 @@ impl Concatenate for SuperArray {
             },
             null_counts,
         };
-        #[cfg(feature = "shared_dict")]
         CategoryManagerT::merge_all(&mut sa.chunks);
         Ok(sa)
     }
@@ -2102,7 +2075,6 @@ mod tests {
 
     // Tests that inserted chunks return the right strings and share the dictionary,
     // wherever they are inserted.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn test_insert_rows_moves_chunks_onto_the_shared_dictionary() {
         use crate::arr_cat32_opt;
@@ -2138,7 +2110,6 @@ mod tests {
     }
 
     // Tests that an empty array shares the dictionary of its first insert with later chunks.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn test_insert_rows_into_an_empty_array_shares_later_chunks() {
         use crate::arr_cat32_opt;
@@ -2159,7 +2130,6 @@ mod tests {
     }
 
     // Tests that an insert does not change the dictionary or codes of existing chunks.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn test_insert_rows_keeps_the_dictionary_and_codes_of_existing_chunks() {
         use crate::arr_cat32;
@@ -2187,7 +2157,6 @@ mod tests {
     }
 
     // Tests that chunks already sharing the dictionary are not copied on insert.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn test_insert_rows_keeps_a_chunk_on_the_shared_dictionary_uncopied() {
         use crate::arr_cat32;
@@ -2200,7 +2169,6 @@ mod tests {
     }
 
     // Tests that rejected inserts do not change the dictionary.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn test_insert_rows_error_leaves_the_dictionary_unchanged() {
         use crate::arr_cat32;
@@ -2324,9 +2292,6 @@ mod tests {
     /// (Arc-shared), so a `shares_with` check is true across them, and
     /// growth observed at any one chunk is immediately visible at all
     /// others (single atomic store).
-    #[cfg(all(
-        feature = "shared_dict"
-    ))]
     #[test]
     fn test_shared_dict_add_across_pushes() {
         use crate::TextArray;
@@ -2377,7 +2342,6 @@ mod tests {
     }
 
     // Consolidating merges the dictionaries of chunks that were added by hand.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn consolidate_joins_chunks_with_other_dictionaries() {
         use crate::arr_cat32;
@@ -2392,7 +2356,6 @@ mod tests {
     }
 
     // The dictionary of the current first chunk is used for incoming chunks.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn test_category_manager_follows_the_first_chunk() {
         use crate::{arr_cat32, arr_i32};

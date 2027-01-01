@@ -52,7 +52,6 @@ use std::sync::Arc;
 use ::vec64::CVec;
 use crate::enums::{error::MinarrowError, shape_dim::ShapeDim};
 use crate::structs::chunked::super_array::RechunkStrategy;
-#[cfg(feature = "shared_dict")]
 use crate::structs::dictionary::CategoryManagerT;
 use crate::structs::field::Field;
 use crate::structs::field_array::FieldArray;
@@ -166,14 +165,13 @@ impl SuperTable {
         }
 
         st.batches = batches.into();
-        #[cfg(feature = "shared_dict")]
         st.merge_dictionaries();
         st
     }
 
     /// Append a new Table batch. Panics on schema mismatch.
     ///
-    /// When the `shared_dict` feature is on, each categorical column joins
+    /// Each categorical column joins
     /// the dictionary of the first batch. Subsequent batches merge their
     /// values into that dictionary and rebind their own to the resulting
     /// shared snapshot.
@@ -192,9 +190,7 @@ impl SuperTable {
             );
         }
 
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut batch = batch;
-        #[cfg(feature = "shared_dict")]
         if let Some(first) = self.batches.first() {
             Self::add_dict_categories(first, &mut batch);
         }
@@ -211,7 +207,6 @@ impl SuperTable {
     /// whose dictionaries point at the same `Arc<Dictionary>` (check
     /// via `Dictionary::shares_with`) are in the same sharing group.
     /// New values arrive through `push(batch)`, not through this handle.
-    #[cfg(feature = "shared_dict")]
     #[inline]
     pub fn category_manager(&self, col_idx: usize) -> Option<CategoryManagerT> {
         let column = self.batches.first()?.cols.get(col_idx)?;
@@ -220,7 +215,6 @@ impl SuperTable {
 
     /// Merge the dictionaries of every batch into those of the first batch, by the
     /// same logic as `push`.
-    #[cfg(feature = "shared_dict")]
     fn merge_dictionaries(&mut self) {
         if let Some((first, rest)) = self.batches.split_first_mut() {
             for batch in rest {
@@ -232,7 +226,6 @@ impl SuperTable {
     /// Join each categorical column in the incoming batch to the dictionary of
     /// the first batch: merge codes, remap if shifted, and rebind the incoming
     /// dictionary to the shared snapshot.
-    #[cfg(feature = "shared_dict")]
     fn add_dict_categories(first: &Table, incoming: &mut Arc<Table>) {
         for col_idx in 0..incoming.cols.len() {
             let array = &incoming.cols[col_idx].array;
@@ -277,7 +270,6 @@ impl SuperTable {
         index: usize,
         other: impl Into<SuperTable>,
     ) -> Result<(), MinarrowError> {
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut other = other.into();
 
         // Validate index
@@ -350,7 +342,6 @@ impl SuperTable {
             self.batches = other.batches;
             self.schema = other.schema;
             self.n_rows = other.n_rows;
-            #[cfg(feature = "shared_dict")]
             self.merge_dictionaries();
             return Ok(());
         }
@@ -383,7 +374,6 @@ impl SuperTable {
         }
 
         // Move the inserted batches onto the existing dictionaries
-        #[cfg(feature = "shared_dict")]
         for batch in &mut other.batches {
             Self::add_dict_categories(&self.batches[0], batch);
         }
@@ -535,7 +525,6 @@ impl SuperTable {
             st.n_rows += table.n_rows;
             st.batches.push(Arc::new(table));
         }
-        #[cfg(feature = "shared_dict")]
         st.merge_dictionaries();
         st
     }
@@ -809,7 +798,6 @@ impl Consolidate for SuperTable {
     /// # Panics
     /// A zero-batch SuperTable consolidates to a zero-row Table carrying
     /// the declared schema; an empty schema yields a column-less Table.
-    #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
     fn consolidate(mut self) -> Table {
         if self.batches.is_empty() {
             let cols: Vec<FieldArray> = self
@@ -826,7 +814,6 @@ impl Consolidate for SuperTable {
         }
         // Merge the dictionaries first, as batches that were added through the `batches`
         // field can have different ones.
-        #[cfg(feature = "shared_dict")]
         self.merge_dictionaries();
         #[cfg(feature = "arena")]
         {
@@ -983,7 +970,6 @@ impl Concatenate for SuperTable {
             name: Default::default(),
         };
         st.set_name(format!("{}+{}", self.name, other.name));
-        #[cfg(feature = "shared_dict")]
         st.merge_dictionaries();
         Ok(st)
     }
@@ -1615,14 +1601,12 @@ mod tests {
                 Err(MinarrowError::IndexError(error.to_string()))
             );
             assert_eq!(st, before);
-            #[cfg(feature = "shared_dict")]
             assert_eq!(st.category_manager(0).unwrap().len(), 3);
         }
     }
 
     // Tests that inserted batches return the right strings and share the dictionary,
     // wherever they are inserted.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn test_insert_rows_moves_batches_onto_the_shared_dictionary() {
         use crate::{fa_cat32_opt, tbl};
@@ -1660,7 +1644,6 @@ mod tests {
     }
 
     // Tests that an empty table shares the dictionary of its first insert with later batches.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn test_insert_rows_into_an_empty_table_shares_later_batches() {
         use crate::{fa_cat32_opt, tbl};
@@ -1683,7 +1666,6 @@ mod tests {
     }
 
     // Tests that an insert does not change the dictionary or codes of existing batches.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn test_insert_rows_keeps_the_dictionary_and_codes_of_existing_batches() {
         use crate::tbl;
@@ -1711,7 +1693,6 @@ mod tests {
     }
 
     // Tests that batches already sharing the dictionary are not copied on insert.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn test_insert_rows_keeps_a_batch_on_the_shared_dictionary_uncopied() {
         use crate::tbl;
@@ -1725,7 +1706,6 @@ mod tests {
     }
 
     // Tests that rejected inserts do not change the dictionary.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn test_insert_rows_error_leaves_the_dictionary_unchanged() {
         use crate::tbl;
@@ -2261,7 +2241,6 @@ mod tests {
 
     // Batches with categorical columns that already share the column managers'
     // dictionaries are pushed without a copy.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn test_push_keeps_a_batch_on_the_shared_dictionary_uncopied() {
         let mut st = SuperTable::new("t");
@@ -2294,7 +2273,6 @@ mod tests {
     }
 
     // Consolidating merges the dictionaries of batches that were added by hand.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn consolidate_joins_batches_with_other_dictionaries() {
         let mut st = SuperTable::new("t");
@@ -2310,7 +2288,6 @@ mod tests {
     }
 
     // The dictionaries of the current first batch are used for incoming batches.
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn test_category_manager_follows_the_first_batch() {
         let joined = |st: &SuperTable| -> Vec<bool> {

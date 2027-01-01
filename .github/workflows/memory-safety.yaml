@@ -48,7 +48,6 @@ jobs:
       # - `memfd` and `vmap64` map memory through the operating system.
       # - `cast_arrow`, `cast_polars` and `c_ffi_tests` call other crates or C.
       # - `parallel_proc` keeps Rayon threads running when the tests end.
-      # - `shared_dict` exceeds the time and memory of a runner.
       FEATURES: >-
         log,default_categorical_8,extended_categorical,extended_numeric_types,decimal,cube,scalar_type,chunked,allow_mixed_array_batches,large_string,views,matrix,ndarray,dlpack,xarray,datetime,simd,datetime_ops,time_zones,str_arithmetic,fast_hash,hash,size,arena,table_metadata,select,regex
     steps:

@@ -814,19 +814,10 @@ macro_rules! cat_to_cat_narrow {
                     });
                 }
                 let values: Vec<String> = src.unique_values().to_vec();
-                #[cfg(feature = "shared_dict")]
                 let dictionary = Arc::new($crate::Dictionary::<$dst>::default());
-                #[cfg(feature = "shared_dict")]
                 for value in &values {
                     dictionary.add_cat(value)?;
                 }
-                #[cfg(not(feature = "shared_dict"))]
-                let array = CategoricalArray::from_parts(
-                    data,
-                    $crate::Vec64::from(values),
-                    src.null_mask.clone(),
-                );
-                #[cfg(feature = "shared_dict")]
                 let array = CategoricalArray {
                     data: data.into(),
                     dictionary,
@@ -2070,7 +2061,7 @@ mod tests {
         assert_eq!(CategoricalArray::<u8>::try_from(&src).unwrap_err(), overflow);
     }
 
-    #[cfg(all(feature = "default_categorical_8", feature = "shared_dict"))]
+    #[cfg(feature = "default_categorical_8")]
     #[test]
     fn categorical_narrowing_rejects_a_dictionary_larger_than_the_target_width() {
         let labels: Vec<String> = (0..257).map(|i| i.to_string()).collect();

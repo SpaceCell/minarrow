@@ -79,6 +79,7 @@ While some of these improvements introduce breaking changes, making them at this
 - `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` now accept multiple input collection types, consistent with the other array macros.
 - Removed `Duration32` to align with the Arrow specification. `Duration64` now supports all duration time units.
 - Removed the `fast_dict` feature, along with the `hashbrown` and `parking_lot` dependencies, as the new custom native dictionary is faster when `shared_dict` is on.
+- Removed the `shared_dict` feature, as shared dictionaries are now the default for all categorical arrays. The `unique_values` field is superseded by `dictionary`, with existing read access preserved through `unique_values()`. Dictionaries reserve address space for 1,048,576 unique values by default, which can be configured through `Dictionary::with_capacity`.
 - Replaced `MemfdBuffer::reopen` with `MemfdBuffer::open`, which is read-only, and `MemfdBuffer::open_mut`, which is writable. `MemfdBuffer::new` now requires a `writable` argument, which specifies whether other processes can write to the buffer. `open_mut` returns an error if they cannot. `Buffer::from_memfd` and `Buffer::from_memfd_remote` now accept numeric types only, through the `Numeric` trait.
 
 #### C ABI and type changes
@@ -93,7 +94,7 @@ While some of these improvements introduce breaking changes, making them at this
 - Named constructors now accept `&str` directly. For example, use `SuperTable::new("trades")` rather than `SuperTable::new("trades".into())`.
 - Migrated categorical dictionary storage to C ABI-compatible strings, preserving existing read access through `CategoricalArray::unique_values()` and `Dictionary::values()` as `&str`, and owned conversion through `to_vec()` as `Vec<String>`.
 - Mutable iteration through `CategoricalArray::values_iter_mut` and `Dictionary::try_values_iter_mut` continues to expose `String` values, and now requires a mutable binding, for example `for mut value in array.values_iter_mut()`.
-- With `shared_dict`, `CategoricalArray::dictionary` is now an `Arc<Dictionary<T>>`, and `Dictionary` no longer implements `Clone`. Share it with `Arc::clone`.
+- `CategoricalArray::dictionary` is now an `Arc<Dictionary<T>>`, and `Dictionary` no longer implements `Clone`. Share it with `Arc::clone`.
 - Migrated `Cube` to a C ABI-compatible layout, with dedicated accessors for its name (`name()`, `set_name()`) and third-dimension index (`third_dim_index()`, `set_third_dim_index()`). The index accessor returns `Vec<&str>`.
 - Consolidated cube construction around `Cube::new` and `Cube::try_new`, which now accept tables rather than columns, superseding `Cube::from_tables`. Column-based construction remains supported via `Cube::new(name, vec![Table::new(name, Some(cols))], None)`. External index columns can be configured through `set_third_dim_index()`. Unnamed cubes receive a sequentially generated name.
 - Tables that are renamed or reordered by hand now resolve to the correct position.

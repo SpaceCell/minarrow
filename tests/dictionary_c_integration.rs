@@ -15,13 +15,11 @@
 //! End-to-end tests for reading the dictionary of a Rust `CategoricalArray` from C
 //! Run with:
 //!     cargo test --test dictionary_c_integration --features c_ffi_tests
-//!     cargo test --test dictionary_c_integration --features c_ffi_tests,shared_dict
 #[cfg(all(feature = "c_ffi_tests", test))]
 mod dictionary_c_integration {
     use std::ffi::c_void;
     use std::ptr;
     use std::slice::from_raw_parts;
-    #[cfg(feature = "shared_dict")]
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
 
@@ -35,12 +33,8 @@ mod dictionary_c_integration {
 
     #[link(name = "cinspect_dictionary", kind = "static")]
     unsafe extern "C" {
-        #[cfg_attr(feature = "shared_dict", link_name = "c_shared_dictionary_len")]
-        #[cfg_attr(not(feature = "shared_dict"), link_name = "c_owned_dictionary_len")]
         fn c_dictionary_len(array: *const c_void) -> usize;
 
-        #[cfg_attr(feature = "shared_dict", link_name = "c_shared_dictionary_get")]
-        #[cfg_attr(not(feature = "shared_dict"), link_name = "c_owned_dictionary_get")]
         fn c_dictionary_get(array: *const c_void, code: usize) -> Text;
 
         fn c_categorical_code(array: *const c_void, row: usize) -> u32;
@@ -105,7 +99,6 @@ mod dictionary_c_integration {
         });
     }
 
-    #[cfg(feature = "shared_dict")]
     #[test]
     fn c_reads_while_rust_adds() {
         let array = CategoricalArray::<u32>::default();

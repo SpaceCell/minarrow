@@ -1614,11 +1614,8 @@ impl Array {
             ($dst:expr, $src:expr) => {{
                 let dst = Arc::make_mut($dst);
                 let src_data = &$src.data.as_slice()[offset..offset + window_len];
-                #[cfg(feature = "shared_dict")]
                 let codes_valid = dst.dictionary.shares_with(&$src.dictionary)
                     || $src.dictionary.is_prefix_of(&dst.dictionary);
-                #[cfg(not(feature = "shared_dict"))]
-                let codes_valid = dst.unique_values.starts_with(&$src.unique_values);
                 if codes_valid {
                     let data = dst.data.as_mut_slice();
                     for (&d, &s) in dst_idx.iter().zip(src_idx) {

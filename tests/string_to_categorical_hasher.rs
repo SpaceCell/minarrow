@@ -25,7 +25,6 @@
 //! cargo test --test string_to_categorical_hasher
 //! cargo test --test string_to_categorical_hasher --features default_categorical_8
 //! cargo test --test string_to_categorical_hasher --features extended_categorical
-//! cargo test --test string_to_categorical_hasher --features extended_categorical,shared_dict
 //! ```
 
 use std::any::Any;
