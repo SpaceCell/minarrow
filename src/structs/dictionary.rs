@@ -18,7 +18,7 @@
 //!
 //! Available with the `shared_dict` feature. Without this feature,
 //! `CategoricalArray<T>` stores unique values directly in
-//! `unique_values: Vec64<String>`.
+//! `unique_values: Vec64<Utf8>`.
 //!
 //! ## Structure
 //!
@@ -27,78 +27,61 @@
 //!
 //! The inner dictionary contains:
 //!
-//! - `values: AppendOnlyVec<String>` stores values by code in a fixed,
+//! - `values: AppendOnlyVec<Utf8>` stores values by code in a fixed,
 //!   contiguous allocation. It never reallocates, so entries retain their
 //!   addresses for the dictionary's lifetime. Readers access published
 //!   entries without locking. Writers reserve slots concurrently and
 //!   publish them in order, keeping the readable entries contiguous.
 //!
 //! - `index: ShardedIndex<T>` maps strings to codes. It contains 64
-//!   `Mutex<HashMap<_, _>>` shards. A string's hash determines which shard
+//!   hash tables with a mutex for each. A string's hash determines which shard
 //!   to use, allowing different shards to be accessed independently.
+//!
+//! - `index_state` and `rebuild_lock` are used to rebuild the index after
+//!   the values were borrowed for editing.
+//!
+//! The layout is C-ABI compatible.
 //!
 //! ## Adding a value
 //!
-//! 1. Hash the string using the shared `ahash::RandomState` with
-//!    `fast_dict`, or `DefaultHasher` otherwise.
+//! 1. Hash the string using the seeds shared by every shard.
 //! 2. Select a shard using the low bits of the hash and lock its mutex.
-//! 3. Look up the string in the shard's `HashMap<String, T>`.
-//!    With `fast_dict`, `raw_entry_mut().from_hash(...)` uses the
-//!    precomputed hash. Otherwise, lookup uses `HashMap::get`.
+//! 3. Look up the string in the shard's hash table. The table stores the
+//!    codes, and strings are compared through `values`.
 //! 4. If the string exists, return its code.
 //! 5. Otherwise, reserve a slot and append the string to `values`.
 //!    Slot reservation uses a compare-and-swap loop that enforces the
 //!    configured capacity, including when writers append concurrently.
-//! 6. Publish the value, add its string-to-code mapping to the shard,
+//! 6. Publish the value, add its code to the shard,
 //!    release the mutex and return the code.
 //!
 //! ## Permanent mappings
 //!
 //! After a string is assigned a code, the mapping remains unchanged.
-//! Entries are never reordered, replaced or removed.
+//! Entries are never reordered, replaced or removed, unless the values are edited
+//! through `try_values_iter_mut`, which requires the only handle to the dictionary.
 
-#[cfg(not(feature = "fast_dict"))]
-use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::fmt;
-#[cfg(not(feature = "fast_dict"))]
-use std::hash::{Hash, Hasher};
+use std::mem::offset_of;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 
 use ::vec64::Vec64;
 
+use self::append_only_vec::AppendOnlyVec;
+use self::mutex::UNLOCKED;
+use self::sharded_index::ShardedIndex;
+use crate::structs::utf8::{Utf8, Utf8s};
 use crate::traits::type_unions::Integer;
-use ::vec64::AppendOnlyVec;
 
-// Shard mutex. `fast_dict` swaps to `parking_lot::Mutex` for a
-// faster uncontended fast path (~5 ns vs std's ~15 ns).
-#[cfg(feature = "fast_dict")]
-type ShardMutex<T> = parking_lot::Mutex<T>;
-#[cfg(not(feature = "fast_dict"))]
-type ShardMutex<T> = std::sync::Mutex<T>;
-
-// Inner per-shard hashmap. Stores `(String, T)` per entry. Both
-// configurations share this shape: the duplicate string in the
-// hashmap key keeps the eq check on the hot probe path to one
-// contiguous cache-line load, which matters at large dictionary
-// cardinality where the `AppendOnlyVec` storage spills past L3.
-//
-// `fast_dict` uses `hashbrown::HashMap` so the `add_cat` / `lookup`
-// paths can call `raw_entry_mut().from_hash(...)` with the
-// precomputed `ahash` hash and skip the inner map's hashing pass.
-// Plain `shared_dict` falls back to `std::HashMap` (or `ahash::AHashMap`
-// under `fast_hash`), which re-hashes the input string on lookup.
-#[cfg(feature = "fast_dict")]
-type IndexMap<T> = hashbrown::HashMap<String, T, ahash::RandomState>;
-#[cfg(all(not(feature = "fast_dict"), feature = "fast_hash"))]
-type IndexMap<T> = ahash::AHashMap<String, T>;
-#[cfg(all(not(feature = "fast_dict"), not(feature = "fast_hash")))]
-type IndexMap<T> = std::collections::HashMap<String, T>;
-
-/// Number of shards in the reverse string-to-code index. 64 means
-/// distinct novel strings spread cheaply across the index without
-/// serialising on a single mutex.
-const N_INDEX_SHARDS: usize = 64;
+mod append_only_vec;
+mod futex;
+mod hash;
+mod mutex;
+mod sharded_index;
+mod slots;
 
 /// Errors arising from mutating a `Dictionary<T>`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,80 +105,48 @@ impl fmt::Display for DictionaryError {
 
 impl std::error::Error for DictionaryError {}
 
-/// Sharded reverse index. Each shard holds its slice of strings under a
-/// `Mutex`, selected via the low bits of a `BuildHasher` hash so
-/// contention is spread across shards rather than serialising on a
-/// single mutex.
-///
-/// Under `fast_dict` the shard-selection hasher is an
-/// `ahash::RandomState` shared across every shard's inner `HashMap`,
-/// so the hash bits used for shard selection are bit-identical to the
-/// hash bits the map would compute internally - letting `add_cat` /
-/// `lookup` reach the inner via `raw_entry_mut().from_hash(...)` with
-/// one hash pass instead of two.
-struct ShardedIndex<T: Integer> {
-    #[cfg(feature = "fast_dict")]
-    hasher: ahash::RandomState,
-    shards: Box<[ShardMutex<IndexMap<T>>; N_INDEX_SHARDS]>,
-}
-
-impl<T: Integer> Default for ShardedIndex<T> {
-    fn default() -> Self {
-        #[cfg(feature = "fast_dict")]
-        {
-            // One `ahash::RandomState` per dictionary. It seeds both
-            // the outer shard-selection hash and every shard's inner
-            // HashMap, so the precomputed hash we pass to
-            // `raw_entry_mut().from_hash(...)` matches the bits the
-            // inner map would have computed on its own. The inner
-            // map's HashMap<String, T> rebuckets on resize via
-            // `hash(&String)` against this same seed - bit-identical
-            // to the external hash, so entries stay findable.
-            let hasher = ahash::RandomState::new();
-            let shards: [ShardMutex<IndexMap<T>>; N_INDEX_SHARDS] =
-                std::array::from_fn(|_| ShardMutex::new(IndexMap::with_hasher(hasher.clone())));
-            Self {
-                hasher,
-                shards: Box::new(shards),
-            }
-        }
-        #[cfg(not(feature = "fast_dict"))]
-        {
-            let shards: [ShardMutex<IndexMap<T>>; N_INDEX_SHARDS] =
-                std::array::from_fn(|_| ShardMutex::new(IndexMap::default()));
-            Self {
-                shards: Box::new(shards),
-            }
-        }
-    }
-}
-
-impl<T: Integer> ShardedIndex<T> {
-    /// Shard index for `s`. Used by the paths that don't have the
-    /// `fast_dict` feature; with `fast_dict`, `add_cat` and `lookup`
-    /// compute the hash inline so the same `u64` serves both shard
-    /// selection and the `raw_entry_mut().from_hash(...)` probe.
-    #[cfg(not(feature = "fast_dict"))]
-    #[inline]
-    #[allow(clippy::unused_self)]
-    fn shard_for(&self, s: &str) -> usize {
-        let mut h = DefaultHasher::new();
-        s.hash(&mut h);
-        (h.finish() as usize) % N_INDEX_SHARDS
-    }
-}
+/// The values were never borrowed for editing, and the index is complete.
+const NEVER_EDITED: u32 = 0;
+/// The values were borrowed for editing, which emptied the index.
+const NEEDS_REBUILD: u32 = 1;
+/// The index is complete again. This stays set until the next edit.
+const REBUILT: u32 = 2;
 
 /// Backing storage for a `Dictionary<T>`. Held behind the dictionary's
 /// `Arc`. Reads of the value array via `values()` are lock-free;
 /// `add_cat` briefly takes a per-shard mutex for the check-and-insert
 /// step.
+#[repr(C)]
 pub struct DictionaryInner<T: Integer> {
     /// Code-indexed string array. Lock-free reads; lock-free multi-writer
     /// `push_bounded` under the categorical's width cap.
-    pub values: AppendOnlyVec<String>,
+    values: AppendOnlyVec<Utf8>,
     /// Reverse lookup, sharded.
     index: ShardedIndex<T>,
+    /// `NEVER_EDITED`, `NEEDS_REBUILD` or `REBUILT`.
+    index_state: AtomicU32,
+    /// Lock for rebuilding `index`. See `mutex.rs`.
+    rebuild_lock: AtomicU32,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    let index = size_of::<AppendOnlyVec<Utf8>>();
+    let index_state = index + size_of::<ShardedIndex<u32>>();
+    assert!(align_of::<DictionaryInner<u32>>() == 64);
+    assert!(size_of::<DictionaryInner<u32>>() == index_state + 64);
+    assert!(offset_of!(DictionaryInner<u32>, values) == 0);
+    assert!(offset_of!(DictionaryInner<u32>, index) == index);
+    assert!(offset_of!(DictionaryInner<u32>, index_state) == index_state);
+    assert!(offset_of!(DictionaryInner<u32>, rebuild_lock) == index_state + 4);
+};
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    assert!(size_of::<DictionaryInner<u32>>() == 1280);
+    assert!(offset_of!(DictionaryInner<u32>, index) == 640);
+    assert!(offset_of!(DictionaryInner<u32>, index_state) == 1216);
+    assert!(offset_of!(DictionaryInner<u32>, rebuild_lock) == 1220);
+};
 
 impl<T: Integer> Default for DictionaryInner<T> {
     fn default() -> Self {
@@ -211,7 +162,46 @@ impl<T: Integer> DictionaryInner<T> {
         Self {
             values: AppendOnlyVec::with_capacity(cap),
             index: ShardedIndex::default(),
+            index_state: AtomicU32::new(NEVER_EDITED),
+            rebuild_lock: AtomicU32::new(UNLOCKED),
         }
+    }
+
+    /// Adds the code of a published value to the index, unless an equal value is
+    /// there already. Lookups of repeated values therefore return the first code.
+    fn index_code(&self, value: &str, code: T) {
+        let shard = self.index.lock(self.index.hash_one(value));
+        if shard.find(|code| self.values[Integer::to_usize(code)] == value).is_none() {
+            shard.insert(code);
+        }
+    }
+
+    /// Completes the index, if the values were borrowed for editing since it was
+    /// last complete.
+    #[inline]
+    fn restore_index(&self) {
+        // `Acquire` pairs with the store in `rebuild_index`, which follows the last
+        // entry.
+        if self.index_state.load(Acquire) == NEEDS_REBUILD {
+            self.rebuild_index();
+        }
+    }
+
+    /// Adds the code of every value to the index. Other threads that need the
+    /// index wait until it is complete.
+    #[cold]
+    fn rebuild_index(&self) {
+        let _lock = mutex::lock(&self.rebuild_lock);
+        // Another thread may have rebuilt the index before this one acquired the lock.
+        if self.index_state.load(Relaxed) != NEEDS_REBUILD {
+            return;
+        }
+        // No values are added in the meantime, because `add_cat` waits for the
+        // index first.
+        for (i, s) in self.values.iter() {
+            self.index_code(s, T::from_usize(i));
+        }
+        self.index_state.store(REBUILT, Release);
     }
 }
 
@@ -220,10 +210,17 @@ impl<T: Integer> DictionaryInner<T> {
 /// inner; both clones observe the same updates immediately. `add_cat`
 /// takes `&self` and is concurrent-safe across many writers without
 /// global serialisation.
+#[repr(transparent)]
 #[derive(Clone)]
 pub struct Dictionary<T: Integer> {
     inner: Arc<DictionaryInner<T>>,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    assert!(size_of::<Dictionary<u32>>() == size_of::<usize>());
+    assert!(offset_of!(Dictionary<u32>, inner) == 0);
+};
 
 impl<T: Integer> Default for Dictionary<T> {
     fn default() -> Self {
@@ -275,72 +272,36 @@ impl<T: Integer> Dictionary<T> {
         let d = Self::default();
         let cap = d.inner.values.capacity();
         for s in values {
-            #[cfg(feature = "fast_dict")]
-            {
-                use hashbrown::hash_map::RawEntryMut;
-                let values_ref = &d.inner.values;
-                let hash = d.inner.index.hasher.hash_one(&s);
-                let shard_idx = (hash as usize) & (N_INDEX_SHARDS - 1);
-                let shard = &d.inner.index.shards[shard_idx];
-                let mut g = shard.lock();
-                match g
-                    .raw_entry_mut()
-                    .from_hash(hash, |k: &String| k.as_str() == s.as_str())
-                {
-                    RawEntryMut::Occupied(_) => continue,
-                    RawEntryMut::Vacant(vac) => {
-                        assert!(
-                            values_ref.count() < cap,
-                            "Dictionary input has more unique values than the capacity of {} ({})",
-                            std::any::type_name::<T>(),
-                            cap
-                        );
-                        // SAFETY: assert above guarantees `reserved < cap`
-                        // and we hold the shard mutex, so push is the
-                        // sole pending writer on this slot.
-                        let idx = unsafe { values_ref.push(s.clone()).unwrap_unchecked() };
-                        vac.insert_hashed_nocheck(hash, s, T::from_usize(idx));
-                    }
-                }
+            let shard = d.inner.index.lock(d.inner.index.hash_one(&s));
+            if shard.find(|code| d.inner.values[Integer::to_usize(code)] == s).is_some() {
+                continue;
             }
-            #[cfg(not(feature = "fast_dict"))]
-            {
-                let shard = &d.inner.index.shards[d.inner.index.shard_for(&s)];
-                // Suppress poison and clear the flag so later lock calls
-                // take the Ok path. Each critical section is a single
-                // hashmap+vec op, atomic at the data-structure level, so
-                // a previous panic cannot leave observable inconsistency.
-                let mut g = shard.lock().unwrap_or_else(|p| {
-                    shard.clear_poison();
-                    p.into_inner()
-                });
-                if g.get(&s).is_some() {
-                    continue;
-                }
-                assert!(
-                    d.inner.values.count() < cap,
-                    "Dictionary input has more unique values than the capacity of {} ({})",
-                    std::any::type_name::<T>(),
-                    cap
-                );
-                // SAFETY: assert above guarantees `reserved < cap` and we
-                // hold the shard mutex, so push is the sole pending
-                // writer on this slot.
-                let idx = unsafe { d.inner.values.push(s.clone()).unwrap_unchecked() };
-                g.insert(s, T::from_usize(idx));
-            }
+            assert!(
+                d.inner.values.count() < cap,
+                "Dictionary input has more unique values than the capacity of {} ({})",
+                std::any::type_name::<T>(),
+                cap
+            );
+            // SAFETY: assert above guarantees `reserved < cap` and `d` is
+            // only accessible to this thread, so push is the sole pending
+            // writer on this slot.
+            let idx = unsafe { d.inner.values.push(s.into()).unwrap_unchecked() };
+            shard.insert(T::from_usize(idx));
         }
         d
     }
 
     /// Borrow the published prefix of the value array as a slice.
-    /// Lock-free; indexing returns `&String`, which derefs to `&str`
+    /// Lock-free; indexing returns a string, which derefs to `&str`
     /// for the lifetime of `&self`. Concurrent pushes may publish
     /// additional slots after this call returns; those are visible to
     /// subsequent invocations.
+    ///
+    /// Use `to_vec()` for a `Vec<String>`, such as for functions that expect
+    /// a `&[String]`.
     #[inline]
-    pub fn values(&self) -> &[String] {
-        self.inner.values.as_slice()
+    pub fn values(&self) -> &Utf8s {
+        Utf8s::from_slice(self.inner.values.as_slice())
     }
 
     /// Number of entries currently visible to readers.
@@ -357,36 +318,9 @@ impl<T: Integer> Dictionary<T> {
 
     /// Code for `s` if present at the moment of the call, otherwise `None`.
     pub fn lookup(&self, s: &str) -> Option<T> {
-        #[cfg(feature = "fast_dict")]
-        {
-            let hash = self.inner.index.hasher.hash_one(s);
-            let shard_idx = (hash as usize) & (N_INDEX_SHARDS - 1);
-            let shard = &self.inner.index.shards[shard_idx];
-            let g = shard.lock();
-            // Look up the entry using the precomputed hash to avoid rehashing.
-            // The equality callback compares the stored `String` directly
-            // against the input.
-            g.raw_entry()
-                .from_hash(hash, |k: &String| k.as_str() == s)
-                .map(|(_, v)| *v)
-        }
-        #[cfg(not(feature = "fast_dict"))]
-        {
-            let shard = &self.inner.index.shards[self.inner.index.shard_for(s)];
-            // Suppress poison and clear the flag so later lock calls
-            // take the Ok path. Each critical section operates on the
-            // HashMap and the AppendOnlyVec atomically with respect to
-            // the data structures, so a panic in a previous holder
-            // cannot leave the inner state observably inconsistent.
-            shard
-                .lock()
-                .unwrap_or_else(|p| {
-                    shard.clear_poison();
-                    p.into_inner()
-                })
-                .get(s)
-                .copied()
-        }
+        self.inner.restore_index();
+        let shard = self.inner.index.lock(self.inner.index.hash_one(s));
+        shard.find(|code| self.inner.values[Integer::to_usize(code)] == s)
     }
 
     /// Adds `value` to the dictionary atomically and returns its code.
@@ -395,59 +329,19 @@ impl<T: Integer> Dictionary<T> {
     /// exceed the capacity of `T`, leaving the dictionary unchanged and
     /// no slot reserved.
     pub fn add_cat(&self, value: &str) -> Result<T, DictionaryError> {
-        #[cfg(feature = "fast_dict")]
-        {
-            use hashbrown::hash_map::RawEntryMut;
-            let hash = self.inner.index.hasher.hash_one(value);
-            let shard_idx = (hash as usize) & (N_INDEX_SHARDS - 1);
-            let shard = &self.inner.index.shards[shard_idx];
-            let mut g = shard.lock();
-            // Probe with the precomputed hash so the inner map does
-            // not re-hash. The eq callback compares the stored `String`
-            // key directly against the input - one contiguous read on
-            // the hash-bucket entry.
-            match g
-                .raw_entry_mut()
-                .from_hash(hash, |k: &String| k.as_str() == value)
-            {
-                RawEntryMut::Occupied(e) => Ok(*e.get()),
-                RawEntryMut::Vacant(vac) => {
-                    // Allocate the owned string once and share between
-                    // the value-array push and the hashmap insert.
-                    let owned = value.to_owned();
-                    let idx = self
-                        .inner
-                        .values
-                        .push(owned.clone())
-                        .ok_or(DictionaryError::Overflow)?;
-                    let code = T::from_usize(idx);
-                    vac.insert_hashed_nocheck(hash, owned, code);
-                    Ok(code)
-                }
-            }
+        self.inner.restore_index();
+        let shard = self.inner.index.lock(self.inner.index.hash_one(value));
+        if let Some(code) = shard.find(|code| self.inner.values[Integer::to_usize(code)] == value) {
+            return Ok(code);
         }
-        #[cfg(not(feature = "fast_dict"))]
-        {
-            let shard = &self.inner.index.shards[self.inner.index.shard_for(value)];
-            let mut g = shard.lock().unwrap_or_else(|p| {
-                shard.clear_poison();
-                p.into_inner()
-            });
-            if let Some(&code) = g.get(value) {
-                return Ok(code);
-            }
-            // Without `fast_dict` the string is stored twice, in the
-            // value array and as the hashmap key - the price of the
-            // simpler stable-std design without `raw_entry`.
-            let idx = self
-                .inner
-                .values
-                .push(value.to_owned())
-                .ok_or(DictionaryError::Overflow)?;
-            let code = T::from_usize(idx);
-            g.insert(value.to_owned(), code);
-            Ok(code)
-        }
+        let idx = self
+            .inner
+            .values
+            .push(value.into())
+            .ok_or(DictionaryError::Overflow)?;
+        let code = T::from_usize(idx);
+        shard.insert(code);
+        Ok(code)
     }
 
     /// Absorb `cat` into this sharing group.
@@ -527,44 +421,17 @@ impl<T: Integer> Dictionary<T> {
     /// User-only; no internal call sites. Use when you want to keep the
     /// current entries but stop receiving updates from the group.
     pub fn detach_to_owned(&mut self) {
-        let fresh = Dictionary::<T>::default();
+        // The default capacity is too small for dictionaries that were created with a
+        // larger one.
+        let cap = self.inner.values.capacity().max(max_cap::<T>());
+        let fresh = DictionaryInner::<T>::with_capacity(cap);
         for (_, s) in self.inner.values.iter() {
-            #[cfg(feature = "fast_dict")]
-            {
-                use hashbrown::hash_map::RawEntryMut;
-                let values_ref = &fresh.inner.values;
-                let hash = fresh.inner.index.hasher.hash_one(s);
-                let shard_idx = (hash as usize) & (N_INDEX_SHARDS - 1);
-                let shard = &fresh.inner.index.shards[shard_idx];
-                let mut g = shard.lock();
-                // The source dictionary is deduplicated by construction,
-                // so every entry is novel against the fresh dict.
-                let vac = match g
-                    .raw_entry_mut()
-                    .from_hash(hash, |k: &String| k.as_str() == s.as_str())
-                {
-                    RawEntryMut::Vacant(v) => v,
-                    RawEntryMut::Occupied(_) => continue,
-                };
-                // SAFETY: fresh dict's cap matches the source dict's cap
-                // and source is dedup'd, so push always succeeds.
-                let idx = unsafe { values_ref.push(s.clone()).unwrap_unchecked() };
-                vac.insert_hashed_nocheck(hash, s.clone(), T::from_usize(idx));
-            }
-            #[cfg(not(feature = "fast_dict"))]
-            {
-                let shard = &fresh.inner.index.shards[fresh.inner.index.shard_for(s)];
-                let mut g = shard.lock().unwrap_or_else(|p| {
-                    shard.clear_poison();
-                    p.into_inner()
-                });
-                // SAFETY: fresh dict's cap matches the source dict's cap
-                // and source is dedup'd, so push always succeeds.
-                let idx = unsafe { fresh.inner.values.push(s.clone()).unwrap_unchecked() };
-                g.insert(s.clone(), T::from_usize(idx));
-            }
+            // SAFETY: fresh dict's cap is at least the source dict's cap, so push
+            // always succeeds.
+            let idx = unsafe { fresh.values.push(s.clone_utf8()).unwrap_unchecked() };
+            fresh.index_code(s, T::from_usize(idx));
         }
-        self.inner = fresh.inner;
+        self.inner = Arc::new(fresh);
     }
 
     /// Mutable iteration over the dictionary's values when this handle
@@ -577,8 +444,18 @@ impl<T: Integer> Dictionary<T> {
     /// assigned at that position decodes to; codes against the old value
     /// no longer mean what they previously meant. For adding new values,
     /// `add_cat` is the append-only path.
-    pub fn try_values_iter_mut(&mut self) -> Option<std::slice::IterMut<'_, String>> {
-        Arc::get_mut(&mut self.inner).map(|inner| inner.values.iter_mut())
+    ///
+    /// `lookup` and `add_cat` find the edited values. The next call to one of
+    /// them rebuilds the index.
+    ///
+    /// Use the methods of `&mut str` for edits that keep the length of the text. To
+    /// change the length, use `.into()` to assign a `&str` or `String`.
+    pub fn try_values_iter_mut(&mut self) -> Option<std::slice::IterMut<'_, Utf8>> {
+        Arc::get_mut(&mut self.inner).map(|inner| {
+            inner.index = ShardedIndex::default();
+            *inner.index_state.get_mut() = NEEDS_REBUILD;
+            inner.values.iter_mut()
+        })
     }
 }
 
@@ -1036,5 +913,90 @@ mod tests {
     #[should_panic(expected = "exceeds the 256 codes")]
     fn with_capacity_beyond_the_code_width_panics() {
         let _ = Dictionary::<u8>::with_capacity(257);
+    }
+    // Values are edited in place, and are then found by their new text only.
+    #[test]
+    fn edited_values_are_found() {
+        let mut d: Dictionary<u32> = Dictionary::from_iter(["a", "b", "c"]);
+        let first = d.values()[0].as_ptr();
+        for value in d.try_values_iter_mut().expect("the only handle") {
+            value.make_ascii_uppercase();
+        }
+        assert_eq!(d.values()[0].as_ptr(), first);
+        assert_eq!(d.values(), &["A", "B", "C"]);
+        assert_eq!(d.lookup("B"), Some(1));
+        assert_eq!(d.lookup("b"), None);
+        assert_eq!(d.add_cat("C"), Ok(2));
+        assert_eq!(d.add_cat("b"), Ok(3));
+
+        *d.try_values_iter_mut().unwrap().next().unwrap() = "a longer value".into();
+        assert_eq!(d.add_cat("a longer value"), Ok(0));
+        assert_eq!(d.add_cat("A"), Ok(4));
+        assert_eq!(d.values(), &["a longer value", "B", "C", "b", "A"]);
+
+        let shared = d.clone();
+        assert!(d.try_values_iter_mut().is_none());
+        assert_eq!(shared.lookup("C"), Some(2));
+    }
+
+    // Edits can leave equal values under several codes. The first one is found, and
+    // detaching keeps every code.
+    #[test]
+    fn repeated_values_return_their_first_code() {
+        let mut d: Dictionary<u32> = Dictionary::from_iter(["a", "b", "c"]);
+        for value in d.try_values_iter_mut().unwrap().skip(1) {
+            *value = "same".into();
+        }
+        assert_eq!(d.lookup("same"), Some(1));
+        d.detach_to_owned();
+        assert_eq!(d.values(), &["a", "same", "same"]);
+        assert_eq!(d.lookup("same"), Some(1));
+        assert_eq!(d.add_cat("new"), Ok(3));
+    }
+
+    // Threads compete to rebuild the index, and agree on every code.
+    #[test]
+    fn threads_agree_after_an_edit() {
+        use std::sync::Barrier;
+        use std::thread;
+
+        let (rounds, n) = if cfg!(miri) { (2, 20) } else { (200, 500) };
+        for _ in 0..rounds {
+            let mut d: Dictionary<u32> = Dictionary::from_iter((0..n).map(|i| format!("old {i}")));
+            for value in d.try_values_iter_mut().unwrap() {
+                *value = value.replace("old", "new").into();
+            }
+            let start = Barrier::new(4);
+            thread::scope(|scope| {
+                for t in 0..4 {
+                    let (d, start) = (d.clone(), &start);
+                    scope.spawn(move || {
+                        start.wait();
+                        for i in 0..n {
+                            let i = (i + t * 7) % n;
+                            assert_eq!(d.add_cat(&format!("new {i}")), Ok(i));
+                            assert_eq!(d.lookup(&format!("old {i}")), None);
+                        }
+                        d.add_cat("added").unwrap()
+                    });
+                }
+            });
+            assert_eq!(d.len(), n as usize + 1);
+        }
+    }
+
+    // Detaching keeps every value of a dictionary that exceeds the default cap.
+    #[test]
+    fn detach_keeps_values_past_the_default_cap() {
+        let n = DEFAULT_WIDE_CAP + 10;
+        let mut d: Dictionary<u32> = Dictionary::with_capacity(n);
+        for i in 0..n {
+            d.add_cat(&i.to_string()).unwrap();
+        }
+        let original = d.clone();
+        d.detach_to_owned();
+        assert!(!d.shares_with(&original));
+        assert_eq!(d, original);
+        assert_eq!(d.lookup(&(n - 1).to_string()), Some(n as u32 - 1));
     }
 }

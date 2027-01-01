@@ -72,6 +72,7 @@ While some of these improvements introduce breaking changes, making them at this
 - `all_ne` now returns `true` only when every corresponding bit differs, as documented.
 - `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` now accept multiple input collection types, consistent with the other array macros.
 - Removed `Duration32` to align with the Arrow specification. `Duration64` now supports all duration time units.
+- Removed the `fast_dict` feature, along with the `hashbrown` and `parking_lot` dependencies. Use `shared_dict` instead.
 
 #### C ABI and type changes
 
@@ -82,6 +83,8 @@ While some of these improvements introduce breaking changes, making them at this
 - `Scalar::String32` and `Scalar::String64` now use C-compatible strings. `Scalar::Decimal128` uses `I128` to constrain the enum's size. Owned `String` and `i128` values require `.into()`, and the native `i128` value can be retrieved using `get()`.
 - Names on `SuperTable`, `TableV`, `Matrix`, `NdArray`, `SuperNdArray` and `Axis` are now accessed through `name()` and modified through `set_name()`. Axis coordinates are accessed through `coords()`.
 - Named constructors now accept `&str` directly. For example, use `SuperTable::new("trades")` rather than `SuperTable::new("trades".into())`.
+- `CategoricalArray` dictionaries now use C-compatible strings. `CategoricalArray::unique_values()` and `Dictionary::values()` continue to read as `&str`, and `to_vec()` returns a `Vec<String>`. New values in the `unique_values` field require `.into()`.
+- `CategoricalArray::values_iter_mut` and `Dictionary::try_values_iter_mut` now yield C-compatible strings. Replacing a value requires `.into()`. Edited values are now found by `Dictionary::lookup` and `Dictionary::add_cat`.
 
 ## 0.20.0 - 2026-12-20
 

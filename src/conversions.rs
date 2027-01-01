@@ -659,14 +659,7 @@ macro_rules! string_to_cat {
                     src.null_mask.as_ref().map(|mask| mask.slice_clone(offset, len))
                 };
 
-                Ok(CategoricalArray {
-                    data: codes.into(),
-                    #[cfg(not(feature = "shared_dict"))]
-                    unique_values: uniq,
-                    #[cfg(feature = "shared_dict")]
-                    dictionary: $crate::Dictionary::from(uniq),
-                    null_mask,
-                })
+                Ok(CategoricalArray::from_parts(codes, uniq, null_mask))
             }
         }
     };
@@ -798,14 +791,7 @@ macro_rules! cat_to_cat_widen {
             fn from(src: &CategoricalArray<$src>) -> Self {
                 let data = src.data.iter().map(|&x| x as $dst).collect();
                 let values: Vec<String> = src.unique_values().to_vec();
-                CategoricalArray {
-                    data,
-                    #[cfg(not(feature = "shared_dict"))]
-                    unique_values: $crate::Vec64::from(values),
-                    #[cfg(feature = "shared_dict")]
-                    dictionary: $crate::Dictionary::<$dst>::from(values),
-                    null_mask: src.null_mask.clone(),
-                }
+                CategoricalArray::from_parts(data, $crate::Vec64::from(values), src.null_mask.clone())
             }
         }
     };
@@ -838,14 +824,19 @@ macro_rules! cat_to_cat_narrow {
                 for value in &values {
                     dictionary.add_cat(value)?;
                 }
-                Ok(CategoricalArray {
+                #[cfg(not(feature = "shared_dict"))]
+                let array = CategoricalArray::from_parts(
+                    data,
+                    $crate::Vec64::from(values),
+                    src.null_mask.clone(),
+                );
+                #[cfg(feature = "shared_dict")]
+                let array = CategoricalArray {
                     data: data.into(),
-                    #[cfg(not(feature = "shared_dict"))]
-                    unique_values: $crate::Vec64::from(values),
-                    #[cfg(feature = "shared_dict")]
                     dictionary,
                     null_mask: src.null_mask.clone(),
-                })
+                };
+                Ok(array)
             }
         }
     };
