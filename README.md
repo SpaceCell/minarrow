@@ -10,7 +10,13 @@
   <a href="https://github.com/SpaceCell/minarrow/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-001741.svg" alt="License"></a>
 </p>
 
-**Fast, minimal, and ergonomic Apache Arrow implementation in Rust, with PyO3 and Python bindings.**
+# Minarrow - Apache Arrow Implementation in Rust
+
+Minarrow is an independent, from-scratch implementation of the Apache Arrow columnar memory format in Rust. It is a lightweight alternative to arrow-rs, designed for high-performance computing, real-time streaming, embedded systems and zero-copy interoperability.
+
+Minarrow provides native columnar arrays, tables, chunked data structures, typed enum dispatch, 64-byte-aligned buffers and SIMD compute kernels. Its core implementation does not require arrow-rs or Polars, with optional interoperability features connecting Minarrow to the wider Arrow ecosystem.
+
+Minarrow is open-source software released under the Apache-2.0 licence and maintained by [SpaceCell](https://www.spacecell.com). It implements a focused subset of the Arrow specification and is not affiliated with the Apache Software Foundation.
 
 **Highlights**:
 - Embed and run Python ML in Rust
@@ -29,6 +35,25 @@
 - **Speed**: builds on the `Vec64` crate so data is fast and SIMD compatible. Out of the box numeric, bitmask and string SIMD kernels to help get you going.
 
 Try it!
+
+## Architecture
+
+Minarrow uses enums for type dispatch instead of trait objects.
+
+```rust
+// Static dispatch routing, full compiler inlining
+match array {
+    Array::NumericArray(num) => match num {
+        NumericArray::Int64(arr) => process(arr),
+        NumericArray::Float64(arr) => process(arr),
+        // ...
+    },
+    // ...
+}
+
+// Get fully typed IntegerArray<i64> instead of Array:
+let array = array.num().i64();
+```
 
 ## Installation
 
@@ -114,25 +139,7 @@ let view = table.c(&["A", "B"]).r(0..100); // both
 let owned = view.to_table();
 ```
 
-### Off-the-Wire pattern
-
-```rust
-use std::sync::Arc;
-use minarrow::{st, Consolidate, SuperTable};
-
-// Append batches as they arrive
-let mut stream = SuperTable::new("trades");
-stream.push(Arc::new(batch1));
-stream.push(Arc::new(batch2));
-
-// Assemble from existing batches
-let stream = st!("trades", batch1, batch2);
-
-// Consolidate to a single table when ready
-let table = stream.consolidate();
-```
-
-### Arrow Interop
+## Arrow Interop
 
 Embed Python in Rust.
 Bench in /examples.
@@ -189,23 +196,22 @@ use minarrow::ffi::arrow_c_ffi::export_to_c;
 let (array_ptr, schema_ptr) = export_to_c(array, schema)?;
 ```
 
-## Architecture
-
-Minarrow uses enums for type dispatch instead of trait objects.
+## Off-the-Wire pattern
 
 ```rust
-// Static dispatch routing, full compiler inlining
-match array {
-    Array::NumericArray(num) => match num {
-        NumericArray::Int64(arr) => process(arr),
-        NumericArray::Float64(arr) => process(arr),
-        // ...
-    },
-    // ...
-}
+use std::sync::Arc;
+use minarrow::{st, Consolidate, SuperTable};
 
-// Get fully typed IntegerArray<i64> instead of Array:
-let array = array.num().i64();
+// Append batches as they arrive
+let mut stream = SuperTable::new("trades");
+stream.push(Arc::new(batch1));
+stream.push(Arc::new(batch2));
+
+// Assemble from existing batches
+let stream = st!("trades", batch1, batch2);
+
+// Consolidate to a single table when ready
+let table = stream.consolidate();
 ```
 
 ## Benchmarks
