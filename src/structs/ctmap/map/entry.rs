@@ -19,8 +19,7 @@
 //!
 //! Lifted from the Rust standard library, `alloc/src/collections/btree/map/entry.rs` in
 //! `nightly-2026-10-04`. Copyright (c) The Rust Project Contributors, used under the
-//! MIT licence, which is reproduced in `NOTICE`. The changes are listed in
-//! [`ctmap`](super::super).
+//! Apache License, Version 2.0. The changes are listed in [`ctmap`](super::super).
 
 use std::mem;
 

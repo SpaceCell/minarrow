@@ -43,8 +43,8 @@
 //! `rustc 1.101.0-nightly (db8f076d2 2026-10-03)`. The files keep their original names
 //! to allow comparison with later releases.
 //!
-//! Copyright (c) The Rust Project Contributors, used under the MIT licence, which is
-//! reproduced in `NOTICE`.
+//! Copyright (c) The Rust Project Contributors, used under the Apache License,
+//! Version 2.0.
 //!
 //! ## Changes to the original
 //! The search, insertion, splitting, merging and removal logic is unchanged, and the
