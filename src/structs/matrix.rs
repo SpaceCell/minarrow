@@ -140,7 +140,11 @@ impl Matrix {
         let len = stride * n_cols;
         // The allocator's zeroed path hands back untouched zero pages
         let vec = Vec64::zeros(len);
-        Self::from_f64_aligned(vec, n_rows, n_cols, name.map(Into::into))
+        let mut matrix = Self::from_f64_aligned(vec, n_rows, n_cols, None);
+        if let Some(name) = name {
+            matrix.set_name(name);
+        }
+        matrix
     }
 
     /// Constructs a Matrix with shape, optional name and every element set to
@@ -172,13 +176,17 @@ impl Matrix {
             stride * n_cols,
             "Matrix: padded buffer length does not match stride * n_cols"
         );
-        Matrix {
+        let mut matrix = Matrix {
             n_rows,
             n_cols,
             stride,
             data: Arc::new(Buffer::from_vec64(data)),
-            name: name.map(Into::into),
+            name: None,
+        };
+        if let Some(name) = name {
+            matrix.set_name(name);
         }
+        matrix
     }
 
     /// Constructs a Matrix from a flat column-major buffer without stride padding.
@@ -270,7 +278,11 @@ impl Matrix {
                 vec.extend_from_slice(&[0.0; ALIGN_ELEMS][..pad]);
             }
         }
-        Ok(Self::from_f64_aligned(vec, n_rows, n_cols, name.map(Into::into)))
+        let mut matrix = Self::from_f64_aligned(vec, n_rows, n_cols, None);
+        if let Some(name) = name {
+            matrix.set_name(name);
+        }
+        Ok(matrix)
     }
 
     /// Returns the value at (row, col) (0-based). Panics if out of bounds.

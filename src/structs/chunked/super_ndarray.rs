@@ -90,12 +90,14 @@ const _: () = {
 impl<T: Float> SuperNdArray<T> {
     /// Create an empty SuperNdArray.
     pub fn new(name: impl Into<String>) -> Self {
-        SuperNdArray {
+        let mut array = SuperNdArray {
             batches: Default::default(),
             ndim: 0,
             inner_shape: Default::default(),
-            name: Utf8::from(name.into()),
-        }
+            name: Default::default(),
+        };
+        array.set_name(name);
+        array
     }
 
     /// Create from existing batches. Panics if shapes are incompatible.

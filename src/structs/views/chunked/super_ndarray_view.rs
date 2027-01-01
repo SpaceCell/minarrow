@@ -92,14 +92,16 @@ impl<T: Float> SuperNdArrayV<T> {
         slices: Vec<NdArrayV<T>>,
         ndim: usize,
         inner_shape: Vec<usize>,
-        name: String,
+        name: impl Into<String>,
     ) -> Self {
-        Self {
+        let mut view = Self {
             slices: slices.into(),
             ndim,
             inner_shape: inner_shape.into(),
-            name: name.into(),
-        }
+            name: Default::default(),
+        };
+        view.set_name(name);
+        view
     }
 
     /// Assemble from ordered axis-0 window slices. Panics if the slices
@@ -108,7 +110,7 @@ impl<T: Float> SuperNdArrayV<T> {
         slices: Vec<NdArrayV<T>>,
         ndim: usize,
         inner_shape: Vec<usize>,
-        name: String,
+        name: impl Into<String>,
     ) -> Self {
         for (i, s) in slices.iter().enumerate() {
             assert_eq!(
@@ -510,7 +512,7 @@ impl<T: Float> From<SuperNdArray<T>> for SuperNdArrayV<T> {
             .iter()
             .map(|b| NdArrayV::from_ndarray(b.clone()))
             .collect();
-        SuperNdArrayV::new(slices, ndim, inner_shape, super_nd.name.into())
+        SuperNdArrayV::new(slices, ndim, inner_shape, super_nd.name)
     }
 }
 

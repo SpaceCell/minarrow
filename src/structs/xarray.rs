@@ -396,11 +396,11 @@ impl<T: Float> XArray<T> {
     /// array with the same axes. View storage materialises to owned.
     pub fn apply(&self, f: impl Fn(T) -> T) -> XArray<T> {
         let data = match &self.data {
-            NdArrayE::Owned(nd) => NdArrayE::Owned(nd.apply(f)),
+            NdArrayE::Owned(nd) => nd.apply(f),
             #[cfg(feature = "views")]
-            NdArrayE::View(v) => NdArrayE::Owned(v.apply(f)),
+            NdArrayE::View(v) => v.apply(f),
         };
-        XArray { data, axes: self.axes.clone().into() }
+        XArray::with_axes(data, self.axes.clone())
     }
 
     /// Apply a function to every logical element in place. An XArray backed
@@ -820,7 +820,9 @@ impl Axis {
 
     /// Named axis with coordinate labels.
     pub fn with_coords(name: impl Into<String>, coords: Array) -> Self {
-        Axis { name: Utf8::from(name.into()), coords }
+        let mut axis = Axis { name: Default::default(), coords };
+        axis.set_name(name);
+        axis
     }
 
     /// Returns the axis name.

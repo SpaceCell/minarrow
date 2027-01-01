@@ -1458,9 +1458,10 @@ impl<T: Float> Concatenate for NdArray<T> {
 
         // The result name joins both sides, matching Table's concat.
         let name = match (&self.name, &other.name) {
-            (Some(a), Some(b)) => Some(format!("{}+{}", a, b).into()),
-            (Some(_), None) => self.name.clone(),
-            (None, _) => other.name.clone(),
+            (Some(a), Some(b)) => Some(format!("{}+{}", a, b)),
+            (Some(a), None) => Some(a.clone()),
+            (None, Some(b)) => Some(b.clone()),
+            (None, None) => None,
         };
 
         // 1D: plain append
@@ -1469,7 +1470,9 @@ impl<T: Float> Concatenate for NdArray<T> {
             flat.extend(&self);
             flat.extend(&other);
             let mut result = NdArray::from_slice(&flat, &new_shape);
-            result.name = name;
+            if let Some(name) = name {
+                result.set_name(name);
+            }
             return Ok(result);
         }
 
@@ -1485,11 +1488,15 @@ impl<T: Float> Concatenate for NdArray<T> {
                 dst[dst_start..dst_start + s1[0]].copy_from_slice(self.col(c));
                 dst[dst_start + s1[0]..dst_start + s1[0] + s2[0]].copy_from_slice(other.col(c));
             }
-            return Ok(NdArray {
+            let mut result = NdArray {
                 data: Arc::new(Buffer::from_vec64(buf)),
                 dims: new_dims,
-                name,
-            });
+                name: None,
+            };
+            if let Some(name) = name {
+                result.set_name(name);
+            }
+            return Ok(result);
         }
 
         // General case: interleave the axis-0 run of each operand per
@@ -1513,11 +1520,15 @@ impl<T: Float> Concatenate for NdArray<T> {
                 dst[base + n1 + i] = it_b.next().unwrap();
             }
         }
-        Ok(NdArray {
+        let mut result = NdArray {
             data: Arc::new(Buffer::from_vec64(buf)),
             dims: new_dims,
-            name,
-        })
+            name: None,
+        };
+        if let Some(name) = name {
+            result.set_name(name);
+        }
+        Ok(result)
     }
 }
 
