@@ -206,6 +206,7 @@ pub mod structs {
     pub mod bitmask;
     pub mod buffer;
     pub mod column;
+    pub mod ctmap;
     #[cfg(feature = "cube")]
     pub mod cube;
     #[cfg(feature = "shared_dict")]
@@ -322,6 +323,7 @@ pub use ffi::arrow_dtype::Dt;
 #[cfg(feature = "dlpack")]
 pub use ffi::dlpack::{DLPackTensor, DLPackTensorVersioned};
 pub use structs::column::{Column, column};
+pub use structs::ctmap::CTMap;
 #[cfg(feature = "cube")]
 pub use structs::cube::Cube;
 #[cfg(feature = "shared_dict")]

@@ -417,6 +417,10 @@ name = "contains"
 harness = false
 
 [[bench]]
+name = "ctmap"
+harness = false
+
+[[bench]]
 name = "array_views"
 harness = false
 required-features = ["views"]
