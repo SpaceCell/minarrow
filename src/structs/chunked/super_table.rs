@@ -230,7 +230,7 @@ impl SuperTable {
             self.add_dict_categories(&mut batch);
             rebuilt.push(batch);
         }
-        self.batches.extend(rebuilt);
+        self.batches = rebuilt.into();
     }
 
     /// Route each categorical column in the incoming batch through this
@@ -392,7 +392,7 @@ impl SuperTable {
             new_batches.extend(self.batches.drain(0..target_idx));
             new_batches.extend(other.batches.into_iter());
             new_batches.extend(self.batches.drain(..));
-            self.batches.extend(new_batches);
+            self.batches = new_batches.into();
             self.n_rows += other.n_rows;
         } else if local_index == target_batch_rows {
             // Insert after target batch
@@ -400,7 +400,7 @@ impl SuperTable {
             new_batches.extend(self.batches.drain(0..=target_idx));
             new_batches.extend(other.batches.into_iter());
             new_batches.extend(self.batches.drain(..));
-            self.batches.extend(new_batches);
+            self.batches = new_batches.into();
             self.n_rows += other.n_rows;
         } else {
             // Split the target batch at the insertion point
@@ -416,7 +416,7 @@ impl SuperTable {
             new_batches.extend(split_batches.batches.drain(..));
             new_batches.extend(self.batches.drain(..));
 
-            self.batches.extend(new_batches);
+            self.batches = new_batches.into();
             self.n_rows += other.n_rows;
         }
 
@@ -650,7 +650,7 @@ impl SuperTable {
             new_batches.push(Arc::new(final_batch));
         }
 
-        self.batches.extend(new_batches);
+        self.batches = new_batches.into();
         Ok(())
     }
 
