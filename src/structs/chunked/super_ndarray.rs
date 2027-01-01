@@ -103,7 +103,9 @@ impl<T: Float> SuperNdArray<T> {
                 message: "SuperNdArray batches require an axis 0".to_string(),
             });
         }
-        let inner_shape: Vec<usize> = batches[0].shape()[1..].to_vec();
+        let mut array = Self::new(name);
+        array.ndim = ndim;
+        array.inner_shape.extend_from_slice(&batches[0].shape()[1..]);
         for (index, batch) in batches.iter().enumerate().skip(1) {
             if batch.ndim() != ndim {
                 return Err(MinarrowError::ShapeError {
@@ -115,13 +117,14 @@ impl<T: Float> SuperNdArray<T> {
                     ),
                 });
             }
-            if &batch.shape()[1..] != inner_shape.as_slice() {
+            if &batch.shape()[1..] != array.inner_shape.as_slice() {
                 return Err(MinarrowError::ShapeError {
                     message: format!("SuperNdArray: batch {} inner shape mismatch", index),
                 });
             }
         }
-        Ok(SuperNdArray { batches: batches.into(), ndim, inner_shape: inner_shape.into(), name })
+        array.batches = batches.into();
+        Ok(array)
     }
 
     /// Append a batch. Validates shape compatibility.
@@ -129,7 +132,8 @@ impl<T: Float> SuperNdArray<T> {
         assert!(chunk.ndim() > 0, "SuperNdArray batches require an axis 0");
         if self.batches.is_empty() {
             self.ndim = chunk.ndim();
-            self.inner_shape = chunk.shape()[1..].into();
+            self.inner_shape.clear();
+            self.inner_shape.extend_from_slice(&chunk.shape()[1..]);
         } else {
             assert_eq!(
                 chunk.ndim(), self.ndim,
@@ -185,7 +189,7 @@ impl<T: Float> SuperNdArray<T> {
 
     /// Consume into the constituent batches.
     #[inline]
-    pub fn into_batches(self) -> Vec<NdArray<T>> { self.batches.into() }
+    pub fn into_batches(self) -> Vec<NdArray<T>> { Vec::from(self.batches) }
 
     /// Logical shape as if consolidated. Returns a temporary vec, not a
     /// slice reference, since the full shape doesn't exist as a contiguous
@@ -576,7 +580,7 @@ impl<T: Float> SuperNdArray<T> {
         }
 
         self.ndim = ndim;
-        self.inner_shape = inner_shape.into();
+        self.inner_shape.extend(inner_shape);
         Ok(())
     }
 }

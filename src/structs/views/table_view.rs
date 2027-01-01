@@ -226,12 +226,6 @@ impl TableV {
         view
     }
 
-    /// Replaces the schema, which has one field per column.
-    #[inline]
-    pub fn set_fields(&mut self, fields: Vec<Arc<Field>>) {
-        self.fields = fields.into();
-    }
-
     /// Sets the active columns, using their indices in `fields` and `cols`.
     #[cfg(feature = "select")]
     #[inline]

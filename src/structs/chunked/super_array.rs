@@ -361,14 +361,14 @@ impl SuperArray {
             }
         }
 
-        let null_counts: Vec<usize> = chunks.iter().map(|fa| fa.null_count).collect();
+        let null_counts = chunks.iter().map(|fa| fa.null_count).collect();
         let arrays = chunks.into_iter().map(|fa| fa.array).collect();
 
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = Self {
             chunks: arrays,
             field: Some(field),
-            null_counts: Some(null_counts.into()),
+            null_counts: Some(null_counts),
             #[cfg(feature = "shared_dict")]
             category_manager: None,
         };
@@ -416,7 +416,6 @@ impl SuperArray {
         }
 
         let mut arrays = Vec::with_capacity(slices.len());
-        let mut null_counts = Vec::with_capacity(slices.len());
         for (i, view) in slices.iter().enumerate() {
             if view.array.arrow_type() != field.dtype {
                 return Err(MinarrowError::IncompatibleTypeError {
@@ -433,14 +432,14 @@ impl SuperArray {
                 });
             }
             arrays.push(view.array.slice_clone(view.offset, view.len()));
-            null_counts.push(view.null_count());
         }
+        let null_counts = slices.iter().map(|view| view.null_count()).collect();
 
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = Self {
             chunks: arrays,
             field: Some(field),
-            null_counts: Some(null_counts.into()),
+            null_counts: Some(null_counts),
             #[cfg(feature = "shared_dict")]
             category_manager: None,
         };

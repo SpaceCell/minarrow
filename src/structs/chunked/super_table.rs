@@ -135,9 +135,9 @@ impl SuperTable {
         }
 
         let name = name_override.unwrap_or_else(|| batches[0].name.clone());
-        let schema: Vec<Arc<Field>> = batches[0].cols.iter().map(|fa| fa.field.clone()).collect();
-        let n_cols = schema.len();
-        let mut total_rows = 0usize;
+        let mut st = Self::new(name);
+        st.schema.extend(batches[0].cols.iter().map(|fa| fa.field.clone()));
+        let n_cols = st.schema.len();
 
         // Validate all batches.
         for (b_idx, batch) in batches.iter().enumerate() {
@@ -147,25 +147,17 @@ impl SuperTable {
                 "Batch {b_idx} column-count mismatch"
             );
             for col_idx in 0..n_cols {
-                let field = &schema[col_idx];
+                let field = &st.schema[col_idx];
                 let fa = &batch.cols[col_idx];
                 assert_eq!(
                     &fa.field, field,
                     "Batch {b_idx} col {col_idx} schema mismatch"
                 );
             }
-            total_rows += batch.n_rows;
+            st.n_rows += batch.n_rows;
         }
 
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
-        let mut st = Self {
-            batches: batches.into(),
-            schema: schema.into(),
-            n_rows: total_rows,
-            name,
-            #[cfg(feature = "shared_dict")]
-            category_managers: Vec::new(),
-        };
+        st.batches = batches.into();
         #[cfg(feature = "shared_dict")]
         st.rebuild_category_managers();
         st
@@ -511,24 +503,15 @@ impl SuperTable {
     pub fn from_views(slices: &[TableV], name: String) -> Self {
         assert!(!slices.is_empty(), "from_slices: no slices provided");
         let n_cols = slices[0].n_cols();
-        let mut batches = Vec::with_capacity(slices.len());
-        let mut total_rows = 0usize;
+        let mut st = Self::new(name);
+        st.schema.extend(slices[0].fields.iter().cloned());
+        st.batches.reserve(slices.len());
         for slice in slices {
             let table = slice.to_table();
             assert_eq!(table.n_cols(), n_cols, "Batch column-count mismatch");
-            total_rows += table.n_rows;
-            batches.push(table.into());
+            st.n_rows += table.n_rows;
+            st.batches.push(Arc::new(table));
         }
-        let schema = slices[0].fields.iter().cloned().collect();
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
-        let mut st = Self {
-            batches: batches.into(),
-            schema,
-            n_rows: total_rows,
-            name,
-            #[cfg(feature = "shared_dict")]
-            category_managers: Vec::new(),
-        };
         #[cfg(feature = "shared_dict")]
         st.rebuild_category_managers();
         st

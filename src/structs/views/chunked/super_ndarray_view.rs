@@ -70,6 +70,22 @@ pub struct SuperNdArrayV<T> {
 }
 
 impl<T: Float> SuperNdArrayV<T> {
+    /// Constructs a new SuperNdArrayV from its fields, where every slice has `ndim`
+    /// dimensions and shares `inner_shape`.
+    pub fn new(
+        slices: Vec<NdArrayV<T>>,
+        ndim: usize,
+        inner_shape: Vec<usize>,
+        name: String,
+    ) -> Self {
+        Self {
+            slices: slices.into(),
+            ndim,
+            inner_shape: inner_shape.into(),
+            name,
+        }
+    }
+
     /// Assemble from ordered axis-0 window slices. Panics if the slices
     /// disagree on rank or trailing shape.
     pub fn from_slices(
@@ -88,7 +104,7 @@ impl<T: Float> SuperNdArrayV<T> {
                 "SuperNdArrayV: slice {} inner shape mismatch", i
             );
         }
-        SuperNdArrayV { slices: slices.into(), ndim, inner_shape: inner_shape.into(), name }
+        Self::new(slices, ndim, inner_shape, name)
     }
 
     /// The parent array's name.
@@ -180,7 +196,7 @@ impl<T: Float> SuperNdArrayV<T> {
             offset = 0;
         }
 
-        Self::from_slices(slices, self.ndim, self.inner_shape.clone(), self.name.clone())
+        Self::new(slices, self.ndim, self.inner_shape.clone(), self.name.clone())
     }
 
     /// Zero-copy view of a single observation (axis-0 element), resolving
@@ -472,7 +488,7 @@ impl<T: Float> From<SuperNdArray<T>> for SuperNdArrayV<T> {
             .iter()
             .map(|b| NdArrayV::from_ndarray(b.clone()))
             .collect();
-        SuperNdArrayV::from_slices(slices, ndim, inner_shape, super_nd.name)
+        SuperNdArrayV::new(slices, ndim, inner_shape, super_nd.name)
     }
 }
 

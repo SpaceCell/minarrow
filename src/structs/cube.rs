@@ -111,21 +111,8 @@ impl Cube {
             name
         };
 
-        let mut tables = Vec::new();
-        let mut resolver = HashMap::new();
-
-        if let Some(cols) = cols {
-            let table = Table::new(name.clone(), Some(cols));
-            resolver.insert(table.name.clone(), 0);
-            tables.push(Arc::new(table));
-        }
-
-        let cube = Self {
-            tables: tables.into(),
-            name,
-            third_dim_index,
-            resolver,
-        };
+        let table = cols.map(|cols| Table::new(name.clone(), Some(cols)));
+        let cube = Self::from_tables(table.into_iter().collect(), name, third_dim_index);
         cube.validate_third_dim_index();
         cube
     }
@@ -156,13 +143,12 @@ impl Cube {
     ///
     /// `index_by` specifies which column names form the third-dimension index,
     pub fn from_tables(tables: Vec<Table>, name: String, index_by: Option<Vec<String>>) -> Self {
-        let arc_tables: Vec<Arc<Table>> = tables.into_iter().map(Arc::new).collect();
         let mut resolver = HashMap::new();
-        for (i, t) in arc_tables.iter().enumerate() {
+        for (i, t) in tables.iter().enumerate() {
             resolver.insert(t.name.clone(), i);
         }
         Self {
-            tables: arc_tables.into(),
+            tables: tables.into_iter().map(Arc::new).collect(),
             name,
             third_dim_index: index_by,
             resolver,
@@ -215,25 +201,18 @@ impl Cube {
         // The name each group resolves on is built once per group, from its
         // first row.
         let mut tables = Vec::with_capacity(rows.len());
-        let mut resolver: HashMap<String, usize> = HashMap::with_capacity(rows.len());
-        for (at, group_rows) in rows.iter().enumerate() {
+        for group_rows in &rows {
             let value = values
                 .get_scalar(group_rows[0])
                 .map(|v| v.to_string())
                 .unwrap_or_default();
             let mut entry = table.gather_rows(group_rows);
             entry.remove_col(col);
-            entry.set_name(value.clone());
-            resolver.insert(value, at);
-            tables.push(Arc::new(entry));
+            entry.set_name(value);
+            tables.push(entry);
         }
 
-        Ok(Self {
-            tables: tables.into(),
-            name: name.into(),
-            third_dim_index: Some(vec![col.to_string()]),
-            resolver,
-        })
+        Ok(Self::from_tables(tables, name.into(), Some(vec![col.to_string()])))
     }
 
     /// Constructs a new, empty Cube with a globally unique name.
@@ -978,7 +957,7 @@ impl From<Cube> for crate::SuperTable {
     /// Presents the cube's tables as the batches of a chunked table,
     /// keeping the cube's name.
     fn from(value: Cube) -> Self {
-        crate::SuperTable::from_batches(value.tables.into(), Some(value.name))
+        crate::SuperTable::from_batches(Vec::from(value.tables), Some(value.name))
     }
 }
 
