@@ -61,7 +61,7 @@ While some of these improvements introduce breaking changes, making them at this
 - Fixed row counts in nullable dictionary string arithmetic.
 - `arithmetic::string_ops::apply_str_str` now returns null for rows where either input is null.
 - Fixed `CategoricalArray::insert_rows` to support null rows with categorical codes.
-- `SuperTable::insert_rows` and `SuperArray::insert_rows` now join inserted batches to the existing shared dictionary. Previously, consolidating after an insert could return the wrong strings with `shared_dict`.
+- `SuperTable::insert_rows` and `SuperArray::insert_rows` now join inserted batches to the existing shared dictionary.
 - `SuperTable::insert_rows` now leaves the table unchanged when a column cannot be split at the insertion point. Previously, the batch was lost.
 - `Dictionary::detach_to_owned` and `CategoricalArray::values_iter_mut` now support dictionaries above the default capacity of 1,048,576 values.
 - View equality no longer depends on whether null counts have been computed and cached, consistent with `ArrayV`.
