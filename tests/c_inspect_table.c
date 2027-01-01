@@ -119,7 +119,7 @@ typedef struct Table {
 #define NUMERIC_INT64 4
 #define TEXT_STRING32 1
 
-_Static_assert(sizeof(Buffer) == 56, "Buffer size");
+_Static_assert(sizeof(Buffer) == 7 * sizeof(void *), "Buffer size");
 _Static_assert(sizeof(FieldArray) == 192, "FieldArray size");
 
 static int same(const String *actual, const Text *expected) {
