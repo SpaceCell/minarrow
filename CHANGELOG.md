@@ -79,7 +79,7 @@ While some of these improvements introduce breaking changes, making them at this
 - `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` now accept multiple input collection types, consistent with the other array macros.
 - Removed `Duration32` to align with the Arrow specification. `Duration64` now supports all duration time units.
 - Removed the `fast_dict` feature, along with the `hashbrown` and `parking_lot` dependencies, as the new custom native dictionary is faster when `shared_dict` is on.
-- Removed the `shared_dict` feature, as shared dictionaries are now the default for all categorical arrays. The `unique_values` field is superseded by `dictionary`, with existing read access preserved through `unique_values()`. Dictionaries reserve address space for 1,048,576 unique values by default, which can be configured through `Dictionary::with_capacity`.
+- Removed the `shared_dict` feature, as shared dictionaries are now the default for all categorical arrays. The `unique_values` field is superseded by `dictionary`, with existing read access preserved through `unique_values()`.
 - Replaced `MemfdBuffer::reopen` with `MemfdBuffer::open`, which is read-only, and `MemfdBuffer::open_mut`, which is writable. `MemfdBuffer::new` now requires a `writable` argument, which specifies whether other processes can write to the buffer. `open_mut` returns an error if they cannot. `Buffer::from_memfd` and `Buffer::from_memfd_remote` now accept numeric types only, through the `Numeric` trait.
 
 #### C ABI and type changes
