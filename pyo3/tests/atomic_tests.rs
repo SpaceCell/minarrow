@@ -1593,10 +1593,10 @@ fn test_super_table_name_roundtrip(py: Python) -> Result<(), String> {
         .extract()
         .map_err(|e| format!("import failed: {}", e))?;
     let recovered: SuperTable = back.into();
-    if recovered.name != "named_super" {
+    if recovered.name() != "named_super" {
         return Err(format!(
             "SuperTable name not preserved: expected 'named_super', got '{}'",
-            recovered.name
+            recovered.name()
         ));
     }
     Ok(())

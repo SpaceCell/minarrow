@@ -2233,7 +2233,7 @@ pub fn export_table_view_to_c(
     let children_sch_ptr = Box::into_raw(children_sch_box) as *mut *mut ArrowSchema;
 
     let format_cstr = CString::new("+s").unwrap();
-    let name_cstr = CString::new(view.name.clone()).unwrap_or_default();
+    let name_cstr = CString::new(view.name()).unwrap_or_default();
 
     let metadata_bytes = metadata.map(|m| encode_arrow_metadata(&m));
     let metadata_ptr = metadata_bytes
@@ -4728,7 +4728,7 @@ mod tests {
     #[test]
     fn test_super_array_view_stream_round_trip() {
         use super::{export_super_array_view_stream, import_array_stream};
-        use crate::{ArrayV, SuperArrayV};
+        use crate::{ArrayV, Concatenate, SuperArrayV};
 
         // Two backing arrays, each contributing a window
         let mut a1 = IntegerArray::<i32>::default();
@@ -4746,11 +4746,8 @@ mod tests {
         let v1 = ArrayV::new(arr1, 3, 2);
         let v2 = ArrayV::new(arr2, 0, 2);
         let field = Arc::new(Field::new("x", ArrowType::Int32, false, None));
-        let super_view = SuperArrayV {
-            slices: vec![v1, v2],
-            len: 4,
-            field: Some(field.clone()),
-        };
+        let mut super_view = SuperArrayV::from(v1).concat(SuperArrayV::from(v2)).unwrap();
+        super_view.field = Some(field.clone());
 
         let stream = export_super_array_view_stream(&super_view);
         let stream_ptr = Box::into_raw(stream);
@@ -4770,7 +4767,7 @@ mod tests {
     #[should_panic(expected = "Mixed-type batches cannot cross the FFI boundary")]
     fn test_export_array_view_stream_mixed_types_panics() {
         use super::export_super_array_view_stream;
-        use crate::{ArrayV, SuperArrayV};
+        use crate::{ArrayV, Concatenate, SuperArrayV};
 
         let mut ints = IntegerArray::<i32>::default();
         for v in [1, 2, 3] {
@@ -4783,11 +4780,8 @@ mod tests {
         let v1 = ArrayV::new(Array::from_int32(ints), 0, 3);
         let v2 = ArrayV::new(Array::from_float64(floats), 0, 3);
         let field = Arc::new(Field::new("x", ArrowType::Int32, false, None));
-        let super_view = SuperArrayV {
-            slices: vec![v1, v2],
-            len: 6,
-            field: Some(field),
-        };
+        let mut super_view = SuperArrayV::from(v1).concat(SuperArrayV::from(v2)).unwrap();
+        super_view.field = Some(field);
 
         let _ = export_super_array_view_stream(&super_view);
     }

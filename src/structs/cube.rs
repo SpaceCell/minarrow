@@ -898,7 +898,7 @@ impl From<crate::SuperTable> for Cube {
     /// `From<Cube> for SuperTable` and back preserves the same tables in the
     /// same order.
     fn from(table: crate::SuperTable) -> Self {
-        let name = table.name.clone();
+        let name = table.name().to_string();
         let tables: Vec<Table> = table
             .batches
             .into_iter()

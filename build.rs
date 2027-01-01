@@ -102,6 +102,9 @@ fn main() {
         if cfg!(feature = "table_metadata") {
             build.define("MINARROW_TABLE_METADATA", None);
         }
+        if cfg!(feature = "select") {
+            build.define("MINARROW_SELECT", None);
+        }
         build
             .std("c11")
             .file("tests/c_inspect_table.c")

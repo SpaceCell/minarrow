@@ -46,6 +46,7 @@
 use std::fmt::{Display, Formatter};
 
 use std::iter::FromIterator;
+use std::mem::offset_of;
 use std::sync::Arc;
 
 use ::vec64::CVec;
@@ -56,6 +57,7 @@ use crate::structs::dictionary::CategoryManagerT;
 use crate::structs::field::Field;
 use crate::structs::field_array::FieldArray;
 use crate::structs::table::Table;
+use crate::structs::utf8::Utf8;
 #[cfg(feature = "size")]
 use crate::traits::byte_size::ByteSize;
 use crate::traits::concatenate::Concatenate;
@@ -90,12 +92,13 @@ use crate::{SuperTableV, TableV};
 /// - Reading multiple Arrow IPC/memory-mapped files as one dataset.
 /// - Parallel or windowed in-memory analytics.
 /// - Incremental table construction where batches arrive over time.
+#[repr(C)]
 #[derive(Clone, Debug)]
 pub struct SuperTable {
     pub batches: CVec<Arc<Table>>,
     pub schema: CVec<Arc<Field>>,
     pub n_rows: usize,
-    pub name: String,
+    name: Utf8,
     /// One shared category dictionary per column, present only when the
     /// `shared_dict` feature is on and the column type is categorical.
     /// Sibling batches pushed into the same `SuperTable` all share each
@@ -104,6 +107,17 @@ pub struct SuperTable {
     #[cfg(feature = "shared_dict")]
     pub(crate) category_managers: Vec<Option<CategoryManagerT>>,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    assert!(offset_of!(SuperTable, batches) == 0);
+    assert!(offset_of!(SuperTable, schema) == 3 * size_of::<usize>());
+    assert!(offset_of!(SuperTable, n_rows) == 6 * size_of::<usize>());
+    assert!(offset_of!(SuperTable, name) == 7 * size_of::<usize>());
+    #[cfg(not(feature = "shared_dict"))]
+    assert!(size_of::<SuperTable>() == 10 * size_of::<usize>());
+    assert!(align_of::<SuperTable>() == align_of::<usize>());
+};
 
 impl PartialEq for SuperTable {
     /// Equality compares the table elements minus the category manager.
@@ -118,14 +132,16 @@ impl PartialEq for SuperTable {
 impl SuperTable {
     /// Creates a new empty BatchedTable with a specified name.
     pub fn new(name: impl Into<String>) -> Self {
-        Self {
+        let mut st = Self {
             batches: Default::default(),
             schema: Default::default(),
             n_rows: 0,
-            name: name.into(),
+            name: Default::default(),
             #[cfg(feature = "shared_dict")]
             category_managers: Vec::new(),
-        }
+        };
+        st.set_name(name);
+        st
     }
 
     /// Builds from a collection of Table batches.
@@ -426,6 +442,18 @@ impl SuperTable {
     }
 
     // API
+
+    /// Returns the name.
+    #[inline]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Sets the name.
+    #[inline]
+    pub fn set_name(&mut self, name: impl Into<String>) {
+        self.name = Utf8::from(name.into());
+    }
 
     #[inline]
     pub fn n_cols(&self) -> usize {
@@ -806,7 +834,9 @@ impl Consolidate for SuperTable {
                     FieldArray::new_arc(field.clone(), array)
                 })
                 .collect();
-            return Table::build(cols, 0, self.name);
+            let mut table = Table::build(cols, 0, String::new());
+            table.set_name(self.name);
+            return table;
         }
         #[cfg(feature = "arena")]
         {
@@ -841,8 +871,8 @@ impl SuperTable {
             });
         }
 
-        #[allow(unused_mut)]
-        let mut table = Table::build(unified_cols, self.n_rows, self.name);
+        let mut table = Table::build(unified_cols, self.n_rows, String::new());
+        table.set_name(self.name);
         #[cfg(feature = "table_metadata")]
         {
             *table.metadata_mut() = self.batches[0].metadata().clone();
@@ -865,7 +895,9 @@ impl SuperTable {
         }
 
         let refs: Vec<&Table> = self.batches.iter().map(|b| b.as_ref()).collect();
-        crate::structs::arena::consolidate_tables_arena(&refs, self.name)
+        let mut table = crate::structs::arena::consolidate_tables_arena(&refs, String::new());
+        table.set_name(self.name);
+        table
     }
 }
 
@@ -889,12 +921,12 @@ impl Concatenate for SuperTable {
         // If one is empty, return the other
         if self.batches.is_empty() {
             let mut result = other;
-            result.name = format!("{}+{}", self.name, result.name);
+            result.set_name(format!("{}+{}", self.name, result.name));
             return Ok(result);
         }
         if other.batches.is_empty() {
             let mut result = self;
-            result.name = format!("{}+{}", result.name, other.name);
+            result.set_name(format!("{}+{}", result.name, other.name));
             return Ok(result);
         }
 
@@ -954,15 +986,15 @@ impl Concatenate for SuperTable {
         result_batches.extend(other.batches);
         let total_rows = self.n_rows + other.n_rows;
 
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut st = SuperTable {
             batches: result_batches,
             schema: self.schema,
             n_rows: total_rows,
-            name: format!("{}+{}", self.name, other.name),
+            name: Default::default(),
             #[cfg(feature = "shared_dict")]
             category_managers: Vec::new(),
         };
+        st.set_name(format!("{}+{}", self.name, other.name));
         #[cfg(feature = "shared_dict")]
         st.rebuild_category_managers();
         Ok(st)
@@ -1220,7 +1252,7 @@ impl From<SuperTable> for TableV {
 /// let a = tbl!("batch", fa_i32!("x", 1, 2));
 /// let b = tbl!("batch", fa_i32!("x", 3, 4));
 /// let s = st!("rolling", a, b);
-/// assert_eq!(s.name, "rolling");
+/// assert_eq!(s.name(), "rolling");
 /// assert_eq!(s.n_rows, 4);
 /// ```
 ///
@@ -2049,7 +2081,7 @@ mod tests {
         let b1 = Arc::new(table(vec![fa_i32!("x", 1, 2)]));
         let b2 = Arc::new(table(vec![fa_i32!("x", 3)]));
         let mut st = SuperTable::from_batches(vec![b1, b2], None);
-        st.name = "my_table".to_string();
+        st.set_name("my_table");
         let result = st.consolidate();
         assert_eq!(result.name(), "my_table");
     }

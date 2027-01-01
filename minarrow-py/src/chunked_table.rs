@@ -85,7 +85,7 @@ impl PyChunkedTable {
     /// The table name.
     #[getter]
     fn name(&self) -> String {
-        self.0.name.clone()
+        self.0.name().to_string()
     }
 
     /// The column names in order.
@@ -128,7 +128,7 @@ impl PyChunkedTable {
     fn __repr__(&self) -> String {
         format!(
             "ChunkedTable(name: {}, batches: {}, rows: {}, cols: {})",
-            self.0.name,
+            self.0.name(),
             self.0.n_batches(),
             self.0.n_rows(),
             self.0.n_cols(),

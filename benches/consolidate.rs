@@ -129,7 +129,7 @@ fn consolidate_concat(st: SuperTable) -> Table {
         });
     }
 
-    Table::new(st.name, Some(cols))
+    Table::new(st.name(), Some(cols))
 }
 
 fn bench_consolidate(c: &mut Criterion) {

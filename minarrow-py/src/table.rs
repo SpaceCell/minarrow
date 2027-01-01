@@ -200,7 +200,7 @@ impl PyTableInner {
     pub fn name(&self) -> Option<String> {
         let name = match self {
             PyTableInner::Owned(table) => table.name(),
-            PyTableInner::View(view) => &view.name,
+            PyTableInner::View(view) => view.name(),
         };
         if name.is_empty() || name.starts_with("UnnamedTable") {
             None
