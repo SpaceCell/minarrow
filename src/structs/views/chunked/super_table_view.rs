@@ -47,6 +47,7 @@
 //!   within its underlying table batch.
 
 use std::fmt::{self, Display, Formatter};
+use std::mem::offset_of;
 use std::sync::Arc;
 
 use ::vec64::CVec;
@@ -85,11 +86,20 @@ use crate::{Field, Table, TableV};
 /// - Use [`chunks`](Self::chunks) / [`iter`](Self::iter) for slice-level access.
 /// - Random row access via [`row`](Self::row) / [`row_slice`](Self::row_slice).
 /// - Create smaller windows via [`slice`](Self::slice) without data copies.
+#[repr(C)]
 #[derive(Debug, Clone)]
 pub struct SuperTableV {
     pub slices: CVec<TableV>,
     pub len: usize,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    assert!(offset_of!(SuperTableV, slices) == 0);
+    assert!(offset_of!(SuperTableV, len) == 3 * size_of::<usize>());
+    assert!(size_of::<SuperTableV>() == 4 * size_of::<usize>());
+    assert!(align_of::<SuperTableV>() == align_of::<usize>());
+};
 
 impl SuperTableV {
     /// Builds a chunked view from table windows, in order.

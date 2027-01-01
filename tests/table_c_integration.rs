@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! End-to-end tests for reading a Rust `Table` from C
+//! End-to-end tests for reading a Rust `Table`, `SuperTable` and `TableV` from C
 //! Run with:
 //!     cargo test --test table_c_integration --features c_ffi_tests
 #[cfg(all(feature = "c_ffi_tests", test))]
@@ -25,6 +25,10 @@ mod table_c_integration {
     use minarrow::{
         CTMap, Field, FieldArray, Table, arr_i64, fa_i64, fa_i64_opt, fa_str32, tbl,
     };
+    #[cfg(feature = "chunked")]
+    use minarrow::{SuperTable, st};
+    #[cfg(feature = "views")]
+    use minarrow::TableV;
 
     #[repr(C)]
     struct Text {
@@ -64,6 +68,37 @@ mod table_c_integration {
         fn c_field_metadata(table: *const Table, col: usize) -> *const CTMap;
         #[cfg(feature = "table_metadata")]
         fn c_table_metadata(table: *const Table) -> *const CTMap;
+        #[cfg(feature = "chunked")]
+        fn c_super_table_check(
+            table: *const SuperTable,
+            name: *const Text,
+            col_names: *const Text,
+            n_cols: usize,
+            n_batches: usize,
+            n_rows: usize,
+        ) -> c_int;
+        #[cfg(feature = "chunked")]
+        fn c_super_table_batch(table: *const SuperTable, batch: usize) -> *const Table;
+        #[cfg(feature = "views")]
+        fn c_view_check(
+            view: *const TableV,
+            rust_size: usize,
+            name: *const Text,
+            col_names: *const Text,
+            n_cols: usize,
+            offset: usize,
+            len: usize,
+        ) -> c_int;
+        #[cfg(feature = "views")]
+        fn c_view_int64_check(view: *const TableV, col: usize, expected: *const i64) -> c_int;
+        #[cfg(feature = "views")]
+        fn c_view_string_check(view: *const TableV, col: usize, expected: *const Text) -> c_int;
+        #[cfg(all(feature = "views", feature = "select"))]
+        fn c_view_selection_check(
+            view: *const TableV,
+            expected: *const usize,
+            n_expected: usize,
+        ) -> c_int;
     }
 
     #[link(name = "cinspect_ctmap", kind = "static")]
@@ -238,6 +273,162 @@ mod table_c_integration {
                 assert_eq!(table.name(), "prices");
                 assert_eq!(table.col_names(), ["price", "city", "volume"]);
                 assert_eq!(table.clone(), table);
+            }
+        });
+    }
+
+    #[cfg(feature = "chunked")]
+    fn trades() -> SuperTable {
+        st!(
+            "trades",
+            tbl!("batch", fa_i64!("price", 100, 200), fa_str32!("city", "Sydney", "東京")),
+            tbl!("batch", fa_i64!("price", 300), fa_str32!("city", "")),
+        )
+    }
+
+    #[cfg(feature = "chunked")]
+    fn c_reads_batches(table: &SuperTable, name: &str, batches: &[(&[i64], &[&str])]) -> bool {
+        let cols = texts(&["price", "city"]);
+        let n_rows = batches.iter().map(|(prices, _)| prices.len()).sum();
+        let ok = unsafe {
+            c_super_table_check(
+                table,
+                &name.into(),
+                cols.as_ptr(),
+                cols.len(),
+                batches.len(),
+                n_rows,
+            )
+        };
+        ok == 1
+            && batches.iter().enumerate().all(|(i, (prices, cities))| {
+                let batch = unsafe { c_super_table_batch(table, i).as_ref() }.unwrap();
+                c_reads_names(batch, "batch", &["price", "city"], prices.len())
+                    && c_reads_int64(batch, 0, prices)
+                    && c_reads_strings(batch, 1, cities)
+            })
+    }
+
+    #[cfg(feature = "chunked")]
+    #[test]
+    fn c_reads_every_batch() {
+        let mut table = trades();
+        let first: (&[i64], &[&str]) = (&[100, 200], &["Sydney", "東京"]);
+        let second: (&[i64], &[&str]) = (&[300], &[""]);
+        assert!(c_reads_batches(&table, "trades", &[first, second]));
+
+        // Check that C detects a difference
+        assert!(!c_reads_batches(&table, "trade", &[first, second]));
+        assert!(!c_reads_batches(&table, "trades", &[first]));
+        assert!(!c_reads_batches(&table, "trades", &[second, first]));
+
+        table.set_name("renamed");
+        let batch = tbl!("batch", fa_i64!("price", 50), fa_str32!("city", "Perth"));
+        table.insert_rows(0, batch).unwrap();
+        assert!(c_reads_batches(&table, "renamed", &[(&[50], &["Perth"]), first, second]));
+    }
+
+    #[cfg(feature = "chunked")]
+    #[test]
+    fn c_reads_batches_while_rust_reads() {
+        let table = trades();
+        let start = Barrier::new(2);
+
+        thread::scope(|s| {
+            s.spawn(|| {
+                start.wait();
+                for _ in 0..1_000 {
+                    assert!(c_reads_batches(
+                        &table,
+                        "trades",
+                        &[(&[100, 200], &["Sydney", "東京"]), (&[300], &[""])],
+                    ));
+                }
+            });
+            start.wait();
+            for _ in 0..1_000 {
+                assert_eq!(table.name(), "trades");
+                assert_eq!(table.n_rows(), 3);
+                assert_eq!(table.clone(), table);
+            }
+        });
+    }
+
+    #[cfg(feature = "views")]
+    fn c_reads_view(view: &TableV, name: &str, offset: usize, rows: (&[i64], &[&str])) -> bool {
+        let (prices, cities) = rows;
+        let cols = texts(&["price", "city", "volume"]);
+        let expected = texts(cities);
+        unsafe {
+            c_view_check(
+                view,
+                size_of::<TableV>(),
+                &name.into(),
+                cols.as_ptr(),
+                cols.len(),
+                offset,
+                prices.len(),
+            ) == 1
+                && c_view_int64_check(view, 0, prices.as_ptr()) == 1
+                && c_view_string_check(view, 1, expected.as_ptr()) == 1
+        }
+    }
+
+    #[cfg(feature = "views")]
+    #[test]
+    fn c_reads_sliced_views() {
+        let mut view = prices().slice(1, 2);
+        assert!(c_reads_view(&view, "prices", 1, (&[200, 300], &["東京", ""])));
+        assert!(c_reads_view(&view.from_self(1, 1), "prices", 2, (&[300], &[""])));
+
+        // Check that C detects a difference
+        assert!(!c_reads_view(&view, "price", 1, (&[200, 300], &["東京", ""])));
+        assert!(!c_reads_view(&view, "prices", 1, (&[100, 200], &["東京", ""])));
+        assert!(!c_reads_view(&view, "prices", 1, (&[200, 300], &["Sydney", ""])));
+
+        view.set_name("renamed");
+        assert!(c_reads_view(&view, "renamed", 1, (&[200, 300], &["東京", ""])));
+    }
+
+    #[cfg(all(feature = "views", feature = "select"))]
+    #[test]
+    fn c_reads_column_selections() {
+        use std::ptr::null;
+
+        let mut view = prices().slice(1, 2);
+        let none = null();
+        assert!(unsafe { c_view_selection_check(&view, none, 0) == 1 });
+
+        // Selecting no columns differs from not having a selection.
+        for selection in [vec![2, 0], vec![]] {
+            view.set_col_selection(selection.clone());
+            let (expected, len) = (selection.as_ptr(), selection.len());
+            assert!(unsafe { c_view_selection_check(&view, expected, len) == 1 });
+            assert!(unsafe { c_view_selection_check(&view, none, 0) == 0 });
+        }
+
+        view.clear_col_selection();
+        assert!(unsafe { c_view_selection_check(&view, none, 0) == 1 });
+    }
+
+    #[cfg(feature = "views")]
+    #[test]
+    fn c_reads_views_while_rust_reads() {
+        let view = prices().slice(1, 2);
+        let start = Barrier::new(2);
+
+        thread::scope(|s| {
+            s.spawn(|| {
+                start.wait();
+                for _ in 0..1_000 {
+                    assert!(c_reads_view(&view, "prices", 1, (&[200, 300], &["東京", ""])));
+                }
+            });
+            start.wait();
+            for _ in 0..1_000 {
+                assert_eq!(view.name(), "prices");
+                assert_eq!(view.to_table().n_rows, 2);
+                assert_eq!(view.clone(), view);
             }
         });
     }

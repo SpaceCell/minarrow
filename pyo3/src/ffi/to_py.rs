@@ -304,8 +304,8 @@ pub fn super_table_to_py<'py>(
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect();
-            if !super_table.name.is_empty() {
-                meta_entries.push((TABLE_NAME_KEY.to_string(), super_table.name.clone()));
+            if !super_table.name().is_empty() {
+                meta_entries.push((TABLE_NAME_KEY.to_string(), super_table.name().to_string()));
             }
             if !meta_entries.is_empty() {
                 let metadata = meta_entries.into_py_dict(py)?;
@@ -313,8 +313,8 @@ pub fn super_table_to_py<'py>(
             }
         }
         #[cfg(not(feature = "table_metadata"))]
-        if !super_table.name.is_empty() {
-            let metadata = [(TABLE_NAME_KEY, &super_table.name)].into_py_dict(py)?;
+        if !super_table.name().is_empty() {
+            let metadata = [(TABLE_NAME_KEY, super_table.name())].into_py_dict(py)?;
             schema = schema.call_method1("with_metadata", (metadata,))?;
         }
         let empty_list = PyList::empty(py);
@@ -354,8 +354,8 @@ pub fn super_table_to_py<'py>(
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
-        if !super_table.name.is_empty() {
-            meta_entries.push((TABLE_NAME_KEY.to_string(), super_table.name.clone()));
+        if !super_table.name().is_empty() {
+            meta_entries.push((TABLE_NAME_KEY.to_string(), super_table.name().to_string()));
         }
         if !meta_entries.is_empty() {
             let metadata = meta_entries.into_py_dict(py)?;
@@ -368,8 +368,8 @@ pub fn super_table_to_py<'py>(
         }
     }
     #[cfg(not(feature = "table_metadata"))]
-    if !super_table.name.is_empty() {
-        let metadata = [(TABLE_NAME_KEY, &super_table.name)]
+    if !super_table.name().is_empty() {
+        let metadata = [(TABLE_NAME_KEY, super_table.name())]
             .into_py_dict(py)?;
         return py_table
             .call_method1("replace_schema_metadata", (metadata,))
@@ -723,8 +723,8 @@ pub fn table_view_to_py<'py>(
     let py_fields_list = PyList::new(py, &py_fields)?;
 
     let mut schema = pyarrow.call_method1("schema", (py_fields_list,))?;
-    if !view.name.is_empty() {
-        let metadata = [(TABLE_NAME_KEY, &view.name)].into_py_dict(py)?;
+    if !view.name().is_empty() {
+        let metadata = [(TABLE_NAME_KEY, view.name())].into_py_dict(py)?;
         schema = schema.call_method1("with_metadata", (metadata,))?;
     }
 
@@ -903,11 +903,11 @@ pub fn table_view_to_stream_capsule<'py>(
 ) -> PyResult<Py<PyAny>> {
     let fields: Vec<Field> = view.fields.iter().map(|f| (**f).clone()).collect();
 
-    let metadata = if view.name.is_empty() {
+    let metadata = if view.name().is_empty() {
         None
     } else {
         let mut m = CTMap::new();
-        m.insert(TABLE_NAME_KEY.to_string(), view.name.clone());
+        m.insert(TABLE_NAME_KEY.to_string(), view.name().to_string());
         Some(m)
     };
 
@@ -951,12 +951,12 @@ pub fn super_table_view_to_stream_capsule<'py>(
         ));
     }
 
-    let first_name = &view.slices[0].name;
+    let first_name = view.slices[0].name();
     let metadata = if first_name.is_empty() {
         None
     } else {
         let mut m = CTMap::new();
-        m.insert(TABLE_NAME_KEY.to_string(), first_name.clone());
+        m.insert(TABLE_NAME_KEY.to_string(), first_name.to_string());
         Some(m)
     };
 

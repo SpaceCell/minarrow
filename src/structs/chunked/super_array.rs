@@ -61,6 +61,7 @@
 
 use std::fmt::{Display, Formatter};
 use std::iter::FromIterator;
+use std::mem::offset_of;
 use std::sync::Arc;
 
 use ::vec64::CVec;
@@ -127,10 +128,11 @@ pub enum RechunkStrategy {
 /// let sa = SuperArray::from_field_array_chunks(vec![fa1, fa2]);
 /// assert_eq!(sa.field().unwrap().name(), fa1.field.name());
 /// ```
+#[repr(C)]
 #[derive(Clone, Debug)]
 pub struct SuperArray {
     /// The underlying array chunks.
-    pub chunks: Vec<Array>,
+    pub chunks: CVec<Array>,
     /// Optional field metadata, shared by all chunks.
     pub field: Option<Arc<Field>>,
     /// Optional null counts per chunk. If present, must have same length as `chunks`.
@@ -143,6 +145,16 @@ pub struct SuperArray {
     #[cfg(feature = "shared_dict")]
     pub(crate) category_manager: Option<CategoryManagerT>,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    assert!(offset_of!(SuperArray, chunks) == 0);
+    assert!(offset_of!(SuperArray, field) == 3 * size_of::<usize>());
+    assert!(offset_of!(SuperArray, null_counts) == 4 * size_of::<usize>());
+    #[cfg(not(feature = "shared_dict"))]
+    assert!(size_of::<SuperArray>() == 7 * size_of::<usize>());
+    assert!(align_of::<SuperArray>() == align_of::<usize>());
+};
 
 impl PartialEq for SuperArray {
     /// Equality compares chunk data, field metadata, and null counts. The
@@ -161,7 +173,7 @@ impl SuperArray {
     #[inline]
     pub fn new() -> Self {
         Self {
-            chunks: Vec::new(),
+            chunks: Default::default(),
             field: None,
             null_counts: None,
             #[cfg(feature = "shared_dict")]
@@ -192,7 +204,7 @@ impl SuperArray {
         }
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = Self {
-            chunks,
+            chunks: chunks.into(),
             field: None,
             null_counts: None,
             #[cfg(feature = "shared_dict")]
@@ -247,7 +259,7 @@ impl SuperArray {
 
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = Self {
-            chunks,
+            chunks: chunks.into(),
             field: Some(field),
             null_counts: None,
             #[cfg(feature = "shared_dict")]
@@ -288,7 +300,7 @@ impl SuperArray {
 
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = Self {
-            chunks,
+            chunks: chunks.into(),
             field: None,
             null_counts: Some(null_counts.into()),
             #[cfg(feature = "shared_dict")]
@@ -362,11 +374,11 @@ impl SuperArray {
         }
 
         let null_counts = chunks.iter().map(|fa| fa.null_count).collect();
-        let arrays = chunks.into_iter().map(|fa| fa.array).collect();
+        let arrays: Vec<Array> = chunks.into_iter().map(|fa| fa.array).collect();
 
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = Self {
-            chunks: arrays,
+            chunks: arrays.into(),
             field: Some(field),
             null_counts: Some(null_counts),
             #[cfg(feature = "shared_dict")]
@@ -437,7 +449,7 @@ impl SuperArray {
 
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = Self {
-            chunks: arrays,
+            chunks: arrays.into(),
             field: Some(field),
             null_counts: Some(null_counts),
             #[cfg(feature = "shared_dict")]
@@ -482,7 +494,7 @@ impl SuperArray {
             off = 0;
         }
 
-        SuperArrayV { slices, len, field }
+        SuperArrayV { slices: slices.into(), len, field }
     }
 
     // Metadata
@@ -830,7 +842,7 @@ impl SuperArray {
             new_chunks.extend(self.chunks.drain(0..target_idx));
             new_chunks.extend(other.chunks.into_iter());
             new_chunks.extend(self.chunks.drain(..));
-            self.chunks = new_chunks;
+            self.chunks = new_chunks.into();
             // Note: null_counts tracking is invalidated by this operation
             self.null_counts = None;
         } else if local_index == target_chunk_len {
@@ -839,14 +851,14 @@ impl SuperArray {
             new_chunks.extend(self.chunks.drain(0..=target_idx));
             new_chunks.extend(other.chunks.into_iter());
             new_chunks.extend(self.chunks.drain(..));
-            self.chunks = new_chunks;
+            self.chunks = new_chunks.into();
             // Note: null_counts tracking is invalidated by this operation
             self.null_counts = None;
         } else {
             // Split the target chunk at the insertion point
             let target_chunk = self.chunks.remove(target_idx);
             let split_result = target_chunk.split(local_index, &field)?;
-            let split_arrays: Vec<Array> = split_result.chunks;
+            let split_arrays: Vec<Array> = split_result.into_chunks();
 
             // Build new chunk list: left chunk + other's chunks + right chunk
             let mut new_chunks = Vec::with_capacity(self.chunks.len() + other.chunks.len() + 2);
@@ -866,7 +878,7 @@ impl SuperArray {
             // Add remaining chunks after target
             new_chunks.extend(self.chunks.drain(..));
 
-            self.chunks = new_chunks;
+            self.chunks = new_chunks.into();
             // Note: null_counts tracking is invalidated by this operation
             self.null_counts = None;
         }
@@ -1004,7 +1016,7 @@ impl SuperArray {
             new_chunks.push(final_chunk);
         }
 
-        self.chunks = new_chunks;
+        self.chunks = new_chunks.into();
         // Null counts are invalidated by rechunking
         self.null_counts = None;
         Ok(())
@@ -1108,7 +1120,7 @@ impl SuperArray {
     /// Consumes the SuperArray and returns the underlying chunks.
     #[inline]
     pub fn into_chunks(self) -> Vec<Array> {
-        self.chunks
+        self.chunks.into()
     }
 
     /// Returns a reference to the underlying chunks.
@@ -1181,7 +1193,7 @@ impl SuperArray {
 
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = SuperArray {
-            chunks,
+            chunks: chunks.into(),
             field,
             null_counts: None,
             #[cfg(feature = "shared_dict")]
@@ -1262,7 +1274,7 @@ impl From<Array> for SuperArray {
     fn from(array: Array) -> Self {
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = SuperArray {
-            chunks: vec![array],
+            chunks: vec![array].into(),
             field: None,
             null_counts: None,
             #[cfg(feature = "shared_dict")]
@@ -1697,10 +1709,31 @@ mod tests {
     use crate::NumericArray;
     use crate::ffi::arrow_dtype::ArrowType;
     use crate::{Array, Field, Vec64, fa_i32};
+    use std::ptr::from_ref;
 
     #[allow(dead_code)]
     fn field(name: &str, dtype: ArrowType, nullable: bool) -> Field {
         Field::new(name, dtype, nullable, None)
+    }
+
+    // Tests that a missing field or null count list is a null pointer in the C layout.
+    #[test]
+    fn test_none_is_a_null_pointer() {
+        let is_null = |array: &SuperArray| {
+            // SAFETY: both options are at least the size of a pointer.
+            let (field, null_counts) = unsafe {
+                (
+                    from_ref(&array.field).cast::<*const ()>().read(),
+                    from_ref(&array.null_counts).cast::<*const ()>().read(),
+                )
+            };
+            (field.is_null(), null_counts.is_null())
+        };
+
+        assert_eq!(is_null(&SuperArray::new()), (true, true));
+        assert_eq!(is_null(&SuperArray::from(fa_i32!("x", 1, 2))), (false, false));
+        // An empty list is not null.
+        assert_eq!(is_null(&SuperArray::from_arrays_nc(vec![], vec![])), (true, false));
     }
 
     fn int_array(data: &[i32]) -> Array {

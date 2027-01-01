@@ -90,7 +90,7 @@ impl Combine for TableV {
                 });
             }
         }
-        Ok(Table::build(elements, n_rows, self.name.clone()))
+        Ok(Table::build(elements, n_rows, self.name().to_string()))
     }
 }
 

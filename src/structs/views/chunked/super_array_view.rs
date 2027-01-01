@@ -48,7 +48,10 @@
 //!   describes every slice. Under the `allow_mixed_array_batches` feature,
 //!   slices of different types are held without a field, matching `SuperArray`.
 use std::fmt::{self, Display, Formatter};
+use std::mem::offset_of;
 use std::sync::Arc;
+
+use ::vec64::CVec;
 
 use crate::{
     Array, ArrayV, ArrayVT, BooleanArray, BooleanArrayV, Field, NumericArray, NumericArrayV,
@@ -82,12 +85,22 @@ use crate::{TemporalArray, TemporalArrayV};
 ///   or [`iter_rows`](Self::iter_rows) to traverse row-by-row across chunks.
 /// - For hot paths, prefer contiguous (memory) windows; otherwise consider
 ///   [`consolidate`](Self::consolidate) to materialise a single buffer.
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct SuperArrayV {
-    pub slices: Vec<ArrayV>,
+    pub slices: CVec<ArrayV>,
     pub len: usize,
     pub field: Option<Arc<Field>>,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    assert!(offset_of!(SuperArrayV, slices) == 0);
+    assert!(offset_of!(SuperArrayV, len) == 3 * size_of::<usize>());
+    assert!(offset_of!(SuperArrayV, field) == 4 * size_of::<usize>());
+    assert!(size_of::<SuperArrayV>() == 5 * size_of::<usize>());
+    assert!(align_of::<SuperArrayV>() == align_of::<usize>());
+};
 
 impl SuperArrayV {
     #[inline]
@@ -220,7 +233,7 @@ impl SuperArrayV {
         }
 
         Self {
-            slices,
+            slices: slices.into(),
             len: requested_len,
             field: self.field.clone(),
         }
@@ -573,14 +586,10 @@ mod tests {
     fn test_view_without_a_field_resolves_to_its_first_slice_type() {
         use crate::{arr_f64, arr_str32};
 
-        let view = SuperArrayV {
-            slices: vec![
-                ArrayV::new(arr_f64![1.0, 2.0], 0, 2),
-                ArrayV::new(arr_str32!["x", "y"], 0, 2),
-            ],
-            len: 4,
-            field: None,
-        };
+        let view = SuperArrayV::from(SuperArray::from_arrays(vec![
+            arr_f64![1.0, 2.0],
+            arr_str32!["x", "y"],
+        ]));
         let resolved = view.resolve_batches();
         assert!(resolved.field.is_none(), "the view remains without a Field");
         assert!(resolved.check_type_uniformity());
@@ -598,27 +607,23 @@ mod tests {
 
         let field = Arc::new(Field::new("x", ArrowType::UInt64, false, None));
         let empty = SuperArrayV {
-            slices: Vec::new(),
+            slices: Default::default(),
             len: 0,
             field: Some(field.clone()),
         };
         assert!(empty.check_type_uniformity());
 
-        let uniform = SuperArrayV {
-            slices: vec![ArrayV::new(arr_u64![1u64, 2], 0, 2)],
-            len: 2,
-            field: Some(field.clone()),
-        };
+        let uniform = SuperArrayV::from(SuperArray::from_arrays_with_field(
+            vec![arr_u64![1u64, 2]],
+            field.clone(),
+        ));
         assert!(uniform.check_type_uniformity());
 
-        let mixed = SuperArrayV {
-            slices: vec![
-                ArrayV::new(arr_u64![1u64, 2], 0, 2),
-                ArrayV::new(arr_f64![3.0, 4.0], 0, 2),
-            ],
-            len: 4,
-            field: Some(field),
-        };
+        let mut mixed = SuperArrayV::from(SuperArray::from_arrays(vec![
+            arr_u64![1u64, 2],
+            arr_f64![3.0, 4.0],
+        ]));
+        mixed.field = Some(field);
         assert!(!mixed.check_type_uniformity());
     }
 
@@ -626,7 +631,7 @@ mod tests {
     fn test_is_empty_and_n_pieces() {
         let f = Arc::new(Field::new("col", ArrowType::Int32, false, None));
         let empty = SuperArrayV {
-            slices: Vec::new(),
+            slices: Default::default(),
             len: 0,
             field: Some(f.clone()),
         };
@@ -634,11 +639,7 @@ mod tests {
         assert_eq!(empty.n_slices(), 0);
 
         let arr = Array::from_int32(crate::IntegerArray::<i32>::from_slice(&[1, 2, 3]));
-        let non_empty = SuperArrayV {
-            slices: Vec::from(vec![ArrayV::new(arr, 0, 3)]),
-            len: 3,
-            field: Some(f.clone()),
-        };
+        let non_empty = SuperArrayV::from(SuperArray::from_arrays_with_field(vec![arr], f.clone()));
         assert!(!non_empty.is_empty());
         assert_eq!(non_empty.n_slices(), 1);
     }
@@ -1087,14 +1088,9 @@ mod tests {
     fn test_consolidate_equal_length_chunks() {
         use crate::arr_i32;
 
-        let view = SuperArrayV {
-            slices: vec![
-                ArrayV::new(arr_i32![1, 2, 3, 4], 0, 2),
-                ArrayV::new(arr_i32![5, 6, 7, 8], 2, 2),
-            ],
-            len: 4,
-            field: None,
-        };
+        let view = SuperArrayV::from(ArrayV::new(arr_i32![1, 2, 3, 4], 0, 2))
+            .concat(SuperArrayV::from(ArrayV::new(arr_i32![5, 6, 7, 8], 2, 2)))
+            .unwrap();
         assert_eq!(view.consolidate(), arr_i32![1, 2, 7, 8]);
     }
 
@@ -1103,14 +1099,9 @@ mod tests {
     fn test_consolidate_equal_length_chunks_with_nulls() {
         use crate::arr_i32_opt;
 
-        let view = SuperArrayV {
-            slices: vec![
-                ArrayV::new(arr_i32_opt![Some(1), None::<i32>, Some(3), Some(4)], 0, 2),
-                ArrayV::new(arr_i32_opt![Some(5), Some(6), Some(7), None::<i32>], 2, 2),
-            ],
-            len: 4,
-            field: None,
-        };
+        let first = ArrayV::new(arr_i32_opt![Some(1), None::<i32>, Some(3), Some(4)], 0, 2);
+        let second = ArrayV::new(arr_i32_opt![Some(5), Some(6), Some(7), None::<i32>], 2, 2);
+        let view = SuperArrayV::from(first).concat(SuperArrayV::from(second)).unwrap();
         let expected = arr_i32_opt![Some(1), None::<i32>, Some(7), None::<i32>];
         assert_eq!(view.consolidate(), expected);
     }
@@ -1121,14 +1112,9 @@ mod tests {
     fn test_consolidate_equal_length_string_chunks() {
         use crate::arr_str32;
 
-        let view = SuperArrayV {
-            slices: vec![
-                ArrayV::new(arr_str32!["a", "bb", "ccc", "dddd"], 0, 2),
-                ArrayV::new(arr_str32!["e", "ff", "ggg", "hhhh"], 2, 2),
-            ],
-            len: 4,
-            field: None,
-        };
+        let first = ArrayV::new(arr_str32!["a", "bb", "ccc", "dddd"], 0, 2);
+        let second = ArrayV::new(arr_str32!["e", "ff", "ggg", "hhhh"], 2, 2);
+        let view = SuperArrayV::from(first).concat(SuperArrayV::from(second)).unwrap();
         assert_eq!(view.consolidate(), arr_str32!["a", "bb", "ggg", "hhhh"]);
     }
 
@@ -1139,14 +1125,9 @@ mod tests {
         use crate::arr_i32;
 
         let array = arr_i32![1, 2, 3, 4];
-        let view = SuperArrayV {
-            slices: vec![
-                ArrayV::new(array.clone(), 0, 2),
-                ArrayV::new(array.clone(), 2, 2),
-            ],
-            len: 4,
-            field: None,
-        };
+        let view = SuperArrayV::from(ArrayV::new(array.clone(), 0, 2))
+            .concat(SuperArrayV::from(ArrayV::new(array.clone(), 2, 2)))
+            .unwrap();
         assert!(view.consolidate().ptr_eq(&array));
     }
 
@@ -1528,7 +1509,7 @@ mod tests {
     fn test_empty_view_consolidates_to_zero_row_array() {
         let f = Arc::new(Field::new("col", ArrowType::Int32, false, None));
         let empty = SuperArrayV {
-            slices: Vec::new(),
+            slices: Default::default(),
             len: 0,
             field: Some(f),
         };
@@ -1541,7 +1522,7 @@ mod tests {
     fn test_empty_view_consolidates_to_zero_row_float64() {
         let f = Arc::new(Field::new("x", ArrowType::Float64, false, None));
         let empty = SuperArrayV {
-            slices: Vec::new(),
+            slices: Default::default(),
             len: 0,
             field: Some(f),
         };
@@ -1647,18 +1628,13 @@ mod tests {
     #[test]
     fn test_resolve_batches_uniform_pass_through() {
         let field = Arc::new(Field::new("x", ArrowType::Int32, false, None));
-        let view = SuperArrayV {
-            slices: vec![
-                ArrayV::from(Array::from_int32(
-                    crate::IntegerArray::<i32>::from_slice(&[1, 2]),
-                )),
-                ArrayV::from(Array::from_int32(
-                    crate::IntegerArray::<i32>::from_slice(&[3]),
-                )),
+        let view = SuperArrayV::from(SuperArray::from_arrays_with_field(
+            vec![
+                Array::from_int32(crate::IntegerArray::<i32>::from_slice(&[1, 2])),
+                Array::from_int32(crate::IntegerArray::<i32>::from_slice(&[3])),
             ],
-            len: 3,
-            field: Some(field),
-        };
+            field,
+        ));
 
         let resolved = view.resolve_batches();
         assert_eq!(resolved.len, 3);
@@ -1670,21 +1646,11 @@ mod tests {
     fn test_resolve_batches_numeric_straggler() {
         use crate::traits::consolidate::Consolidate;
 
-        let view = SuperArrayV {
-            slices: vec![
-                ArrayV::from(Array::from_float64(
-                    crate::FloatArray::<f64>::from_slice(&[1.0, 2.0]),
-                )),
-                ArrayV::from(Array::from_int32(
-                    crate::IntegerArray::<i32>::from_slice(&[3, 4]),
-                )),
-                ArrayV::from(Array::from_float64(
-                    crate::FloatArray::<f64>::from_slice(&[5.0]),
-                )),
-            ],
-            len: 5,
-            field: None,
-        };
+        let view = SuperArrayV::from(SuperArray::from_arrays(vec![
+            Array::from_float64(crate::FloatArray::<f64>::from_slice(&[1.0, 2.0])),
+            Array::from_int32(crate::IntegerArray::<i32>::from_slice(&[3, 4])),
+            Array::from_float64(crate::FloatArray::<f64>::from_slice(&[5.0])),
+        ]));
 
         let resolved = view.resolve_batches();
         assert_eq!(resolved.len, 5);
@@ -1707,15 +1673,11 @@ mod tests {
     fn test_resolve_batches_widens_to_the_common_type() {
         use crate::{arr_f64, arr_i64, arr_str32, MaskedArray};
 
-        let view = SuperArrayV {
-            slices: vec![
-                ArrayV::from(arr_i64![1, 2, 3]),
-                ArrayV::from(arr_str32!["x", "y"]),
-                ArrayV::from(arr_f64![0.5, 1.5]),
-            ],
-            len: 7,
-            field: None,
-        };
+        let view = SuperArrayV::from(SuperArray::from_arrays(vec![
+            arr_i64![1, 2, 3],
+            arr_str32!["x", "y"],
+            arr_f64![0.5, 1.5],
+        ]));
 
         let resolved = view.resolve_batches();
         assert!(resolved.field.is_none(), "the view remains without a Field");
@@ -1731,18 +1693,10 @@ mod tests {
     fn test_resolve_batches_text_straggler_becomes_null() {
         use crate::MaskedArray;
 
-        let view = SuperArrayV {
-            slices: vec![
-                ArrayV::from(Array::from_float64(
-                    crate::FloatArray::<f64>::from_slice(&[1.0, 2.0]),
-                )),
-                ArrayV::from(Array::from_string32(
-                    crate::StringArray::<u32>::from_slice(&["a"]),
-                )),
-            ],
-            len: 3,
-            field: None,
-        };
+        let view = SuperArrayV::from(SuperArray::from_arrays(vec![
+            Array::from_float64(crate::FloatArray::<f64>::from_slice(&[1.0, 2.0])),
+            Array::from_string32(crate::StringArray::<u32>::from_slice(&["a"])),
+        ]));
 
         let resolved = view.resolve_batches();
         assert_eq!(resolved.len, 3);
@@ -1763,7 +1717,7 @@ mod tests {
     fn test_resolve_batches_empty_view() {
         let field = Arc::new(Field::new("x", ArrowType::Int32, false, None));
         let empty = SuperArrayV {
-            slices: Vec::new(),
+            slices: Default::default(),
             len: 0,
             field: Some(field),
         };
@@ -1780,18 +1734,11 @@ mod tests {
     #[test]
     fn test_from_super_array_view_for_array_view() {
         let field = Arc::new(Field::new("x", ArrowType::Float64, false, None));
-        let view = SuperArrayV {
-            slices: vec![
-                ArrayV::from(Array::from_float64(
-                    crate::FloatArray::<f64>::from_slice(&[1.0, 2.0]),
-                )),
-                ArrayV::from(Array::from_int32(
-                    crate::IntegerArray::<i32>::from_slice(&[3]),
-                )),
-            ],
-            len: 3,
-            field: Some(field),
-        };
+        let mut view = SuperArrayV::from(SuperArray::from_arrays(vec![
+            Array::from_float64(crate::FloatArray::<f64>::from_slice(&[1.0, 2.0])),
+            Array::from_int32(crate::IntegerArray::<i32>::from_slice(&[3])),
+        ]));
+        view.field = Some(field);
 
         let arr_v: ArrayV = view.into();
         assert_eq!(arr_v.len(), 3);
@@ -1801,13 +1748,10 @@ mod tests {
     #[test]
     fn test_from_super_array_view_for_numeric_array_view() {
         let field = Arc::new(Field::new("x", ArrowType::Float64, false, None));
-        let view = SuperArrayV {
-            slices: vec![ArrayV::from(Array::from_float64(
-                crate::FloatArray::<f64>::from_slice(&[1.0, 2.0]),
-            ))],
-            len: 2,
-            field: Some(field),
-        };
+        let view = SuperArrayV::from(SuperArray::from_arrays_with_field(
+            vec![Array::from_float64(crate::FloatArray::<f64>::from_slice(&[1.0, 2.0]))],
+            field,
+        ));
 
         let num_v: crate::NumericArrayV = view.into();
         assert_eq!(num_v.len(), 2);
@@ -1816,13 +1760,12 @@ mod tests {
     #[test]
     fn test_from_super_array_view_for_boolean_array_view() {
         let field = Arc::new(Field::new("x", ArrowType::Boolean, false, None));
-        let view = SuperArrayV {
-            slices: vec![ArrayV::from(Array::BooleanArray(Arc::new(
+        let view = SuperArrayV::from(SuperArray::from_arrays_with_field(
+            vec![Array::BooleanArray(Arc::new(
                 crate::BooleanArray::from_slice(&[true, false]),
-            )))],
-            len: 2,
-            field: Some(field),
-        };
+            ))],
+            field,
+        ));
 
         let bool_v: crate::BooleanArrayV = view.into();
         assert_eq!(bool_v.len(), 2);
@@ -1832,7 +1775,7 @@ mod tests {
     fn test_from_super_array_view_empty_to_array_view() {
         let field = Arc::new(Field::new("x", ArrowType::Int32, false, None));
         let empty = SuperArrayV {
-            slices: Vec::new(),
+            slices: Default::default(),
             len: 0,
             field: Some(field),
         };
@@ -1849,7 +1792,7 @@ impl From<ArrayV> for SuperArrayV {
     fn from(view: ArrayV) -> Self {
         let len = view.len();
         SuperArrayV {
-            slices: vec![view],
+            slices: vec![view].into(),
             len,
             field: None,
         }
@@ -1866,6 +1809,6 @@ impl From<SuperArray> for SuperArrayV {
 
         let slices: Vec<ArrayV> = super_array.chunks.into_iter().map(ArrayV::from).collect();
 
-        SuperArrayV { slices, len, field }
+        SuperArrayV { slices: slices.into(), len, field }
     }
 }

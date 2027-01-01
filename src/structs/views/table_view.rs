@@ -59,6 +59,7 @@
 //! ```
 
 use std::fmt::{Display, Formatter};
+use std::mem::offset_of;
 use std::sync::Arc;
 
 use ::vec64::CVec;
@@ -68,6 +69,7 @@ use crate::Array;
 use crate::ArrayV;
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
+use crate::structs::utf8::Utf8;
 use crate::traits::concatenate::Concatenate;
 use crate::traits::print::{preview_rows, print_ellipsis_row, print_header_row, print_rule};
 #[cfg(feature = "select")]
@@ -97,14 +99,15 @@ use crate::{Field, FieldArray, Table};
 /// - When `active_col_selection` is set, all access methods filter transparently.
 ///   The underlying `fields` and `cols` vectors retain the full schema so that
 ///   selections can be composed or cleared without reallocating.
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableV {
     /// Table name
-    pub name: String,
+    name: Utf8,
     /// Full schema - one entry per column in the parent table
     pub fields: CVec<Arc<Field>>,
     /// Full column windows - one ArrayV per column, all with the same (offset, len)
-    pub cols: Vec<ArrayV>,
+    pub cols: CVec<ArrayV>,
     /// Row offset from start of parent table
     pub offset: usize,
     /// Number of rows in the window
@@ -115,6 +118,22 @@ pub struct TableV {
     #[cfg(feature = "select")]
     pub active_col_selection: Option<CVec<usize>>,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    assert!(offset_of!(TableV, name) == 0);
+    assert!(offset_of!(TableV, fields) == 3 * size_of::<usize>());
+    assert!(offset_of!(TableV, cols) == 6 * size_of::<usize>());
+    assert!(offset_of!(TableV, offset) == 9 * size_of::<usize>());
+    assert!(offset_of!(TableV, len) == 10 * size_of::<usize>());
+    #[cfg(feature = "select")]
+    assert!(offset_of!(TableV, active_col_selection) == 11 * size_of::<usize>());
+    #[cfg(feature = "select")]
+    assert!(size_of::<TableV>() == 14 * size_of::<usize>());
+    #[cfg(not(feature = "select"))]
+    assert!(size_of::<TableV>() == 11 * size_of::<usize>());
+    assert!(align_of::<TableV>() == align_of::<usize>());
+};
 
 impl TableV {
     /// Constructs a new TableV from its fields and columns, with every column active.
@@ -128,15 +147,17 @@ impl TableV {
         offset: usize,
         len: usize,
     ) -> Self {
-        Self {
-            name: name.into(),
+        let mut view = Self {
+            name: Default::default(),
             fields: fields.into(),
-            cols,
+            cols: cols.into(),
             offset,
             len,
             #[cfg(feature = "select")]
             active_col_selection: None,
-        }
+        };
+        view.set_name(name);
+        view
     }
 
     /// Returns one view spanning `self` followed by `other` when both view
@@ -333,6 +354,12 @@ impl TableV {
     #[inline]
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Sets the name.
+    #[inline]
+    pub fn set_name(&mut self, name: impl Into<String>) {
+        self.name = Utf8::from(name.into());
     }
 
     /// Returns the names of all active columns.

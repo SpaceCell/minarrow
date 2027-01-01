@@ -635,7 +635,7 @@ impl ByteSize for TableV {
         // The view counts its name plus the field schema strings and the
         // window bytes of the active columns, so a column selection narrows
         // the figure the same way it narrows every other access method
-        self.name.len()
+        self.name().len()
             + self
                 .active_col_indices()
                 .into_iter()
