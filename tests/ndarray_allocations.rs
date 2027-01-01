@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Checks that the shape and strides of up to five dimensions are stored inline
+//! Checks that arrays with up to five dimensions do not allocate for their shape
 //! Run with:
 //!     cargo test --test ndarray_allocations --features ndarray
 #[cfg(all(feature = "ndarray", test))]
@@ -47,7 +47,7 @@ mod ndarray_allocations {
     static COUNTING: Counting = Counting;
 
     #[test]
-    fn clones_up_to_five_dimensions_do_not_allocate() {
+    fn shapes_up_to_five_dimensions_do_not_allocate() {
         let values = [1.0; 64];
         for (shape, for_shape) in [
             (&[][..], 0),
@@ -60,13 +60,13 @@ mod ndarray_allocations {
             (&[2, 2, 2, 2, 2, 2], 2),
         ] {
             let len = shape.iter().product();
-            let array = NdArray::from_slice(&values[..len], shape);
             let before = ALLOCATIONS.get();
-            let clone = array.clone();
+            let array = NdArray::from_slice(&values[..len], shape);
             let allocations = ALLOCATIONS.get() - before;
 
-            assert_eq!(allocations, for_shape, "shape {shape:?}");
-            assert_eq!(clone.shape(), shape);
+            // The values and their `Arc` are allocated for every array.
+            assert_eq!(allocations, 2 + for_shape, "shape {shape:?}");
+            assert_eq!(array.shape(), shape);
         }
     }
 }

@@ -1084,8 +1084,23 @@ impl NdDims {
     /// Build dims from a shape slice, computing compact column-major
     /// strides.
     pub(crate) fn from_shape(shape: &[usize]) -> Self {
-        let strides = col_major_strides(shape);
-        Self::from_shape_and_strides(shape, &strides)
+        match *shape {
+            [a] => NdDims::D1 { shape: [a], strides: [1] },
+            [a, b] => NdDims::D2 { shape: [a, b], strides: [1, a] },
+            [a, b, c] => NdDims::D3 { shape: [a, b, c], strides: [1, a, a * b] },
+            [a, b, c, d] => NdDims::D4 {
+                shape: [a, b, c, d],
+                strides: [1, a, a * b, a * b * c],
+            },
+            [a, b, c, d, e] => NdDims::D5 {
+                shape: [a, b, c, d, e],
+                strides: [1, a, a * b, a * b * c, a * b * c * d],
+            },
+            _ => NdDims::Dn {
+                shape: shape.into(),
+                strides: col_major_strides(shape).into(),
+            },
+        }
     }
 
     /// Build dims from explicit shape and strides.
