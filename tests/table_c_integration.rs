@@ -78,6 +78,7 @@ mod table_c_integration {
         #[cfg(feature = "chunked")]
         fn c_super_table_check(
             table: *const SuperTable,
+            rust_size: usize,
             name: *const Text,
             col_names: *const Text,
             n_cols: usize,
@@ -316,6 +317,7 @@ mod table_c_integration {
         let ok = unsafe {
             c_super_table_check(
                 table,
+                size_of::<SuperTable>(),
                 &name.into(),
                 cols.as_ptr(),
                 cols.len(),

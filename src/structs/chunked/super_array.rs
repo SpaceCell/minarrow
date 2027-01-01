@@ -137,13 +137,6 @@ pub struct SuperArray {
     pub field: Option<Arc<Field>>,
     /// Optional null counts per chunk. If present, must have same length as `chunks`.
     pub null_counts: Option<CVec<usize>>,
-    /// Shared category dictionary for this column when its type is
-    /// categorical and the `shared_dict` feature is on. Sibling chunks
-    /// pushed into the same `SuperArray` all share this manager's
-    /// dictionary, so codes are mutually meaningful across them. New
-    /// values arrive via `push(chunk)`.
-    #[cfg(feature = "shared_dict")]
-    pub(crate) category_manager: Option<CategoryManagerT>,
 }
 
 // Compile-time checks for the C-ABI compatible layout.
@@ -151,14 +144,12 @@ const _: () = {
     assert!(offset_of!(SuperArray, chunks) == 0);
     assert!(offset_of!(SuperArray, field) == 3 * size_of::<usize>());
     assert!(offset_of!(SuperArray, null_counts) == 4 * size_of::<usize>());
-    #[cfg(not(feature = "shared_dict"))]
     assert!(size_of::<SuperArray>() == 7 * size_of::<usize>());
     assert!(align_of::<SuperArray>() == align_of::<usize>());
 };
 
 impl PartialEq for SuperArray {
-    /// Equality compares chunk data, field metadata, and null counts. The
-    /// `category_manager` is derived from `chunks` and not compared.
+    /// Equality compares chunk data, field metadata, and null counts.
     fn eq(&self, other: &Self) -> bool {
         self.chunks == other.chunks
             && self.field == other.field
@@ -176,8 +167,6 @@ impl SuperArray {
             chunks: Default::default(),
             field: None,
             null_counts: None,
-            #[cfg(feature = "shared_dict")]
-            category_manager: None,
         }
     }
 
@@ -207,11 +196,9 @@ impl SuperArray {
             chunks: chunks.into(),
             field: None,
             null_counts: None,
-            #[cfg(feature = "shared_dict")]
-            category_manager: None,
         };
         #[cfg(feature = "shared_dict")]
-        sa.rebuild_category_manager();
+        CategoryManagerT::add_remap_cats(&mut None, sa.chunks.iter_mut());
         sa
     }
 
@@ -262,11 +249,9 @@ impl SuperArray {
             chunks: chunks.into(),
             field: Some(field),
             null_counts: None,
-            #[cfg(feature = "shared_dict")]
-            category_manager: None,
         };
         #[cfg(feature = "shared_dict")]
-        sa.rebuild_category_manager();
+        CategoryManagerT::add_remap_cats(&mut None, sa.chunks.iter_mut());
         Ok(sa)
     }
 
@@ -303,11 +288,9 @@ impl SuperArray {
             chunks: chunks.into(),
             field: None,
             null_counts: Some(null_counts.into()),
-            #[cfg(feature = "shared_dict")]
-            category_manager: None,
         };
         #[cfg(feature = "shared_dict")]
-        sa.rebuild_category_manager();
+        CategoryManagerT::add_remap_cats(&mut None, sa.chunks.iter_mut());
         sa
     }
 
@@ -381,11 +364,9 @@ impl SuperArray {
             chunks: arrays.into(),
             field: Some(field),
             null_counts: Some(null_counts),
-            #[cfg(feature = "shared_dict")]
-            category_manager: None,
         };
         #[cfg(feature = "shared_dict")]
-        sa.rebuild_category_manager();
+        CategoryManagerT::add_remap_cats(&mut None, sa.chunks.iter_mut());
         Ok(sa)
     }
 
@@ -452,11 +433,9 @@ impl SuperArray {
             chunks: arrays.into(),
             field: Some(field),
             null_counts: Some(null_counts),
-            #[cfg(feature = "shared_dict")]
-            category_manager: None,
         };
         #[cfg(feature = "shared_dict")]
-        sa.rebuild_category_manager();
+        CategoryManagerT::add_remap_cats(&mut None, sa.chunks.iter_mut());
         Ok(sa)
     }
 
@@ -622,7 +601,7 @@ impl SuperArray {
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut chunk = chunk;
         #[cfg(feature = "shared_dict")]
-        CategoryManagerT::add_remap_cats(&mut self.category_manager, std::iter::once(&mut chunk));
+        self.add_dict_categories(&mut chunk);
         self.chunks.push(chunk);
     }
 
@@ -655,7 +634,7 @@ impl SuperArray {
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut chunk = chunk;
         #[cfg(feature = "shared_dict")]
-        CategoryManagerT::add_remap_cats(&mut self.category_manager, std::iter::once(&mut chunk));
+        self.add_dict_categories(&mut chunk);
         self.chunks.push(chunk);
         self.null_counts.get_or_insert_default().push(null_count);
     }
@@ -732,7 +711,7 @@ impl SuperArray {
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut array = chunk.array;
         #[cfg(feature = "shared_dict")]
-        CategoryManagerT::add_remap_cats(&mut self.category_manager, std::iter::once(&mut array));
+        self.add_dict_categories(&mut array);
         self.chunks.push(array);
         self.null_counts.get_or_insert_default().push(chunk.null_count);
         Ok(())
@@ -803,7 +782,7 @@ impl SuperArray {
             self.field = other.field;
             self.null_counts = other.null_counts;
             #[cfg(feature = "shared_dict")]
-            self.rebuild_category_manager();
+            CategoryManagerT::add_remap_cats(&mut None, self.chunks.iter_mut());
             return Ok(());
         }
 
@@ -840,7 +819,9 @@ impl SuperArray {
 
         // Move the inserted chunks onto the existing dictionary
         #[cfg(feature = "shared_dict")]
-        CategoryManagerT::add_remap_cats(&mut self.category_manager, other.chunks.iter_mut());
+        for chunk in other.chunks.iter_mut() {
+            self.add_dict_categories(chunk);
+        }
 
         // Handle edge cases: prepend or append to a chunk without splitting
         if local_index == 0 {
@@ -1169,7 +1150,7 @@ impl SuperArray {
     /// - Chunks that already match the target pass through without penalty.
     /// - The conversion per chunk delegates to `Array::check_unify_batch_dtype`.
     /// - Categorical dictionaries are merged across the resolved chunks
-    ///   via `rebuild_category_manager` when the `shared_dict` feature is on.
+    ///   via `CategoryManagerT::add_remap_cats` when the `shared_dict` feature is on.
     #[cfg(all(feature = "allow_mixed_array_batches", feature = "views"))]
     pub fn resolve_batches(self) -> SuperArray {
         if self.chunks.is_empty() {
@@ -1203,41 +1184,38 @@ impl SuperArray {
             chunks: chunks.into(),
             field,
             null_counts: None,
-            #[cfg(feature = "shared_dict")]
-            category_manager: None,
         };
         #[cfg(feature = "shared_dict")]
-        sa.rebuild_category_manager();
+        CategoryManagerT::add_remap_cats(&mut None, sa.chunks.iter_mut());
         sa
     }
 
-    /// Borrow the column's `CategoryManagerT`, or `None` if the column
-    /// is not categorical or no chunks have been pushed yet.
+    /// Returns the column's `CategoryManagerT`, which holds the dictionary of
+    /// the first categorical chunk, or `None` if there is no categorical chunk.
     ///
     /// This accessor is for sharing-association: two `CategoricalArray`s
     /// whose dictionaries point at the same `Arc<Dictionary>` (check
     /// via `Dictionary::shares_with`) are in the same sharing group.
-    /// New values arrive through `push(chunk)`, not through this borrow.
+    /// New values arrive through `push(chunk)`, not through this handle.
     #[cfg(feature = "shared_dict")]
     #[inline]
-    pub fn category_manager(&self) -> Option<&CategoryManagerT> {
-        self.category_manager.as_ref()
+    pub fn category_manager(&self) -> Option<CategoryManagerT> {
+        let first = self.chunks.iter().find(|chunk| chunk.is_categorical_array())?;
+        CategoryManagerT::install_from(&mut first.clone())
     }
 
-    /// Rebuild `category_manager` from the current `chunks`. Used by
-    /// constructors that take a `Vec<Array>` upfront and need to set up
-    /// the manager afterwards. The first chunk's dictionary is taken as
-    /// the starting state; subsequent chunks' dictionaries are folded in
-    /// by the same logic as `push`.
+    /// Join the incoming chunk to the dictionary of the first categorical chunk.
+    /// Its codes are remapped, unless it already uses that dictionary.
     #[cfg(feature = "shared_dict")]
-    pub(crate) fn rebuild_category_manager(&mut self) {
-        self.category_manager = None;
-        if self.chunks.is_empty() {
+    fn add_dict_categories(&self, incoming: &mut Array) {
+        if !incoming.is_categorical_array() {
             return;
         }
-        let mut chunks = std::mem::take(&mut self.chunks);
-        CategoryManagerT::add_remap_cats(&mut self.category_manager, chunks.iter_mut());
-        self.chunks = chunks;
+        let first = self.chunks.iter().find(|chunk| chunk.is_categorical_array());
+        if first.is_some_and(|first| !first.shares_dictionary_with(incoming)) {
+            let mut manager = self.category_manager();
+            CategoryManagerT::add_remap_cats(&mut manager, std::iter::once(incoming));
+        }
     }
 }
 
@@ -1279,17 +1257,11 @@ impl From<FieldArray> for SuperArray {
 // Single chunk without field metadata
 impl From<Array> for SuperArray {
     fn from(array: Array) -> Self {
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
-        let mut sa = SuperArray {
+        SuperArray {
             chunks: vec![array].into(),
             field: None,
             null_counts: None,
-            #[cfg(feature = "shared_dict")]
-            category_manager: None,
-        };
-        #[cfg(feature = "shared_dict")]
-        sa.rebuild_category_manager();
-        sa
+        }
     }
 }
 
@@ -1349,13 +1321,17 @@ impl Consolidate for SuperArray {
     ///
     /// A zero-chunk SuperArray consolidates to a zero-row Array of the
     /// declared field's dtype, or `Array::Null` when no field is set.
-    fn consolidate(self) -> Array {
+    #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
+    fn consolidate(mut self) -> Array {
         if self.chunks.is_empty() {
             return match self.field.as_ref() {
                 Some(f) => Array::from_arrow_dtype(&f.dtype),
                 None => Array::Null,
             };
         }
+        // Chunks added through the `chunks` field can have other dictionaries.
+        #[cfg(feature = "shared_dict")]
+        CategoryManagerT::add_remap_cats(&mut None, self.chunks.iter_mut());
         #[cfg(feature = "arena")]
         {
             self.consolidate_arena()
@@ -1464,11 +1440,9 @@ impl Concatenate for SuperArray {
                 None => self.field.or(other.field),
             },
             null_counts,
-            #[cfg(feature = "shared_dict")]
-            category_manager: None,
         };
         #[cfg(feature = "shared_dict")]
-        sa.rebuild_category_manager();
+        CategoryManagerT::add_remap_cats(&mut None, sa.chunks.iter_mut());
         Ok(sa)
     }
 }
@@ -2413,6 +2387,54 @@ mod tests {
             }
             _ => panic!("expected U32 dispatch"),
         }
+    }
+
+    // Chunks added by hand are joined to the first dictionary before consolidating.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn consolidate_joins_chunks_with_other_dictionaries() {
+        use crate::arr_cat32;
+
+        let mut sa = SuperArray::new();
+        sa.push(arr_cat32!("Perth", "Sydney"));
+        sa.chunks.push(arr_cat32!("Hobart", "Perth"));
+        sa.chunks.push(arr_cat32!("Sydney", "Darwin"));
+        let column = sa.consolidate().str().cat32();
+        let strings: Vec<_> = (0..column.len()).map(|i| column.get_str(i).unwrap()).collect();
+        assert_eq!(strings, ["Perth", "Sydney", "Hobart", "Perth", "Sydney", "Darwin"]);
+    }
+
+    // Incoming chunks join the dictionary of whichever chunk is first at the time.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn test_category_manager_follows_the_first_chunk() {
+        use crate::{arr_cat32, arr_i32};
+
+        let joined = |sa: &SuperArray| -> Vec<bool> {
+            let manager = sa.category_manager().unwrap();
+            sa.chunks.iter().map(|chunk| manager.shares_with(chunk)).collect()
+        };
+        let mut sa = SuperArray::new();
+        assert!(sa.category_manager().is_none());
+        sa.push(arr_cat32!("a", "b"));
+        sa.push(arr_cat32!("b", "c"));
+        assert_eq!(joined(&sa), [true, true]);
+        assert_eq!(sa.category_manager().unwrap().len(), 3);
+
+        sa.chunks.insert(0, arr_cat32!("x", "x"));
+        assert_eq!(joined(&sa), [true, false, false]);
+        sa.push(arr_cat32!("a", "x"));
+        assert_eq!(joined(&sa), [true, false, false, true]);
+        assert_eq!(sa.chunks[3].str().cat32().indices(), &[1, 0]);
+
+        sa.chunks.remove(0);
+        assert_eq!(joined(&sa), [true, true, false]);
+
+        sa.chunks.clear();
+        assert!(sa.category_manager().is_none());
+        sa.push(arr_cat32!("z", "z"));
+        assert_eq!(sa.category_manager().unwrap().len(), 1);
+        assert!(SuperArray::from(arr_i32!(1, 2)).category_manager().is_none());
     }
 
     #[cfg(feature = "decimal")]

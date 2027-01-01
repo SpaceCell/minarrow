@@ -529,7 +529,7 @@ fn max_cap<T: Integer>() -> usize {
 // =============================================================================
 
 /// Holds a `Dictionary` of any supported code width, allowing parent containers
-/// (`SuperTable`, `SuperArray`) to store an entry per categorical column without
+/// (`SuperTable`, `SuperArray`) to return the dictionary of a categorical column without
 /// a type parameter for each column's width. Each variant holds the column's
 /// typed `Dictionary`. Cloning increments the underlying `Arc` reference count.
 #[derive(Debug, Clone)]
@@ -640,7 +640,7 @@ impl CategoryManagerT {
     /// Non-categorical chunks are skipped.
     ///
     /// This is the entry point for parent containers (`SuperTable`,
-    /// `SuperArray`) that hold a per-column manager slot. The per-chunk
+    /// `SuperArray`) that join their chunks to one dictionary. The per-chunk
     /// install / merge dichotomy lives here so the parent does not
     /// need to express it.
     pub fn add_remap_cats<'a, I>(slot: &mut Option<Self>, chunks: I)
