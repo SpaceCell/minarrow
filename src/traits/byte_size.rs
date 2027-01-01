@@ -802,7 +802,7 @@ impl<T: crate::Float> ByteSize for XArray<T> {
             .iter()
             .map(|axis| {
                 axis.name.capacity()
-                    + axis.coords.as_ref().map(|c| c.est_bytes()).unwrap_or(0)
+                    + axis.coords().map(|c| c.est_bytes()).unwrap_or(0)
             })
             .sum();
         data_bytes + coord_bytes
@@ -821,7 +821,7 @@ impl<T: crate::Float> ByteSize for XArray<T> {
             .axes()
             .iter()
             .map(|axis| {
-                axis.name.len() + axis.coords.as_ref().map_or(0, |c| c.logical_bytes())
+                axis.name().len() + axis.coords().map_or(0, |c| c.logical_bytes())
             })
             .sum();
         data_bytes + coord_bytes

@@ -122,7 +122,7 @@ pub struct ArrayV {
     null_count: AtomicUsize,
 }
 
-// Compile-time checks for the size and field positions that C programs rely on.
+// Compile-time checks for the C-ABI compatible layout.
 const _: () = {
     // Includes the padding required by the alignment of the array.
     assert!(

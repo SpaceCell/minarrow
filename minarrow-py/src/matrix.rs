@@ -154,7 +154,7 @@ impl PyMatrix {
 
     #[getter]
     fn name(&self) -> Option<&str> {
-        self.0.name.as_deref()
+        self.0.name()
     }
 
     /// The number of rows, so a matrix reads like a sequence of them.
@@ -237,7 +237,7 @@ impl PyMatrix {
     }
 
     fn __repr__(&self) -> String {
-        match &self.0.name {
+        match self.0.name() {
             Some(name) => format!(
                 "Matrix('{name}', {} rows x {} cols, f64)",
                 self.0.n_rows, self.0.n_cols

@@ -35,6 +35,7 @@
 
 use std::fmt;
 use std::fmt::{Display, Formatter};
+use std::mem::offset_of;
 
 use ::vec64::CVec;
 use crate::enums::error::MinarrowError;
@@ -51,6 +52,7 @@ use crate::traits::consolidate::Consolidate;
 use crate::traits::print::nested_text;
 use crate::traits::shape::Shape;
 use crate::traits::type_unions::Float;
+use crate::structs::utf8::Utf8;
 use crate::Vec64;
 
 /// Borrowed view over an arbitrary `[offset .. offset + len)` axis-0 window
@@ -61,13 +63,27 @@ use crate::Vec64;
 ///   and sharing rank and trailing shape.
 /// - Rank, trailing shape, and the parent's name are cached so an empty
 ///   window keeps its dimensionality and identity.
+///
+/// The layout is C-ABI compatible.
+#[repr(C)]
 #[derive(Clone)]
 pub struct SuperNdArrayV<T> {
     pub slices: CVec<NdArrayV<T>>,
     ndim: usize,
     inner_shape: CVec<usize>,
-    name: String,
+    name: Utf8,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    const WORD: usize = size_of::<usize>();
+    assert!(size_of::<SuperNdArrayV<f64>>() == 10 * WORD);
+    assert!(align_of::<SuperNdArrayV<f64>>() == align_of::<usize>());
+    assert!(offset_of!(SuperNdArrayV<f64>, slices) == 0);
+    assert!(offset_of!(SuperNdArrayV<f64>, ndim) == 3 * WORD);
+    assert!(offset_of!(SuperNdArrayV<f64>, inner_shape) == 4 * WORD);
+    assert!(offset_of!(SuperNdArrayV<f64>, name) == 7 * WORD);
+};
 
 impl<T: Float> SuperNdArrayV<T> {
     /// Constructs a new SuperNdArrayV from its fields, where every slice has `ndim`
@@ -82,7 +98,7 @@ impl<T: Float> SuperNdArrayV<T> {
             slices: slices.into(),
             ndim,
             inner_shape: inner_shape.into(),
-            name,
+            name: name.into(),
         }
     }
 
@@ -110,6 +126,12 @@ impl<T: Float> SuperNdArrayV<T> {
     /// The parent array's name.
     #[inline]
     pub fn name(&self) -> &str { &self.name }
+
+    /// Sets the name of this view. The parent array keeps its own name.
+    #[inline]
+    pub fn set_name(&mut self, name: impl Into<String>) {
+        self.name = Utf8::from(name.into());
+    }
 
     /// Number of constituent slices.
     #[inline]
@@ -488,7 +510,7 @@ impl<T: Float> From<SuperNdArray<T>> for SuperNdArrayV<T> {
             .iter()
             .map(|b| NdArrayV::from_ndarray(b.clone()))
             .collect();
-        SuperNdArrayV::new(slices, ndim, inner_shape, super_nd.name)
+        SuperNdArrayV::new(slices, ndim, inner_shape, super_nd.name.into())
     }
 }
 
@@ -504,6 +526,20 @@ impl<T: Float> From<SuperNdArrayV<T>> for SuperNdArray<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_are_kept_and_replaced() {
+        let mut array = two_batch_2d();
+        array.set_name("ticks");
+        assert_eq!(array.name(), "ticks");
+
+        let mut view = SuperNdArrayV::from(array.clone());
+        assert_eq!(view.name(), "ticks");
+        view.set_name("window");
+        assert_eq!(view.slice(0, 1).name(), "window");
+        assert_eq!(array.name(), "ticks");
+        assert_eq!(SuperNdArray::from(view).name(), "window");
+    }
 
     fn two_batch_2d() -> SuperNdArray<f64> {
         SuperNdArray::from_batches(
@@ -698,6 +734,6 @@ mod tests {
         let nd = v.consolidate();
         assert_eq!(nd.ndim(), 2);
         assert_eq!(nd.shape(), &[0, 3]);
-        assert_eq!(nd.name.as_deref(), Some("empty"));
+        assert_eq!(nd.name(), Some("empty"));
     }
 }

@@ -9,6 +9,7 @@
 
 use std::fmt;
 use std::fmt::{Display, Formatter};
+use std::mem::offset_of;
 use std::ops::Index;
 
 use crate::enums::error::MinarrowError;
@@ -38,12 +39,25 @@ use crate::structs::matrix::Matrix;
 /// shared internal buffer, with its own offset and dimension metadata.
 /// This enables slicing, axis selection, transposition, and axis
 /// permutation without copying the underlying data.
+///
+/// The layout is C-ABI compatible.
+#[repr(C)]
 #[derive(Clone)]
 pub struct NdArrayV<T> {
     pub(crate) source: NdArray<T>,
     pub(crate) offset: usize,
     pub(crate) dims: NdDims,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    const WORD: usize = size_of::<usize>();
+    assert!(size_of::<NdArrayV<f64>>() == 27 * WORD);
+    assert!(align_of::<NdArrayV<f64>>() == align_of::<usize>());
+    assert!(offset_of!(NdArrayV<f64>, source) == 0);
+    assert!(offset_of!(NdArrayV<f64>, offset) == 15 * WORD);
+    assert!(offset_of!(NdArrayV<f64>, dims) == 16 * WORD);
+};
 
 impl<T: Float> NdArrayV<T> {
     /// Create a view over an NdArray with the given offset and dimensions.
@@ -146,16 +160,15 @@ impl<T: Float> NdArrayV<T> {
     /// Like `get`, but skips bounds checks.
     ///
     /// # Safety
-    /// The caller guarantees each index is within its dimension.
+    /// The caller guarantees each index is within its dimension, and that there are
+    /// no more indices than dimensions.
     #[inline(always)]
     pub unsafe fn get_unchecked(&self, indices: &[usize]) -> T {
-        let strides = self.dims.strides();
-        let mut off = self.offset;
-        for d in 0..indices.len() {
-            off += indices[d] * strides[d];
-        }
         // SAFETY: in-bounds indices produce an in-bounds flat offset.
-        unsafe { *self.source.data.as_slice().get_unchecked(off) }
+        unsafe {
+            let off = self.offset + self.dims.offset_unchecked(indices);
+            *self.source.data.as_slice().get_unchecked(off)
+        }
     }
 
     /// Compute flat offset.
@@ -456,7 +469,7 @@ impl<T: Float> RowSelection for NdArrayV<T> {
         NdArrayV::from_ndarray(gather_obs_mask_impl(
             &mask,
             self.dims.shape(),
-            self.source.name.clone(),
+            self.source.name().map(Into::into),
             |idx| self.get(idx),
         ))
     }
@@ -943,6 +956,33 @@ mod tests {
     fn permute_axes_out_of_bounds_axis_panics() {
         let a = NdArray::<f64>::new(&[2, 3, 4]);
         let _ = a.as_view().permute_axes(&[0, 1, 3]);
+    }
+
+    #[test]
+    fn get_unchecked_matches_get_for_every_rank() {
+        for shape in [&[][..], &[5], &[2, 3], &[2, 3, 2], &[2, 1, 3, 2], &[2, 3, 1, 2, 2], &[2; 6], &[2; 7]] {
+            let len = shape.iter().product();
+            let data: Vec<f64> = (0..len).map(|x| x as f64).collect();
+            let array = NdArray::from_slice(&data, shape);
+            let view = array.as_view();
+            for (i, expected) in data.iter().enumerate() {
+                let mut rest = i;
+                let index: Vec<usize> = shape
+                    .iter()
+                    .map(|&size| {
+                        let position = rest % size;
+                        rest /= size;
+                        position
+                    })
+                    .collect();
+                assert_eq!(array.get(&index), *expected, "{shape:?} {index:?}");
+                // SAFETY: `index` has one position for each dimension, within its size.
+                unsafe {
+                    assert_eq!(array.get_unchecked(&index), *expected, "{shape:?} {index:?}");
+                    assert_eq!(view.get_unchecked(&index), *expected, "{shape:?} {index:?}");
+                }
+            }
+        }
     }
 
     #[test]

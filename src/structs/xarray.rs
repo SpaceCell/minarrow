@@ -37,6 +37,7 @@
 
 use std::fmt;
 use std::fmt::{Display, Formatter};
+use std::mem::offset_of;
 
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
@@ -60,7 +61,8 @@ use std::ops::Range;
 use crate::traits::print::print_ndarray_body;
 use crate::traits::type_unions::Float;
 use crate::traits::{concatenate::Concatenate, shape::Shape};
-use crate::{Array, Field, StringArray, Table};
+use crate::structs::utf8::Utf8;
+use crate::{Array, Field, StringArray, Table, Vec64};
 
 #[cfg(feature = "views")]
 use crate::structs::views::ndarray_view::NdArrayV;
@@ -147,11 +149,24 @@ macro_rules! delegate {
 /// let col0 = xa.select(&[("feat", &0)]);
 /// assert_eq!(col0.ndim(), 1);
 /// ```
+///
+/// # Layout
+/// The layout is C-ABI compatible.
+#[repr(C)]
 #[derive(Clone)]
 pub struct XArray<T> {
     data: NdArrayE<T>,
-    axes: Vec<Axis>,
+    axes: Vec64<Axis>,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    const DATA: usize = size_of::<NdArrayE<f64>>();
+    assert!(size_of::<XArray<f64>>() == DATA + 3 * size_of::<usize>());
+    assert!(align_of::<XArray<f64>>() == align_of::<usize>());
+    assert!(offset_of!(XArray<f64>, data) == 0);
+    assert!(offset_of!(XArray<f64>, axes) == DATA);
+};
 
 impl<T: Float> XArray<T> {
     /// Create with named dimensions, no coordinates.
@@ -187,7 +202,7 @@ impl<T: Float> XArray<T> {
             "XArray: {} axes for {}D array", axes.len(), data.ndim()
         );
         for (i, ax) in axes.iter().enumerate() {
-            if let Some(ref coords) = ax.coords {
+            if let Some(coords) = ax.coords() {
                 assert_eq!(
                     coords.len(), data.shape()[i],
                     "XArray: axis '{}' has {} coords but dimension size is {}",
@@ -195,7 +210,7 @@ impl<T: Float> XArray<T> {
                 );
             }
         }
-        XArray { data: NdArrayE::Owned(data), axes }
+        XArray { data: NdArrayE::Owned(data), axes: axes.into() }
     }
 
     /// Create from NdArray with auto-generated dim names.
@@ -214,7 +229,7 @@ impl<T: Float> XArray<T> {
             "XArray: {} axes for {}D view", axes.len(), view.ndim()
         );
         for (i, ax) in axes.iter().enumerate() {
-            if let Some(ref coords) = ax.coords {
+            if let Some(coords) = ax.coords() {
                 assert_eq!(
                     coords.len(), view.shape()[i],
                     "XArray: axis '{}' has {} coords but dimension size is {}",
@@ -222,7 +237,7 @@ impl<T: Float> XArray<T> {
                 );
             }
         }
-        XArray { data: NdArrayE::View(view), axes }
+        XArray { data: NdArrayE::View(view), axes: axes.into() }
     }
 
     // ****************************************************************
@@ -407,7 +422,7 @@ impl<T: Float> XArray<T> {
     /// Rename an axis.
     pub fn rename_dim(&mut self, old: &str, new: &str) {
         let idx = self.dim(old);
-        self.axes[idx].name = new.to_string();
+        self.axes[idx].set_name(new);
     }
 
     /// Assign or replace coordinates for a named axis.
@@ -419,13 +434,13 @@ impl<T: Float> XArray<T> {
             "XArray: coords length {} does not match axis '{}' size {}",
             coords.len(), dim_name, dim_size
         );
-        self.axes[idx].coords = Some(coords);
+        self.axes[idx].coords = coords;
     }
 
     /// Remove coordinates from a named axis.
     pub fn drop_coords(&mut self, dim_name: &str) {
         let idx = self.dim(dim_name);
-        self.axes[idx].coords = None;
+        self.axes[idx].coords = Array::Null;
     }
 
     // ****************************************************************
@@ -461,9 +476,9 @@ impl<T: Float> XArray<T> {
             if collapse {
                 new_axes[idx] = None;
             } else {
-                let mut narrowed = Axis::named(&self.axes[idx].name);
-                if let Some(ref coords) = self.axes[idx].coords {
-                    narrowed.coords = Some(coords.slice_clone(start, end - start));
+                let mut narrowed = Axis::named(self.axes[idx].name());
+                if let Some(coords) = self.axes[idx].coords() {
+                    narrowed.coords = coords.slice_clone(start, end - start);
                 }
                 new_axes[idx] = Some(narrowed);
             }
@@ -471,7 +486,7 @@ impl<T: Float> XArray<T> {
 
         let view = self.slice(&refs);
         let result_axes: Vec<Axis> = new_axes.into_iter().flatten().collect();
-        XArray { data: NdArrayE::View(view), axes: result_axes }
+        XArray::from_view(view, result_axes)
     }
 
     /// Slice the underlying NdArray/NdArrayV positionally and zero-copy.
@@ -511,7 +526,7 @@ impl<T: Float> XArray<T> {
             .collect();
 
         let view = self.slice(&refs);
-        Ok(XArray { data: NdArrayE::View(view), axes: new_axes })
+        Ok(XArray::from_view(view, new_axes))
     }
 
     /// Select a single position by coordinate value. Panics if not found.
@@ -548,9 +563,9 @@ impl<T: Float> XArray<T> {
             .enumerate()
             .map(|(i, ax)| {
                 if i == dim_idx {
-                    let mut narrowed = Axis::named(&ax.name);
-                    if let Some(ref coords) = ax.coords {
-                        narrowed.coords = Some(coords.slice_clone(start, end - start));
+                    let mut narrowed = Axis::named(ax.name());
+                    if let Some(coords) = ax.coords() {
+                        narrowed.coords = coords.slice_clone(start, end - start);
                     }
                     narrowed
                 } else {
@@ -560,7 +575,7 @@ impl<T: Float> XArray<T> {
             .collect();
 
         let view = self.slice(&refs);
-        Ok(XArray { data: NdArrayE::View(view), axes: new_axes })
+        Ok(XArray::from_view(view, new_axes))
     }
 
     /// Select a range by coordinate value bounds. Panics if no values
@@ -598,7 +613,7 @@ impl<T: Float> XArray<T> {
             .collect();
 
         let view = self.slice(&refs);
-        Ok(XArray { data: NdArrayE::View(view), axes: new_axes })
+        Ok(XArray::from_view(view, new_axes))
     }
 
     /// Select the position whose coordinate is closest to `value`.
@@ -658,7 +673,7 @@ impl<T: Float> XArray<T> {
         let new_axes = dim_order.iter()
             .map(|name| self.ax(name).clone())
             .collect();
-        Ok(XArray { data: NdArrayE::Owned(inner), axes: new_axes })
+        Ok(XArray::with_axes(inner, new_axes))
     }
 
 }
@@ -673,7 +688,7 @@ impl XArray<f64> {
             });
         }
         let n_cols = self.shape()[1];
-        let fields: Vec<Field> = if let Some(ref coords) = self.axes[1].coords {
+        let fields: Vec<Field> = if let Some(coords) = self.axes[1].coords() {
             (0..n_cols).map(|i| {
                 let name = coords.value_to_string(i);
                 Field::new(name, ArrowType::Float64, false, None)
@@ -696,15 +711,29 @@ impl XArray<f64> {
 
 /// Either owned NdArray or zero-copy NdArrayV.
 /// Enables XArray to be a single type regardless of ownership.
+///
+/// The variant numbers are part of the layout, and 1 stays reserved for `View`
+/// when the `views` feature is off.
+#[repr(C, u8)]
 #[derive(Clone)]
 pub(crate) enum NdArrayE<T> {
     /// The array's own shared buffer makes clones a refcount bump and
     /// lets views borrow the parent zero-copy, with copy-on-write
     /// mutation.
-    Owned(NdArray<T>),
+    Owned(NdArray<T>) = 0,
     #[cfg(feature = "views")]
-    View(NdArrayV<T>),
+    View(NdArrayV<T>) = 1,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    #[cfg(feature = "views")]
+    const LARGEST: usize = size_of::<NdArrayV<f64>>();
+    #[cfg(not(feature = "views"))]
+    const LARGEST: usize = size_of::<NdArray<f64>>();
+    assert!(size_of::<NdArrayE<f64>>() == size_of::<usize>() + LARGEST);
+    assert!(align_of::<NdArrayE<f64>>() == align_of::<usize>());
+};
 
 // ****************************************************************
 // Axis
@@ -716,11 +745,23 @@ pub(crate) enum NdArrayE<T> {
 /// corresponding NdArray dimension. Coordinates may be stored as any
 /// Minarrow Array type. Value-based selection resolves numeric, string,
 /// and datetime coordinates.
+///
+/// `Array::Null` is stored when there are no coordinates, and [`Axis::coords`]
+/// returns `None` for it. The layout is C-ABI compatible.
+#[repr(C)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Axis {
-    pub name: String,
-    pub coords: Option<Array>,
+    pub(crate) name: Utf8,
+    coords: Array,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    assert!(size_of::<Axis>() == 64 + size_of::<Array>());
+    assert!(align_of::<Axis>() == 64);
+    assert!(offset_of!(Axis, name) == 0);
+    assert!(offset_of!(Axis, coords) == 64);
+};
 
 /// Scans a typed coordinate slice, widening `start`/`end` over positions
 /// within the inclusive `[lo, hi]` window and counting the matches, so the
@@ -776,12 +817,33 @@ macro_rules! coord_nearest {
 impl Axis {
     /// Named axis without coordinates.
     pub fn named(name: impl Into<String>) -> Self {
-        Axis { name: name.into(), coords: None }
+        Self::with_coords(name, Array::Null)
     }
 
     /// Named axis with coordinate labels.
     pub fn with_coords(name: impl Into<String>, coords: Array) -> Self {
-        Axis { name: name.into(), coords: Some(coords) }
+        Axis { name: Utf8::from(name.into()), coords }
+    }
+
+    /// Returns the axis name.
+    #[inline]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Sets the axis name.
+    #[inline]
+    pub fn set_name(&mut self, name: impl Into<String>) {
+        self.name = Utf8::from(name.into());
+    }
+
+    /// Returns the coordinate labels, or `None` when the axis has none.
+    #[inline]
+    pub fn coords(&self) -> Option<&Array> {
+        match &self.coords {
+            Array::Null => None,
+            coords => Some(coords),
+        }
     }
 
     /// Position of a coordinate value on this axis. String and
@@ -790,7 +852,7 @@ impl Axis {
     /// coordinates in their native domain (i64, u64, or f64).
     #[cfg(all(feature = "views", feature = "select", feature = "scalar_type"))]
     pub(crate) fn try_coord_pos(&self, value: &Scalar) -> Result<usize, MinarrowError> {
-        let coords = self.coords.as_ref().ok_or_else(|| MinarrowError::ShapeError {
+        let coords = self.coords().ok_or_else(|| MinarrowError::ShapeError {
             message: format!("axis '{}' has no coordinates for value lookup", self.name),
         })?;
         let n = coords.len();
@@ -885,7 +947,7 @@ impl Axis {
         low: &Scalar,
         high: &Scalar,
     ) -> Result<(usize, usize), MinarrowError> {
-        let coords = self.coords.as_ref().ok_or_else(|| MinarrowError::ShapeError {
+        let coords = self.coords().ok_or_else(|| MinarrowError::ShapeError {
             message: format!("axis '{}' has no coordinates for range lookup", self.name),
         })?;
         let n = coords.len();
@@ -1012,7 +1074,7 @@ impl Axis {
     /// exact lookup instead. Ties resolve to the earliest position.
     #[cfg(all(feature = "views", feature = "select", feature = "scalar_type"))]
     pub(crate) fn try_coord_nearest(&self, value: &Scalar) -> Result<usize, MinarrowError> {
-        let coords = self.coords.as_ref().ok_or_else(|| MinarrowError::ShapeError {
+        let coords = self.coords().ok_or_else(|| MinarrowError::ShapeError {
             message: format!("axis '{}' has no coordinates for nearest lookup", self.name),
         })?;
         let found = match coords {
@@ -1155,9 +1217,8 @@ impl<T: Float> Concatenate for XArray<T> {
         for (i, (a, b)) in self_axes.into_iter().zip(other_axes.into_iter()).enumerate() {
             if i == 0 {
                 let merged_coords = match (a.coords, b.coords) {
-                    (Some(ca), Some(cb)) => Some(ca.concat(cb)?),
-                    (None, None) => None,
-                    _ => {
+                    (Array::Null, Array::Null) => Array::Null,
+                    (Array::Null, _) | (_, Array::Null) => {
                         return Err(MinarrowError::IncompatibleTypeError {
                             from: "XArray",
                             to: "XArray",
@@ -1167,11 +1228,13 @@ impl<T: Float> Concatenate for XArray<T> {
                             )),
                         });
                     }
+                    (ca, cb) => ca.concat(cb)?,
                 };
                 new_axes.push(Axis { name: a.name, coords: merged_coords });
             } else {
                 let coords = match (a.coords, b.coords) {
-                    (Some(ca), Some(cb)) => {
+                    (Array::Null, coords) | (coords, Array::Null) => coords,
+                    (ca, cb) => {
                         if ca != cb {
                             return Err(MinarrowError::IncompatibleTypeError {
                                 from: "XArray",
@@ -1182,17 +1245,14 @@ impl<T: Float> Concatenate for XArray<T> {
                                 )),
                             });
                         }
-                        Some(ca)
+                        ca
                     }
-                    (Some(ca), None) => Some(ca),
-                    (None, Some(cb)) => Some(cb),
-                    (None, None) => None,
                 };
                 new_axes.push(Axis { name: a.name, coords });
             }
         }
 
-        Ok(XArray { data: NdArrayE::Owned(new_data), axes: new_axes })
+        Ok(XArray::with_axes(new_data, new_axes))
     }
 }
 
@@ -1223,7 +1283,7 @@ impl<T: Float> fmt::Debug for XArray<T> {
         let dims: Vec<String> = self.axes.iter()
             .zip(shape.iter())
             .map(|(ax, &size)| {
-                let label = if ax.coords.is_some() { " (labelled)" } else { "" };
+                let label = if ax.coords().is_some() { " (labelled)" } else { "" };
                 format!("{}={}{}", ax.name, size, label)
             })
             .collect();
@@ -1245,7 +1305,7 @@ impl<T: Float + Display> Display for XArray<T> {
             .iter()
             .zip(shape.iter())
             .map(|(axis, &size)| {
-                if axis.coords.is_some() {
+                if axis.coords().is_some() {
                     format!("{}={} (labelled)", axis.name, size)
                 } else {
                     format!("{}={}", axis.name, size)
@@ -1285,7 +1345,7 @@ impl TryFrom<Table> for XArray<f64> {
             )),
         );
 
-        Ok(XArray { data: NdArrayE::Owned(data), axes: vec![obs_axis, feat_axis] })
+        Ok(XArray::with_axes(data, vec![obs_axis, feat_axis]))
     }
 }
 
@@ -1314,8 +1374,9 @@ mod tests {
     use super::*;
     #[cfg(all(feature = "views", feature = "select"))]
     use crate::nd;
+    use std::ptr::from_ref;
     use std::sync::Arc;
-    use crate::{FloatArray, NumericArray, FieldArray};
+    use crate::{FloatArray, NumericArray, FieldArray, arr_f64};
 
     #[cfg(all(feature = "views", feature = "select"))]
     #[test]
@@ -1380,6 +1441,36 @@ mod tests {
         ))
     }
 
+    // *** Layout ******************************************************
+
+    #[test]
+    fn storage_variant_numbers() {
+        fn number(data: &NdArrayE<f64>) -> u8 {
+            // SAFETY: the variant number is the first byte.
+            unsafe { from_ref(data).cast::<u8>().read() }
+        }
+
+        assert_eq!(number(&NdArrayE::Owned(make_2d())), 0);
+        #[cfg(feature = "views")]
+        assert_eq!(number(&NdArrayE::View(make_2d().as_view())), 1);
+    }
+
+    #[test]
+    fn axis_name_and_coords() {
+        let mut axis = Axis::named("obs");
+        assert_eq!(axis.name(), "obs");
+        assert!(axis.coords().is_none());
+        assert_eq!(axis.coords, Array::Null);
+
+        axis.set_name("feat");
+        assert_eq!(axis.name(), "feat");
+
+        let coords = arr_f64![10.0, 20.0];
+        let axis = Axis::with_coords("feat", coords.clone());
+        assert_eq!(axis.coords(), Some(&coords));
+        assert_ne!(axis, Axis::named("feat"));
+    }
+
     // *** Construction ************************************************
 
     #[test]
@@ -1412,8 +1503,8 @@ mod tests {
             Axis::with_coords("feat", float_coords(&[10.0, 20.0])),
         ];
         let xa = XArray::with_axes(make_2d(), axes);
-        assert!(xa.ax("feat").coords.is_some());
-        assert!(xa.ax("obs").coords.is_none());
+        assert!(xa.ax("feat").coords().is_some());
+        assert!(xa.ax("obs").coords().is_none());
     }
 
     // *** Axis access *************************************************
@@ -1421,7 +1512,7 @@ mod tests {
     #[test]
     fn ax_and_dim() {
         let xa = XArray::new(make_2d(), &["obs", "feat"]);
-        assert_eq!(xa.ax("feat").name, "feat");
+        assert_eq!(xa.ax("feat").name(), "feat");
         assert_eq!(xa.dim("obs"), 0);
         assert_eq!(xa.dim("feat"), 1);
     }
@@ -1466,11 +1557,11 @@ mod tests {
     #[test]
     fn assign_and_drop_coords() {
         let mut xa = XArray::new(make_2d(), &["obs", "feat"]);
-        assert!(xa.ax("feat").coords.is_none());
+        assert!(xa.ax("feat").coords().is_none());
         xa.assign_coords("feat", float_coords(&[10.0, 20.0]));
-        assert!(xa.ax("feat").coords.is_some());
+        assert!(xa.ax("feat").coords().is_some());
         xa.drop_coords("feat");
-        assert!(xa.ax("feat").coords.is_none());
+        assert!(xa.ax("feat").coords().is_none());
     }
 
     // *** Positional selection ****************************************
@@ -1516,7 +1607,7 @@ mod tests {
         );
         xa.assign_coords("obs", float_coords(&[10.0, 20.0, 30.0, 40.0]));
         let result = xa.select(&[("obs", &(1..3))]);
-        let coords = result.ax("obs").coords.as_ref().unwrap();
+        let coords = result.ax("obs").coords().unwrap();
         assert_eq!(coords.len(), 2);
     }
 
@@ -1756,7 +1847,7 @@ mod tests {
         );
         b.assign_coords("obs", float_coords(&[2.0, 3.0]));
         let c = a.concat(b).unwrap();
-        let coords = c.ax("obs").coords.as_ref().unwrap();
+        let coords = c.ax("obs").coords().unwrap();
         assert_eq!(coords.len(), 4);
     }
 
@@ -1780,7 +1871,7 @@ mod tests {
         let table = Table::new("patients".to_string(), Some(vec![c0, c1]));
         let xa = XArray::try_from(table).unwrap();
         assert_eq!(xa.dim_names(), vec!["patients", "feature"]);
-        assert!(xa.ax("feature").coords.is_some());
+        assert!(xa.ax("feature").coords().is_some());
     }
 
     #[test]
@@ -1936,7 +2027,7 @@ mod tests {
             &["obs", "feat"],
         );
         let c = a.concat(b).unwrap();
-        let coords = c.ax("feat").coords.as_ref().unwrap();
+        let coords = c.ax("feat").coords().unwrap();
         assert_eq!(*coords, float_coords(&[10.0, 20.0]));
     }
 

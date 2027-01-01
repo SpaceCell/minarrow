@@ -85,7 +85,7 @@ pub struct BooleanArrayV {
     null_count: AtomicUsize,
 }
 
-// Compile-time checks for the size and field positions that C programs rely on.
+// Compile-time checks for the C-ABI compatible layout.
 const _: () = {
     assert!(size_of::<BooleanArrayV>() == size_of::<Arc<BooleanArray<()>>>() + 3 * size_of::<usize>());
     assert!(offset_of!(BooleanArrayV, array) == 0);
