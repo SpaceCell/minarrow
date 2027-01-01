@@ -244,9 +244,9 @@ impl SuperTable {
             }
             let first = &first.cols[col_idx].array;
             if !CategoryManagerT::ptr_eq(first, array) {
-                let mut manager = CategoryManagerT::install_from(first);
-                let array = &mut Arc::make_mut(incoming).cols[col_idx].array;
-                CategoryManagerT::add_remap_cats(&mut manager, std::iter::once(array));
+                if let Some(manager) = CategoryManagerT::install_from(first) {
+                    manager.add_remap_cat(&mut Arc::make_mut(incoming).cols[col_idx].array);
+                }
             }
         }
     }

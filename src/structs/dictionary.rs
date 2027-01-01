@@ -659,27 +659,29 @@ impl CategoryManagerT {
         }
     }
 
-    /// Install or merge a sequence of categorical chunks into `slot`.
-    ///
-    /// If `slot` is `None`, the first categorical chunk seeds it via
-    /// `install_from`. Subsequent chunks are merged through
-    /// `add_remap_cat`, which adds each chunk's dictionary values into
-    /// the shared store and remaps codes if the union shifted them.
-    /// Non-categorical chunks are skipped.
-    ///
-    /// This is the entry point for parent containers (`SuperTable`,
-    /// `SuperArray`) that join their chunks to one dictionary. The per-chunk
-    /// install / merge dichotomy lives here so the parent does not
-    /// need to express it.
-    pub fn add_remap_cats<'a, I>(slot: &mut Option<Self>, chunks: I)
-    where
-        I: IntoIterator<Item = &'a mut crate::Array>,
-    {
-        for chunk in chunks {
-            match slot {
-                Some(m) => m.add_remap_cat(chunk),
-                None => *slot = Self::install_from(chunk),
+    /// Merges the dictionary of `incoming` into that of the first categorical array in
+    /// `arrays`. Does nothing if they already share one, or there is none to merge into.
+    pub(crate) fn merge_into(arrays: &[crate::Array], incoming: &mut crate::Array) {
+        if !incoming.is_categorical_array() {
+            return;
+        }
+        let Some(first) = arrays.iter().find(|array| array.is_categorical_array()) else {
+            return;
+        };
+        if !Self::ptr_eq(first, incoming) {
+            if let Some(manager) = Self::install_from(first) {
+                manager.add_remap_cat(incoming);
             }
+        }
+    }
+
+    /// Merges the dictionaries of `arrays` into that of the first categorical array.
+    pub(crate) fn merge_all(arrays: &mut [crate::Array]) {
+        let Some(manager) = arrays.iter().find_map(Self::install_from) else {
+            return;
+        };
+        for array in arrays {
+            manager.add_remap_cat(array);
         }
     }
 

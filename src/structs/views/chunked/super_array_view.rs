@@ -185,12 +185,9 @@ impl SuperArrayV {
         #[cfg(feature = "shared_dict")]
         {
             use crate::ffi::arrow_dtype::ArrowType;
+            use crate::structs::dictionary::CategoryManagerT;
             if matches!(dtype, ArrowType::Dictionary(_)) {
-                let mut mgr: Option<crate::structs::dictionary::CategoryManagerT> = None;
-                crate::structs::dictionary::CategoryManagerT::add_remap_cats(
-                    &mut mgr,
-                    arrays.iter_mut(),
-                );
+                CategoryManagerT::merge_all(&mut arrays);
             }
         }
 
