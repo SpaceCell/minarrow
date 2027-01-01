@@ -45,8 +45,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(feature = "parallel_proc")]
 use rayon::iter::{IntoParallelRefIterator, IntoParallelRefMutIterator};
 
-use self::hash::RandomState;
 use super::field_array::FieldArray;
+use super::hash::RandomState;
 use super::utf8::Utf8;
 use ::vec64::CVec;
 #[cfg(feature = "views")]
@@ -58,24 +58,8 @@ use crate::ffi::arrow_dtype::ArrowType;
 use crate::traits::{concatenate::Concatenate, print::nested_text, shape::Shape};
 use crate::{Field, Table};
 
-// String hash of `Dictionary`, used with fixed seeds in `INDEX_HASHER`.
-#[allow(dead_code)]
-#[path = "dictionary/hash.rs"]
-mod hash;
-
 // Global counter for unnamed cube instances
 static UNNAMED_COUNTER: AtomicUsize = AtomicUsize::new(1);
-
-/// Hash function for finding tables by name in `Cube::index`.
-///
-/// Uses fixed seeds, as programs that share a `Cube` must calculate the same hash for the
-/// same name. The values are the first 256 bits of the fractional part of pi.
-const INDEX_HASHER: RandomState = RandomState::with_seeds([
-    0x243f_6a88_85a3_08d3,
-    0x1319_8a2e_0370_7344,
-    0xa409_3822_299f_31d0,
-    0x082e_fa98_ec4e_6c89,
-]);
 
 /// # Cube - 3D Type for Advanced Analysis Use Cases
 ///
@@ -366,7 +350,7 @@ impl Cube {
     pub fn remove_table_at(&mut self, idx: usize) -> bool {
         if idx < self.tables.len() {
             let name = self.tables[idx].name();
-            let slot = self.find_slot(INDEX_HASHER.hash_one(name) >> 32, name);
+            let slot = self.find_slot(RandomState::FIXED.hash_one(name) >> 32, name);
             if let Some(mut slot) = slot.filter(|&slot| self.index[slot] != 0) {
                 self.index[slot] = 0;
                 // Move later entries back into the gap, as searches stop at an empty slot.
@@ -511,7 +495,7 @@ impl Cube {
 
     /// Resolve a group key to its table position.
     pub fn resolve(&self, key: &str) -> Option<usize> {
-        let slot = self.find_slot(INDEX_HASHER.hash_one(key) >> 32, key)?;
+        let slot = self.find_slot(RandomState::FIXED.hash_one(key) >> 32, key)?;
         (self.index[slot] as u32 as usize).checked_sub(1)
     }
 
@@ -554,7 +538,7 @@ impl Cube {
     fn index_table(&mut self, idx: usize) {
         let position = u32::try_from(idx + 1).expect("too many tables for a Cube");
         let name = self.tables[idx].name();
-        let hash = INDEX_HASHER.hash_one(name) >> 32;
+        let hash = RandomState::FIXED.hash_one(name) >> 32;
         let mut slot = self.find_slot(hash, name);
         // Grow the index when it is more than 40% full, to keep searches short.
         if slot.is_none() || 2 * self.index.len() < 5 * self.tables.len() {
@@ -1524,21 +1508,6 @@ mod tests {
         for name in ["", "  "] {
             let cube = Cube::new(name, vec![tbl!("t", fa_i64!("id", 1))], None);
             assert!(cube.name().starts_with("UnnamedCube"), "{}", cube.name());
-        }
-    }
-
-    // Protects the hash in the layout of `Cube` against accidental changes.
-    #[cfg(target_endian = "little")]
-    #[test]
-    fn table_name_hashes_are_fixed() {
-        for (name, hash) in [
-            ("", 0xc1e8_b2c2_d2b5_2d32),
-            ("BTC", 0x4218_c5a4_de98_dc6b),
-            ("東京", 0x7915_5f2b_2946_f6dc),
-            ("2027-01-01", 0xf831_ed86_8b94_6af0),
-            ("a name that is longer than sixteen bytes", 0x4e9f_ea80_05fb_270a),
-        ] {
-            assert_eq!(INDEX_HASHER.hash_one(name), hash, "{name}");
         }
     }
 

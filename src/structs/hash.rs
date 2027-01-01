@@ -2,17 +2,18 @@
 
 //! # String hash
 //!
-//! Seeded hash of a dictionary string.
+//! Seeded hash of a string, for `Dictionary` and `Cube`.
 //!
 //! The result depends only on the text, the seeds and the byte order of the
 //! processor. It is the same for every compiler, target feature and release, which
-//! allows programs to share a dictionary.
+//! allows programs to share a dictionary or a cube.
 //!
 //! Adapted from `ahash` 0.8.12: the non-AES version in `src/fallback_hash.rs` and
 //! `src/operations.rs`, with the steps of its `AHasherStr`, which hashes a single
 //! string. Copyright (c) 2018 Tom Kaitchuck, used under the Apache License,
 //! Version 2.0.
 
+#[cfg(feature = "shared_dict")]
 use std::hash::{BuildHasher, RandomState as StdRandomState};
 
 /// Seeds of the string hash.
@@ -27,8 +28,20 @@ pub(super) struct RandomState {
 const _: () = assert!(size_of::<RandomState>() == 32);
 
 impl RandomState {
+    /// Fixed seeds, for hashes that must be the same in every program.
+    ///
+    /// The values are the first 256 bits of the fractional part of pi.
+    #[cfg(feature = "cube")]
+    pub(super) const FIXED: Self = Self::with_seeds([
+        0x243f_6a88_85a3_08d3,
+        0x1319_8a2e_0370_7344,
+        0xa409_3822_299f_31d0,
+        0x082e_fa98_ec4e_6c89,
+    ]);
+
     /// Creates a state with random seeds, from the same source as the standard
     /// library's hash maps.
+    #[cfg(feature = "shared_dict")]
     pub(super) fn new() -> Self {
         let random = StdRandomState::new();
         Self::with_seeds([0u64, 1, 2, 3].map(|i| random.hash_one(i)))
@@ -191,6 +204,25 @@ mod tests {
                 let hash = RandomState::with_seeds(seeds).hash_one(&text[..len]);
                 assert_eq!(hash, expected.hash_one(text[..len].to_owned()), "length {len}");
             }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "cube", target_endian = "little"))]
+mod fixed_tests {
+    use super::RandomState;
+
+    // Protects the hash in the layout of `Cube` against accidental changes.
+    #[test]
+    fn fixed_hashes_do_not_change() {
+        for (name, hash) in [
+            ("", 0xc1e8_b2c2_d2b5_2d32),
+            ("BTC", 0x4218_c5a4_de98_dc6b),
+            ("東京", 0x7915_5f2b_2946_f6dc),
+            ("2027-01-01", 0xf831_ed86_8b94_6af0),
+            ("a name that is longer than sixteen bytes", 0x4e9f_ea80_05fb_270a),
+        ] {
+            assert_eq!(RandomState::FIXED.hash_one(name), hash, "{name}");
         }
     }
 }

@@ -56,9 +56,9 @@ use std::ptr::{from_ref, null_mut};
 use std::sync::atomic::Ordering::{Acquire, Release};
 use std::sync::atomic::{AtomicPtr, AtomicU32};
 
-use super::hash::RandomState;
 use super::mutex::{self, UNLOCKED};
 use super::slots::{AtomicWord, FIRST_LOG2, HAS_NARROW, SLOTS_ALIGN, Slots, find, insert};
+use crate::structs::hash::RandomState;
 use crate::traits::type_unions::Integer;
 
 /// Number of low hash bits that select the shard.
@@ -454,7 +454,7 @@ mod tests {
 
     use ::vec64::AppendOnlyVec;
     use super::super::futex;
-    use super::super::hash::RandomState;
+    use crate::structs::hash::RandomState;
     use super::super::mutex::{CONTENDED, LOCKED, UNLOCKED};
     use super::{N_INDEX_SHARDS, SMALL_STRINGS, ShardedIndex, Shards};
     use crate::traits::type_unions::Integer;

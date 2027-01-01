@@ -213,6 +213,8 @@ pub mod structs {
     pub mod dictionary;
     pub mod field;
     pub mod field_array;
+    #[cfg(any(feature = "cube", feature = "shared_dict"))]
+    mod hash;
     #[cfg(feature = "decimal")]
     pub mod int128;
     #[cfg(feature = "matrix")]
