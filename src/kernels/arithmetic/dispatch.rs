@@ -47,7 +47,8 @@ use crate::kernels::arithmetic::simd::{
     fma_masked_body_f32_simd, fma_masked_body_f64_simd, int_dense_body_simd, int_masked_body_simd,
 };
 use crate::kernels::arithmetic::std::{
-    float_dense_body_std, float_masked_body_std, int_dense_body_std, int_masked_body_std,
+    float_dense_body_std, float_masked_body_std, fma_masked_words, int_dense_body_std,
+    int_masked_body_std,
 };
 #[cfg(feature = "datetime")]
 use crate::kernels::bitmask::merge_bitmasks_to_new;
@@ -383,12 +384,23 @@ macro_rules! impl_apply_fma_float {
             match mask {
                 Some(mask) => {
                     // Masked FMA: a * b + acc with null handling
-                    for i in 0..len {
-                        if unsafe { mask.get_unchecked(i) } {
-                            out[i] = lhs[i] * rhs[i] + acc[i];
-                        } else {
-                            out[i] = 0 as $ty;  // Initialize masked values to zero
-                            out_mask.set(i, false);
+                    let start = if len < 64 {
+                        0
+                    } else {
+                        fma_masked_words(lhs, rhs, acc, mask, &mut out, &mut out_mask, |a, b, c| a * b + c)
+                    };
+                    if start < len {
+                        // Read both mask buffers once, as each access checks the storage type.
+                        let bits = mask.bits.as_slice();
+                        let out_bits: &mut [u8] = &mut out_mask.bits;
+                        for i in start..len {
+                            let bit = 1u8 << (i % 8);
+                            if bits[i / 8] & bit != 0 {
+                                out[i] = lhs[i] * rhs[i] + acc[i];
+                            } else {
+                                out[i] = 0 as $ty;  // Initialise masked values to zero
+                                out_bits[i / 8] &= !bit;
+                            }
                         }
                     }
                     Ok(FloatArray {

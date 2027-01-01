@@ -417,10 +417,18 @@ name = "contains"
 harness = false
 
 [[bench]]
+name = "ctmap"
+harness = false
+
+[[bench]]
 name = "array_views"
 harness = false
 required-features = ["views"]
 
 [[bench]]
 name = "buffer"
+harness = false
+
+[[bench]]
+name = "shared_buffer"
 harness = false

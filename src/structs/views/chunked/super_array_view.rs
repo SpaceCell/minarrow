@@ -1626,7 +1626,7 @@ mod tests {
     #[test]
     fn test_check_unify_batch_dtype_timestamp_matches_its_field() {
         use crate::{Dt, DatetimeArray, TimeUnit};
-        let dtype = Dt::Timestamp(TimeUnit::Milliseconds, Some("UTC".to_string()));
+        let dtype = Dt::Timestamp(TimeUnit::Milliseconds, Some("UTC".into()));
         let arr = Array::from_datetime_i64(DatetimeArray::<i64>::from_slice(
             &[1_000, 2_000],
             dtype.clone(),

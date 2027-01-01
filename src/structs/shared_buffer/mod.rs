@@ -34,6 +34,7 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::hash::Hash;
 use std::hash::Hasher;
+use std::mem::offset_of;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicPtr, AtomicUsize};
 
@@ -85,6 +86,17 @@ pub struct SharedBuffer {
     data: AtomicPtr<()>, // header or null
     vtable: &'static Vtable,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    const WORD: usize = size_of::<usize>();
+    assert!(size_of::<SharedBuffer>() == 4 * WORD);
+    assert!(align_of::<SharedBuffer>() == align_of::<usize>());
+    assert!(offset_of!(SharedBuffer, ptr) == 0);
+    assert!(offset_of!(SharedBuffer, len) == WORD);
+    assert!(offset_of!(SharedBuffer, data) == 2 * WORD);
+    assert!(offset_of!(SharedBuffer, vtable) == 3 * WORD);
+};
 
 impl SharedBuffer {
     /// Constructs a new, empty `SharedBuffer`
@@ -200,7 +212,9 @@ impl SharedBuffer {
     where
         T: AsRef<[u8]> + Send + Sync + 'static,
     {
-        unsafe fn drop_typed<T: AsRef<[u8]> + Send + Sync + 'static>(ptr: *mut ()) {
+        unsafe extern "C-unwind" fn drop_typed<T: AsRef<[u8]> + Send + Sync + 'static>(
+            ptr: *mut (),
+        ) {
             unsafe {
                 drop(Box::from_raw(ptr as *mut Owned<T>));
             }
@@ -270,7 +284,7 @@ impl SharedBuffer {
     /// unless they span the whole allocation.
     #[inline]
     pub fn into_vec(self) -> Vec<u8> {
-        unsafe { (self.vtable.to_vec)(&self.data, self.ptr, self.len) }
+        unsafe { (self.vtable.to_vec)(&self.data, self.ptr, self.len) }.into()
     }
 
     /// Attempts to convert into an owned, SIMD-aligned `Vec64<u8>`.
@@ -627,6 +641,25 @@ mod tests {
         let ptr = v.as_ptr();
         let converted = SharedBuffer::from_vec64(v).into_vec64();
         assert_eq!(converted.as_ptr(), ptr);
+    }
+
+    #[test]
+    fn conversions_keep_the_capacity_of_reused_allocations() {
+        for buffer in promotable_buffers() {
+            let is_vec64 = [&PROMO64_EVEN_VT, &PROMO64_ODD_VT]
+                .iter()
+                .any(|vtable| ptr::eq(buffer.vtable, *vtable));
+            let ptr = buffer.as_ptr();
+            let (converted, capacity) = if is_vec64 {
+                let v = buffer.into_vec64();
+                (v.as_ptr(), v.capacity())
+            } else {
+                let v = buffer.into_vec();
+                (v.as_ptr(), v.capacity())
+            };
+            assert_eq!(converted, ptr);
+            assert!(capacity >= 8);
+        }
     }
 
     #[test]

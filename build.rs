@@ -49,6 +49,23 @@ fn main() {
 
     #[cfg(feature = "c_ffi_tests")]
     cc::Build::new()
+        .file("tests/c_inspect_ctmap.c")
+        .compile("cinspect_ctmap");
+
+    #[cfg(feature = "c_ffi_tests")]
+    println!("cargo:rerun-if-changed=tests/c_inspect_ctmap.c");
+
+    #[cfg(feature = "c_ffi_tests")]
+    cc::Build::new()
+        .std("c11")
+        .file("tests/c_inspect_array.c")
+        .compile("cinspect_array");
+
+    #[cfg(feature = "c_ffi_tests")]
+    println!("cargo:rerun-if-changed=tests/c_inspect_array.c");
+
+    #[cfg(feature = "c_ffi_tests")]
+    cc::Build::new()
         .file("tests/c_inspect_buffer.c")
         .compile("cinspect_buffer");
 
@@ -57,6 +74,15 @@ fn main() {
 
     #[cfg(feature = "c_ffi_tests")]
     cc::Build::new()
+        .file("tests/c_inspect_shared_buffer.c")
+        .compile("cinspect_shared_buffer");
+
+    #[cfg(feature = "c_ffi_tests")]
+    println!("cargo:rerun-if-changed=tests/c_inspect_shared_buffer.c");
+
+    #[cfg(feature = "c_ffi_tests")]
+    cc::Build::new()
+        .std("c11")
         .file("tests/c_inspect_ndarray.c")
         .compile("cinspect_ndarray");
 

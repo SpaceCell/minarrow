@@ -44,7 +44,7 @@ use crate::Bitmask;
 use num_traits::{One, PrimInt, ToPrimitive, WrappingAdd, WrappingMul, WrappingSub, Zero};
 
 use crate::enums::operators::ArithmeticOperator;
-use crate::kernels::arithmetic::std::wrapping_pow_u32;
+use crate::kernels::arithmetic::std::{fma_masked_words, masked_words, wrapping_pow_u32};
 use crate::kernels::bitmask::simd::all_true_mask_simd;
 use crate::utils::{simd_mask, write_simd_mask_bits};
 
@@ -338,6 +338,24 @@ pub fn int_masked_body_simd<T, const LANES: usize>(
     // Limit chunks to the whole words of the masks.
     let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
     let mut i = 0;
+    // Run whole mask words first for operations that are valid on every input, as
+    // reading the masks once per 64 rows is faster than once per SIMD chunk.
+    if n >= 64 {
+        let whole = n.min(mask.len()).min(out_mask.len()) / 64 * 64;
+        let (rhs, out) = (&rhs[..whole], &mut out[..whole]);
+        match op {
+            ArithmeticOperator::Add => {
+                i = masked_words(lhs, rhs, mask, out, out_mask, |x, y| x.wrapping_add(&y));
+            }
+            ArithmeticOperator::Subtract => {
+                i = masked_words(lhs, rhs, mask, out, out_mask, |x, y| x.wrapping_sub(&y));
+            }
+            ArithmeticOperator::Multiply => {
+                i = masked_words(lhs, rhs, mask, out, out_mask, |x, y| x.wrapping_mul(&y));
+            }
+            _ => {}
+        }
+    }
     macro_rules! run {
         ($vec_op:tt) => {{
             while i + LANES <= chunk_end {
@@ -427,8 +445,15 @@ pub fn int_masked_body_simd<T, const LANES: usize>(
     }
 
     // scalar tail
+    if i == n {
+        return;
+    }
+    // Read both mask buffers once, as each access checks the storage type.
+    let bits = mask.bits.as_slice();
+    let out_bits: &mut [u8] = &mut out_mask.bits;
     for j in i..n {
-        let valid = unsafe { mask.get_unchecked(j) };
+        let bit = 1u8 << (j % 8);
+        let valid = bits[j / 8] & bit != 0;
         if valid {
             let (result, final_valid) = match op {
                 ArithmeticOperator::Add => (lhs[j].wrapping_add(&rhs[j]), true),
@@ -463,10 +488,14 @@ pub fn int_masked_body_simd<T, const LANES: usize>(
                 }
             };
             out[j] = result;
-            unsafe { out_mask.set_unchecked(j, final_valid) };
+            if final_valid {
+                out_bits[j / 8] |= bit;
+            } else {
+                out_bits[j / 8] &= !bit;
+            }
         } else {
             out[j] = T::zero();
-            unsafe { out_mask.set_unchecked(j, false) };
+            out_bits[j / 8] &= !bit;
         }
     }
 }
@@ -496,9 +525,31 @@ pub fn float_masked_body_f32_simd<const LANES: usize>(
 
     // Limit chunks to the whole words of the masks.
     let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
+    let mut start = 0;
+    // Run whole mask words first for operations that are valid on every input, as
+    // reading the masks once per 64 rows is faster than once per SIMD chunk.
+    if n >= 64 {
+        let whole = n.min(mask.len()).min(out_mask.len()) / 64 * 64;
+        let (rhs, out) = (&rhs[..whole], &mut out[..whole]);
+        match op {
+            ArithmeticOperator::Add => {
+                start = masked_words(lhs, rhs, mask, out, out_mask, |x, y| x + y);
+            }
+            ArithmeticOperator::Subtract => {
+                start = masked_words(lhs, rhs, mask, out, out_mask, |x, y| x - y);
+            }
+            ArithmeticOperator::Multiply => {
+                start = masked_words(lhs, rhs, mask, out, out_mask, |x, y| x * y);
+            }
+            ArithmeticOperator::Divide => {
+                start = masked_words(lhs, rhs, mask, out, out_mask, |x, y| x / y);
+            }
+            _ => {}
+        }
+    }
     macro_rules! run {
         (|$a:ident, $b:ident| $vec:expr, |$x:ident, $y:ident| $scalar:expr) => {{
-            let mut i = 0;
+            let mut i = start;
             while i + LANES <= chunk_end {
                 let $a = Simd::<f32, LANES>::from_slice(&lhs[i..i + LANES]);
                 let $b = Simd::<f32, LANES>::from_slice(&rhs[i..i + LANES]);
@@ -513,16 +564,23 @@ pub fn float_masked_body_f32_simd<const LANES: usize>(
             }
 
             // The tail covers the remaining rows with the scalar form
+            if i == n {
+                return;
+            }
+            // Read both mask buffers once, as each access checks the storage type.
+            let bits = mask.bits.as_slice();
+            let out_bits: &mut [u8] = &mut out_mask.bits;
             for j in i..n {
-                let valid = unsafe { mask.get_unchecked(j) };
+                let bit = 1u8 << (j % 8);
+                let valid = bits[j / 8] & bit != 0;
                 if valid {
                     let $x = lhs[j];
                     let $y = rhs[j];
                     out[j] = $scalar;
-                    unsafe { out_mask.set_unchecked(j, true) };
+                    out_bits[j / 8] |= bit;
                 } else {
                     out[j] = 0.0;
-                    unsafe { out_mask.set_unchecked(j, false) };
+                    out_bits[j / 8] &= !bit;
                 }
             }
         }};
@@ -564,9 +622,31 @@ pub fn float_masked_body_f64_simd<const LANES: usize>(
 
     // Limit chunks to the whole words of the masks.
     let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
+    let mut start = 0;
+    // Run whole mask words first for operations that are valid on every input, as
+    // reading the masks once per 64 rows is faster than once per SIMD chunk.
+    if n >= 64 {
+        let whole = n.min(mask.len()).min(out_mask.len()) / 64 * 64;
+        let (rhs, out) = (&rhs[..whole], &mut out[..whole]);
+        match op {
+            ArithmeticOperator::Add => {
+                start = masked_words(lhs, rhs, mask, out, out_mask, |x, y| x + y);
+            }
+            ArithmeticOperator::Subtract => {
+                start = masked_words(lhs, rhs, mask, out, out_mask, |x, y| x - y);
+            }
+            ArithmeticOperator::Multiply => {
+                start = masked_words(lhs, rhs, mask, out, out_mask, |x, y| x * y);
+            }
+            ArithmeticOperator::Divide => {
+                start = masked_words(lhs, rhs, mask, out, out_mask, |x, y| x / y);
+            }
+            _ => {}
+        }
+    }
     macro_rules! run {
         (|$a:ident, $b:ident| $vec:expr, |$x:ident, $y:ident| $scalar:expr) => {{
-            let mut i = 0;
+            let mut i = start;
             while i + LANES <= chunk_end {
                 let $a = Simd::<f64, LANES>::from_slice(&lhs[i..i + LANES]);
                 let $b = Simd::<f64, LANES>::from_slice(&rhs[i..i + LANES]);
@@ -581,16 +661,23 @@ pub fn float_masked_body_f64_simd<const LANES: usize>(
             }
 
             // The tail covers the remaining rows with the scalar form
+            if i == n {
+                return;
+            }
+            // Read both mask buffers once, as each access checks the storage type.
+            let bits = mask.bits.as_slice();
+            let out_bits: &mut [u8] = &mut out_mask.bits;
             for j in i..n {
-                let valid = unsafe { mask.get_unchecked(j) };
+                let bit = 1u8 << (j % 8);
+                let valid = bits[j / 8] & bit != 0;
                 if valid {
                     let $x = lhs[j];
                     let $y = rhs[j];
                     out[j] = $scalar;
-                    unsafe { out_mask.set_unchecked(j, true) };
+                    out_bits[j / 8] |= bit;
                 } else {
                     out[j] = 0.0;
-                    unsafe { out_mask.set_unchecked(j, false) };
+                    out_bits[j / 8] &= !bit;
                 }
             }
         }};
@@ -711,6 +798,13 @@ pub fn fma_masked_body_f32_simd<const LANES: usize>(
 
     // Limit chunks to the whole words of the masks.
     let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
+    // Run whole mask words first on hardware with FMA, as reading the masks once
+    // per 64 rows is faster than once per SIMD chunk.
+    if cfg!(target_feature = "fma") && n >= 64 {
+        let whole = n.min(mask.len()).min(out_mask.len()) / 64 * 64;
+        let (rhs, acc, out) = (&rhs[..whole], &acc[..whole], &mut out[..whole]);
+        i = fma_masked_words(lhs, rhs, acc, mask, out, out_mask, |a, b, c| a.mul_add(b, c));
+    }
     while i + LANES <= chunk_end {
         let a = Simd::<f32, LANES>::from_slice(&lhs[i..i + LANES]);
         let b = Simd::<f32, LANES>::from_slice(&rhs[i..i + LANES]);
@@ -728,14 +822,21 @@ pub fn fma_masked_body_f32_simd<const LANES: usize>(
 
     // Scalar tail
 
+    if i == n {
+        return;
+    }
+    // Read both mask buffers once, as each access checks the storage type.
+    let bits = mask.bits.as_slice();
+    let out_bits: &mut [u8] = &mut out_mask.bits;
     for j in i..n {
-        let valid = unsafe { mask.get_unchecked(j) };
+        let bit = 1u8 << (j % 8);
+        let valid = bits[j / 8] & bit != 0;
         if valid {
             out[j] = lhs[j].mul_add(rhs[j], acc[j]);
-            unsafe { out_mask.set_unchecked(j, true) };
+            out_bits[j / 8] |= bit;
         } else {
             out[j] = 0.0;
-            unsafe { out_mask.set_unchecked(j, false) };
+            out_bits[j / 8] &= !bit;
         }
     }
 }
@@ -766,6 +867,13 @@ pub fn fma_masked_body_f64_simd<const LANES: usize>(
 
     // Limit chunks to the whole words of the masks.
     let chunk_end = n.min(mask.len() / 64 * 64).min(out_mask.len() / 64 * 64);
+    // Run whole mask words first on hardware with FMA, as reading the masks once
+    // per 64 rows is faster than once per SIMD chunk.
+    if cfg!(target_feature = "fma") && n >= 64 {
+        let whole = n.min(mask.len()).min(out_mask.len()) / 64 * 64;
+        let (rhs, acc, out) = (&rhs[..whole], &acc[..whole], &mut out[..whole]);
+        i = fma_masked_words(lhs, rhs, acc, mask, out, out_mask, |a, b, c| a.mul_add(b, c));
+    }
     while i + LANES <= chunk_end {
         let a = Simd::<f64, LANES>::from_slice(&lhs[i..i + LANES]);
         let b = Simd::<f64, LANES>::from_slice(&rhs[i..i + LANES]);
@@ -783,14 +891,21 @@ pub fn fma_masked_body_f64_simd<const LANES: usize>(
 
     // Scalar tail
 
+    if i == n {
+        return;
+    }
+    // Read both mask buffers once, as each access checks the storage type.
+    let bits = mask.bits.as_slice();
+    let out_bits: &mut [u8] = &mut out_mask.bits;
     for j in i..n {
-        let valid = unsafe { mask.get_unchecked(j) };
+        let bit = 1u8 << (j % 8);
+        let valid = bits[j / 8] & bit != 0;
         if valid {
             out[j] = lhs[j].mul_add(rhs[j], acc[j]);
-            unsafe { out_mask.set_unchecked(j, true) };
+            out_bits[j / 8] |= bit;
         } else {
             out[j] = 0.0;
-            unsafe { out_mask.set_unchecked(j, false) };
+            out_bits[j / 8] &= !bit;
         }
     }
 }

@@ -20,6 +20,7 @@
 //! - `STATIC_VT`: Read-only static data (no reference counting)
 //! - `PROMO_*_VT`: Lazy heap promotion variants for Vec<u8> and Vec64<u8>
 
+use std::mem::offset_of;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::{ptr, slice};
 
@@ -43,9 +44,9 @@ use crate::structs::shared_buffer::internal::pvec::{
 /// - `clone`: Increments reference count, returns new `SharedBuffer` sharing data
 /// - `drop`: Decrements reference count, destroys storage if unique
 /// - `is_unique`: Returns `true` if exclusively owned (refcount=1)
-/// - `to_vec`: Extracts `Vec<u8>`, reusing the allocation where possible
+/// - `to_vec`: Extracts `Vec<u8>` as a `VecBin`, reusing the allocation where possible
 /// - `to_vec64`: Like `to_vec` but produces SIMD-aligned `Vec64<u8>`
-/// - `memfd_fd`: Returns the memfd file descriptor if this is a memfd-backed buffer
+/// - `memfd_fd`: Returns the memfd file descriptor, or -1 if the buffer is not memfd-backed
 ///
 /// `to_vec` and `to_vec64` set the header pointer to null when they reuse the allocation.
 /// In all other cases the reference stays with the `SharedBuffer`, and is released when
@@ -53,104 +54,183 @@ use crate::structs::shared_buffer::internal::pvec::{
 ///
 /// Each backend defines static `Vtable` instances (e.g., `OWNED_VT`, `STATIC_VT`)
 /// assigned at buffer creation.
+///
+/// The layout is C-ABI compatible.
+#[repr(C)]
 pub(crate) struct Vtable {
-    pub(crate) clone: unsafe fn(&AtomicPtr<()>, *const u8, usize) -> SharedBuffer,
-    pub(crate) drop: unsafe fn(&mut AtomicPtr<()>, *const u8, usize),
-    pub(crate) is_unique: unsafe fn(&AtomicPtr<()>) -> bool,
-    pub(crate) to_vec: unsafe fn(&AtomicPtr<()>, *const u8, usize) -> Vec<u8>,
-    pub(crate) to_vec64: unsafe fn(&AtomicPtr<()>, *const u8, usize) -> Vec64<u8>,
+    pub(crate) clone:
+        unsafe extern "C-unwind" fn(&AtomicPtr<()>, *const u8, usize) -> SharedBuffer,
+    pub(crate) drop: unsafe extern "C-unwind" fn(&mut AtomicPtr<()>, *const u8, usize),
+    pub(crate) is_unique: unsafe extern "C-unwind" fn(&AtomicPtr<()>) -> bool,
+    pub(crate) to_vec: unsafe extern "C-unwind" fn(&AtomicPtr<()>, *const u8, usize) -> VecBin,
+    pub(crate) to_vec64:
+        unsafe extern "C-unwind" fn(&AtomicPtr<()>, *const u8, usize) -> Vec64<u8>,
     /// Returns the memfd file descriptor if this buffer is backed by a memfd.
-    /// Returns None for non-memfd backends.
-    #[cfg(all(target_os = "linux", feature = "memfd"))]
-    pub(crate) memfd_fd: unsafe fn(&AtomicPtr<()>) -> Option<i32>,
+    /// Returns -1 for non-memfd backends.
+    #[cfg_attr(not(all(target_os = "linux", feature = "memfd")), allow(dead_code))]
+    pub(crate) memfd_fd: unsafe extern "C-unwind" fn(&AtomicPtr<()>) -> i32,
 }
 
-/// Vtable for static/const data requiring no reference counting.
-pub(crate) static STATIC_VT: Vtable = Vtable {
-    clone: |_, p, l| SharedBuffer {
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    const WORD: usize = size_of::<usize>();
+    assert!(size_of::<Vtable>() == 6 * WORD);
+    assert!(align_of::<Vtable>() == align_of::<usize>());
+    assert!(offset_of!(Vtable, clone) == 0);
+    assert!(offset_of!(Vtable, drop) == WORD);
+    assert!(offset_of!(Vtable, is_unique) == 2 * WORD);
+    assert!(offset_of!(Vtable, to_vec) == 3 * WORD);
+    assert!(offset_of!(Vtable, to_vec64) == 4 * WORD);
+    assert!(offset_of!(Vtable, memfd_fd) == 5 * WORD);
+
+    assert!(size_of::<VecBin>() == 3 * WORD);
+    assert!(align_of::<VecBin>() == align_of::<usize>());
+    assert!(offset_of!(VecBin, ptr) == 0);
+    assert!(offset_of!(VecBin, len) == WORD);
+    assert!(offset_of!(VecBin, cap) == 2 * WORD);
+};
+
+/// A `Vec<u8>` in fixed-layout form.
+///
+/// Converts to and from `Vec<u8>` without copying. The memory is only freed once it is
+/// converted back.
+#[repr(C)]
+pub(crate) struct VecBin {
+    ptr: *mut u8,
+    len: usize,
+    cap: usize,
+}
+
+impl From<Vec<u8>> for VecBin {
+    #[inline]
+    fn from(v: Vec<u8>) -> Self {
+        let (ptr, len, cap) = v.into_raw_parts();
+        Self { ptr, len, cap }
+    }
+}
+
+impl From<VecBin> for Vec<u8> {
+    #[inline]
+    fn from(v: VecBin) -> Self {
+        // SAFETY: the fields are private, and always come from a `Vec<u8>`.
+        unsafe { Vec::from_raw_parts(v.ptr, v.len, v.cap) }
+    }
+}
+
+/// Copies the bytes into a new `Vec<u8>`.
+pub(crate) unsafe extern "C-unwind" fn copy_to_vec(
+    _: &AtomicPtr<()>,
+    p: *const u8,
+    l: usize,
+) -> VecBin {
+    unsafe { slice::from_raw_parts(p, l) }.to_vec().into()
+}
+
+/// Copies the bytes into a new `Vec64<u8>`.
+pub(crate) unsafe extern "C-unwind" fn copy_to_vec64(
+    _: &AtomicPtr<()>,
+    p: *const u8,
+    l: usize,
+) -> Vec64<u8> {
+    let mut v = Vec64::with_capacity(l);
+    unsafe {
+        v.extend_from_slice(slice::from_raw_parts(p, l));
+    }
+    v
+}
+
+/// Returns -1, as the buffer is not backed by a memfd.
+pub(crate) extern "C-unwind" fn no_memfd_fd(_: &AtomicPtr<()>) -> i32 {
+    -1
+}
+
+extern "C-unwind" fn static_clone(_: &AtomicPtr<()>, p: *const u8, l: usize) -> SharedBuffer {
+    SharedBuffer {
         ptr: p,
         len: l,
         data: AtomicPtr::new(ptr::null_mut()),
         vtable: &STATIC_VT,
-    },
-    drop: |_, _, _| {},
-    is_unique: |_| true,
-    to_vec: |_, p, l| unsafe { slice::from_raw_parts(p, l) }.to_vec(),
-    to_vec64: |_, p, l| {
-        let mut v = Vec64::with_capacity(l);
-        unsafe {
-            v.extend_from_slice(slice::from_raw_parts(p, l));
-        }
-        v
-    },
-    #[cfg(all(target_os = "linux", feature = "memfd"))]
-    memfd_fd: |_| None,
+    }
+}
+
+extern "C-unwind" fn static_drop(_: &mut AtomicPtr<()>, _: *const u8, _: usize) {}
+
+extern "C-unwind" fn static_is_unique(_: &AtomicPtr<()>) -> bool {
+    true
+}
+
+/// Vtable for static/const data requiring no reference counting.
+pub(crate) static STATIC_VT: Vtable = Vtable {
+    clone: static_clone,
+    drop: static_drop,
+    is_unique: static_is_unique,
+    to_vec: copy_to_vec,
+    to_vec64: copy_to_vec64,
+    memfd_fd: no_memfd_fd,
 };
+
+/// Returns the original vector when there are no other references and the buffer has not
+/// been sliced. The bytes are copied otherwise.
+unsafe extern "C-unwind" fn promo_to_vec(h: &AtomicPtr<()>, p: *const u8, l: usize) -> VecBin {
+    let raw = h.load(Ordering::Acquire) as *mut PromotableVec<Vec<u8>>;
+    if !raw.is_null() && promo_is_unique::<Vec<u8>>(h) {
+        let inner = unsafe { &(*raw).inner };
+        // Slices are copied, as the original vector covers more than their bytes.
+        if ptr::eq(inner.as_ptr(), p) && inner.len() == l {
+            h.store(ptr::null_mut(), Ordering::Release);
+            return unsafe { Box::from_raw(raw) }.inner.into();
+        }
+    }
+    unsafe { copy_to_vec(h, p, l) }
+}
 
 /// Vtable for Vec<u8> with lazy heap promotion (even variant).
 pub(crate) static PROMO_EVEN_VT: Vtable = Vtable {
     clone: promo_clone,
     drop: promo_drop,
-    is_unique: |h| promo_is_unique::<Vec<u8>>(h),
-    to_vec: |h, p, l| {
-        let raw = h.load(Ordering::Acquire) as *mut PromotableVec<Vec<u8>>;
-        if !raw.is_null() && promo_is_unique::<Vec<u8>>(h) {
-            let inner = unsafe { &(*raw).inner };
-            // Slices are copied, as the original vector covers more than their bytes.
-            if ptr::eq(inner.as_ptr(), p) && inner.len() == l {
-                h.store(ptr::null_mut(), Ordering::Release);
-                return unsafe { Box::from_raw(raw) }.inner;
-            }
-        }
-        unsafe { slice::from_raw_parts(p, l) }.to_vec()
-    },
-    to_vec64: |_, p, l| {
-        let mut v = Vec64::with_capacity(l);
-        unsafe {
-            v.extend_from_slice(slice::from_raw_parts(p, l));
-        }
-        v
-    },
-    #[cfg(all(target_os = "linux", feature = "memfd"))]
-    memfd_fd: |_| None,
+    is_unique: promo_is_unique::<Vec<u8>>,
+    to_vec: promo_to_vec,
+    to_vec64: copy_to_vec64,
+    memfd_fd: no_memfd_fd,
 };
 
 /// Vtable for Vec<u8> with lazy heap promotion (odd variant).
 pub(crate) static PROMO_ODD_VT: Vtable = Vtable {
-    #[cfg(all(target_os = "linux", feature = "memfd"))]
-    memfd_fd: |_| None,
+    memfd_fd: no_memfd_fd,
     ..PROMO_EVEN_VT
 };
+
+/// Returns the original vector when there are no other references and the buffer has not
+/// been sliced. The bytes are copied otherwise.
+unsafe extern "C-unwind" fn promo64_to_vec64(
+    h: &AtomicPtr<()>,
+    p: *const u8,
+    l: usize,
+) -> Vec64<u8> {
+    let raw = h.load(Ordering::Acquire) as *mut PromotableVec<Vec64<u8>>;
+    if !raw.is_null() && promo_is_unique::<Vec64<u8>>(h) {
+        let inner = unsafe { &(*raw).inner };
+        // Slices are copied, as the original vector covers more than their bytes.
+        if ptr::eq(inner.as_ptr(), p) && inner.len() == l {
+            h.store(ptr::null_mut(), Ordering::Release);
+            return unsafe { Box::from_raw(raw) }.inner;
+        }
+    }
+    unsafe { copy_to_vec64(h, p, l) }
+}
 
 /// Vtable for Vec64<u8> with lazy heap promotion (even variant).
 pub(crate) static PROMO64_EVEN_VT: Vtable = Vtable {
     clone: promo64_clone,
     drop: promo64_drop,
-    is_unique: |h| promo_is_unique::<Vec64<u8>>(h),
-    to_vec: |_, p, l| unsafe { slice::from_raw_parts(p, l) }.to_vec(),
-    to_vec64: |h, p, l| {
-        let raw = h.load(Ordering::Acquire) as *mut PromotableVec<Vec64<u8>>;
-        if !raw.is_null() && promo_is_unique::<Vec64<u8>>(h) {
-            let inner = unsafe { &(*raw).inner };
-            // Slices are copied, as the original vector covers more than their bytes.
-            if ptr::eq(inner.as_ptr(), p) && inner.len() == l {
-                h.store(ptr::null_mut(), Ordering::Release);
-                return unsafe { Box::from_raw(raw) }.inner;
-            }
-        }
-        let mut v = Vec64::with_capacity(l);
-        unsafe {
-            v.extend_from_slice(slice::from_raw_parts(p, l));
-        }
-        v
-    },
-    #[cfg(all(target_os = "linux", feature = "memfd"))]
-    memfd_fd: |_| None,
+    is_unique: promo_is_unique::<Vec64<u8>>,
+    to_vec: copy_to_vec,
+    to_vec64: promo64_to_vec64,
+    memfd_fd: no_memfd_fd,
 };
 
 /// Vtable for Vec64<u8> with lazy heap promotion (odd variant).
 pub(crate) static PROMO64_ODD_VT: Vtable = Vtable {
-    #[cfg(all(target_os = "linux", feature = "memfd"))]
-    memfd_fd: |_| None,
+    memfd_fd: no_memfd_fd,
     ..PROMO64_EVEN_VT
 };
