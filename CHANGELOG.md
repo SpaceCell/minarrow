@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Optimisations
 * `Bitmask::window_bytes` performance enhancements leveraging adjacency.
+* Faster arithmetic on arrays with nulls for integer add, subtract and multiply, float add, subtract, multiply and divide, and fused multiply-add. `all_eq` is also faster without the `simd` feature.
 
 ## Bugfixes
 * `SharedBuffer::into_vec` and `into_vec64` now return only the sliced bytes
