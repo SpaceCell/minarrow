@@ -53,7 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   * Read the names of `Table` and `Field` with `name()`, and change them with `set_name()`.
   * Read the metadata of `Table`, `Field` and `Schema` with `metadata()`, and change it with `metadata_mut()`. Metadata is now a `CTMap`, also in the constructors, `SuperTable::metadata` and the C data interface functions. A `BTreeMap<String, String>` converts with `.into()`.
   * Construct `Table`, `Field` and `Schema` with `new`, in place of listing their fields.
-  * `Table::cols` and `Schema::fields` are now a `Vec64`. The constructors still receive a `Vec`.
+  * `Table::cols` is now a `Vec64`, and `Schema::fields` a `CVec`. The constructors still receive a `Vec`.
 
 ## 0.20.0 - 2026-12-20
 

@@ -31,7 +31,9 @@
 
 use std::mem::offset_of;
 
-use crate::{CTMap, Field, Vec64};
+use ::vec64::CVec;
+
+use crate::{CTMap, Field};
 
 /// # Schema
 ///
@@ -46,7 +48,7 @@ use crate::{CTMap, Field, Vec64};
 #[repr(C)]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Schema {
-    pub fields: Vec64<Field>,
+    pub fields: CVec<Field>,
     metadata: CTMap,
 }
 

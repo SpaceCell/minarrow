@@ -457,7 +457,7 @@ impl Table {
 
     #[inline]
     pub fn set_name(&mut self, name: impl Into<String>) {
-        self.name = name.into().into();
+        self.name = Utf8::from(name.into());
     }
 
     #[inline]
