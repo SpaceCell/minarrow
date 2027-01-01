@@ -2277,7 +2277,7 @@ mod scalar_tests {
     #[cfg(feature = "cube")]
     #[test]
     fn one_cell_cube_converts() {
-        let cube = Cube::from_tables(vec![int_table(&[8])], "c".to_string(), None);
+        let cube = Cube::new("c", vec![int_table(&[8])], None);
         assert_eq!(Scalar::try_from(cube).unwrap(), Scalar::Int64(8));
     }
 
@@ -2286,7 +2286,7 @@ mod scalar_tests {
     fn several_table_cube_fails() {
         let mut second = int_table(&[9]);
         second.set_name("u");
-        let cube = Cube::from_tables(vec![int_table(&[8]), second], "c".to_string(), None);
+        let cube = Cube::new("c", vec![int_table(&[8]), second], None);
         let message = type_error_message(Scalar::try_from(cube).unwrap_err());
         assert!(message.contains("2 tables"), "{message}");
     }

@@ -75,13 +75,16 @@ impl PyCube {
             .iter()
             .map(|t| t.borrow().0.as_view().to_table())
             .collect();
-        let cube = Cube::from_tables(tables, name.unwrap_or_default(), index_by);
+        let mut cube = Cube::new(name.unwrap_or_default(), tables, None);
+        if let Some(cols) = index_by {
+            cube.set_third_dim_index(cols);
+        }
         Ok(PyCube(Arc::new(cube)))
     }
 
     #[getter]
     fn name(&self) -> &str {
-        &self.0.name
+        self.0.name()
     }
 
     /// The number of tables the cube holds.
@@ -177,7 +180,7 @@ impl PyCube {
         let rows: usize = self.0.n_rows().iter().sum();
         format!(
             "Cube(name: {}, tables: {}, rows: {}, cols: {})",
-            self.0.name,
+            self.0.name(),
             self.0.n_tables(),
             rows,
             self.0.n_cols()

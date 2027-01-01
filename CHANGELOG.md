@@ -91,6 +91,9 @@ While some of these improvements introduce breaking changes, making them at this
 - Migrated categorical dictionary storage to C ABI-compatible strings, preserving existing read access through `CategoricalArray::unique_values()` and `Dictionary::values()` as `&str`, and owned conversion through `to_vec()` as `Vec<String>`.
 - Mutable iteration through `CategoricalArray::values_iter_mut` and `Dictionary::try_values_iter_mut` continues to expose `String` values, and now requires a mutable binding, for example `for mut value in array.values_iter_mut()`.
 - With `shared_dict`, `CategoricalArray::dictionary` is now an `Arc<Dictionary<T>>`, and `Dictionary` no longer implements `Clone`. Share it with `Arc::clone`.
+- `Cube` now has a C ABI-compatible layout, which may change in any release. Its name is accessed through `name()` and modified through `set_name()`, and its index columns through `third_dim_index()`, which returns `Vec<&str>`, and `set_third_dim_index()`.
+- `Cube::new` and `Cube::try_new` now accept tables in place of columns, and replace `Cube::from_tables`. To create a cube from columns, use `Cube::new(name, vec![Table::new(name, Some(cols))], None)`. For index columns that are not in the tables, use `set_third_dim_index()`. Cubes created without a name now always have a generated one, such as `UnnamedCube1`.
+- `Cube::rebuild_index` replaces `Cube::rebuild_resolver`, and `Cube::resolve` replaces the `resolver` field. After renaming or moving tables through the `tables` field, `resolve()` no longer returns their previous positions.
 
 ## 0.20.0 - 2026-12-20
 
