@@ -1,7 +1,7 @@
 /*
  * Utf8 layout integration tests
  *
- * Reads the text of a Rust `Utf8`.
+ * Reads the text of a Rust `Utf8` in place through its C layout.
  *
  * Compiled to a static archive by build.rs.
  */

@@ -604,7 +604,7 @@ impl<T: Float> SuperNdArray<T> {
             row_offset += n;
         }
 
-        *self = SuperNdArray { ndim, inner_shape: inner_shape.into(), batches: new_batches.into(), name: name.into() };
+        *self = SuperNdArray::from_batches(new_batches, name);
         Ok(())
     }
 }

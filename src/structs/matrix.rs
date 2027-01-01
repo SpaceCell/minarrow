@@ -708,18 +708,11 @@ impl TableV {
             base_offset,
             total_elems,
         ));
-        let name = if self.name().is_empty() {
-            None
-        } else {
-            Some(self.name().to_string())
-        };
-        Ok(Matrix {
-            n_rows,
-            n_cols,
-            stride,
-            data,
-            name: name.map(Into::into),
-        })
+        let mut matrix = Matrix { n_rows, n_cols, stride, data, name: None };
+        if !self.name().is_empty() {
+            matrix.set_name(self.name());
+        }
+        Ok(matrix)
     }
 }
 

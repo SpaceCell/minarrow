@@ -65,7 +65,7 @@ pub struct Utf8 {
     cap: usize,
 }
 
-// Compile-time checks for the C-ABI compatible layout.
+// Compile-time checks for the size and field positions that C programs rely on.
 const _: () = {
     assert!(size_of::<Utf8>() == 3 * size_of::<usize>());
     assert!(align_of::<Utf8>() == align_of::<usize>());

@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `IntegerArray` and `DecimalArray` now have a fixed C layout, consistent with the other array types. Their size and alignment are unchanged.
 * The internal function table of `SharedBuffer` now has a C-ABI compatible layout.
 * `Buffer` now has a C-ABI compatible layout, with the pointer and length of its elements in the same position for owned and shared memory. The sizes of `Buffer`, `Bitmask` and the array types are unchanged.
+* `Matrix`, `MatrixV`, `NdArray`, `NdArrayV`, `SuperNdArray`, `SuperNdArrayV`, `XArray` and `Axis` now have a C-ABI compatible layout.
 
 ## Optimisations
 * `Bitmask::window_bytes` performance enhancements leveraging adjacency.
@@ -48,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `Array`, `NumericArray`, `TextArray`, `TemporalArray`, `ArrowType`, `Dt`, `CategoricalIndexType`, `TimeUnit`, `IntervalUnit` and `Scalar` now have fixed variant numbers and a C-ABI compatible layout. The number of a variant is also the same with any features enabled.
 * The timezone in `Dt::Timestamp` now has a C-ABI compatible layout. `Some("UTC".into())` works as before, and a `String` now needs `.into()`. `ArrowType` increases from 32 to 48 bytes with the `datetime` feature.
 * The text in `Scalar::String32` and `Scalar::String64` now has a C-ABI compatible layout, and `Scalar::Decimal128` includes an `I128`, which caps the enum memory. `Scalar::String32("abc".into())` works as before. A `String` or an `i128` now needs `.into()`, and `get()` reads the `i128` back.
+* The names of `Matrix`, `NdArray`, `SuperNdArray` and `Axis` are now read through `name()` and changed through `set_name()`, in place of the public `name` field. The coordinates of an `Axis` are read through `coords()`.
 * The `simd` feature requires nightly, and given the crate now runs on stable `features = ["simd"]` is no longer enabled by default.
 
 ## 0.20.0 - 2026-12-20

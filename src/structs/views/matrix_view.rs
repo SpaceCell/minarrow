@@ -93,6 +93,8 @@ use crate::traits::selection::{DataSelector, RowSelection};
 /// - Columns are positional and have no names or null masks. Column selection
 ///   is not supported. Use [`MatrixV::col`] for individual columns or convert
 ///   to `Table` for named-column operations.
+///
+/// The layout is C-ABI compatible.
 #[repr(C)]
 #[derive(Clone)]
 pub struct MatrixV {

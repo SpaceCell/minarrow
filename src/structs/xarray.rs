@@ -39,6 +39,7 @@ use std::fmt;
 use std::fmt::{Display, Formatter};
 use std::mem::offset_of;
 
+use ::vec64::CVec;
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
 use crate::ffi::arrow_dtype::ArrowType;
@@ -62,7 +63,7 @@ use crate::traits::print::print_ndarray_body;
 use crate::traits::type_unions::Float;
 use crate::traits::{concatenate::Concatenate, shape::Shape};
 use crate::structs::utf8::Utf8;
-use crate::{Array, Field, StringArray, Table, Vec64};
+use crate::{Array, Field, StringArray, Table};
 
 #[cfg(feature = "views")]
 use crate::structs::views::ndarray_view::NdArrayV;
@@ -156,7 +157,7 @@ macro_rules! delegate {
 #[derive(Clone)]
 pub struct XArray<T> {
     data: NdArrayE<T>,
-    axes: Vec64<Axis>,
+    axes: CVec<Axis>,
 }
 
 // Compile-time checks for the C-ABI compatible layout.
@@ -293,10 +294,7 @@ impl<T: Float> XArray<T> {
         match &self.data {
             NdArrayE::Owned(_) => self.clone(),
             #[cfg(feature = "views")]
-            NdArrayE::View(v) => XArray {
-                data: NdArrayE::Owned(v.to_ndarray()),
-                axes: self.axes.clone(),
-            },
+            NdArrayE::View(v) => XArray::with_axes(v.to_ndarray(), self.axes.clone()),
         }
     }
 
@@ -402,7 +400,7 @@ impl<T: Float> XArray<T> {
             #[cfg(feature = "views")]
             NdArrayE::View(v) => NdArrayE::Owned(v.apply(f)),
         };
-        XArray { data, axes: self.axes.clone() }
+        XArray { data, axes: self.axes.clone().into() }
     }
 
     /// Apply a function to every logical element in place. An XArray backed
@@ -673,7 +671,7 @@ impl<T: Float> XArray<T> {
         let new_axes = dim_order.iter()
             .map(|name| self.ax(name).clone())
             .collect();
-        Ok(XArray::with_axes(inner, new_axes))
+        Ok(XArray { data: NdArrayE::Owned(inner), axes: new_axes })
     }
 
 }
