@@ -2139,8 +2139,11 @@ mod tests {
     fn test_consolidate_keeps_the_shared_categorical_dictionary() {
         use crate::{CategoricalArray, Dictionary, FieldArray, Table};
 
-        let dictionary =
-            Dictionary::from_values(Vec64::from(vec!["A".to_string(), "B".to_string(), "N".to_string()]));
+        let dictionary = Arc::new(Dictionary::from_values(Vec64::from(vec![
+            "A".to_string(),
+            "B".to_string(),
+            "N".to_string(),
+        ])));
         let table = |codes: &[u32]| {
             let side = CategoricalArray::new_existing_dict(
                 Buffer::from_vec64(Vec64::from_slice(codes)),

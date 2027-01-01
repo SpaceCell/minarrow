@@ -197,6 +197,6 @@ checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
 
 [[package]]
 name = "vec64"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "add648812ffeec3a1c96cc10b3ad89df0ac29759493f4651cc7c4a156a5bb256"
+checksum = "f9ec9fcf6d9ebed54bd7d593bbdc7558dd3ae34e83fb1d3bc72420e9d5ead536"

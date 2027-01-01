@@ -577,7 +577,7 @@ fn check_offset_limit(array: &Array, offset: usize, len: usize) -> Result<(), Mi
         TextArray::Categorical64(cat) => cat.unique_values(),
         _ => return Ok(()),
     };
-    if dictionary.iter().map(String::len).sum::<usize>() > i32::MAX as usize {
+    if dictionary.iter().map(|s| s.len()).sum::<usize>() > i32::MAX as usize {
         return Err(MinarrowError::BridgeError {
             source: "arrow",
             message: format!(

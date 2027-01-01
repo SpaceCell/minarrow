@@ -220,7 +220,7 @@ impl SuperTable {
     /// is not categorical or `col_idx` is out of bounds.
     ///
     /// This accessor is for sharing-association: two `CategoricalArray`s
-    /// whose dictionaries point at the same `Arc<DictionaryInner>` (check
+    /// whose dictionaries point at the same `Arc<Dictionary>` (check
     /// via `Dictionary::shares_with`) are in the same sharing group.
     /// New values arrive through `push(batch)`, not through this borrow.
     #[cfg(feature = "shared_dict")]

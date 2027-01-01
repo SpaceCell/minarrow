@@ -31,8 +31,6 @@ use ahash::{AHashMap, AHashSet};
 #[cfg(not(feature = "fast_hash"))]
 use std::collections::{HashMap, HashSet};
 
-#[cfg(feature = "shared_dict")]
-use crate::Dictionary;
 #[cfg(feature = "views")]
 use crate::TextArrayV;
 use crate::{
@@ -224,14 +222,7 @@ pub fn concat_dict_dict<T: Integer>(
         unique_values.set_len(unique_idx);
     }
 
-    Ok(CategoricalArray {
-        data: data.into(),
-        #[cfg(not(feature = "shared_dict"))]
-        unique_values,
-        #[cfg(feature = "shared_dict")]
-        dictionary: Dictionary::from(unique_values),
-        null_mask: Some(out_mask),
-    })
+    Ok(CategoricalArray::from_parts(data, unique_values, Some(out_mask)))
 }
 
 /// Concatenates strings from a string array with dictionary values from a categorical array.
@@ -1455,14 +1446,7 @@ macro_rules! unary_dict_transform {
                 };
             }
 
-            Ok(CategoricalArray {
-                data: data.into(),
-                #[cfg(not(feature = "shared_dict"))]
-                unique_values: new_unique,
-                #[cfg(feature = "shared_dict")]
-                dictionary: Dictionary::from(new_unique),
-                null_mask: mask_opt,
-            })
+            Ok(CategoricalArray::from_parts(data, new_unique, mask_opt))
         }
     };
 }
@@ -1896,14 +1880,7 @@ pub fn substring_dict<T: Integer>(
         };
     }
 
-    Ok(CategoricalArray {
-        data: data.into(),
-        #[cfg(not(feature = "shared_dict"))]
-        unique_values: new_unique,
-        #[cfg(feature = "shared_dict")]
-        dictionary: Dictionary::from(new_unique),
-        null_mask: mask_opt,
-    })
+    Ok(CategoricalArray::from_parts(data, new_unique, mask_opt))
 }
 
 // Replace
@@ -2018,14 +1995,7 @@ pub fn replace_dict<T: Integer>(
         };
     }
 
-    Ok(CategoricalArray {
-        data: data.into(),
-        #[cfg(not(feature = "shared_dict"))]
-        unique_values: new_unique,
-        #[cfg(feature = "shared_dict")]
-        dictionary: Dictionary::from(new_unique),
-        null_mask: mask_opt,
-    })
+    Ok(CategoricalArray::from_parts(data, new_unique, mask_opt))
 }
 
 // Repeat
@@ -2123,14 +2093,7 @@ pub fn repeat_dict<T: Integer>(
         };
     }
 
-    Ok(CategoricalArray {
-        data: data.into(),
-        #[cfg(not(feature = "shared_dict"))]
-        unique_values: new_unique,
-        #[cfg(feature = "shared_dict")]
-        dictionary: Dictionary::from(new_unique),
-        null_mask: mask_opt,
-    })
+    Ok(CategoricalArray::from_parts(data, new_unique, mask_opt))
 }
 
 // Pad
@@ -2302,14 +2265,7 @@ pub fn pad_dict<T: Integer>(
         };
     }
 
-    Ok(CategoricalArray {
-        data: data.into(),
-        #[cfg(not(feature = "shared_dict"))]
-        unique_values: new_unique,
-        #[cfg(feature = "shared_dict")]
-        dictionary: Dictionary::from(new_unique),
-        null_mask: mask_opt,
-    })
+    Ok(CategoricalArray::from_parts(data, new_unique, mask_opt))
 }
 
 // Join (aggregation)
@@ -2483,14 +2439,7 @@ pub fn regex_replace_dict<T: Integer>(
         };
     }
 
-    Ok(CategoricalArray {
-        data: data.into(),
-        #[cfg(not(feature = "shared_dict"))]
-        unique_values: new_unique,
-        #[cfg(feature = "shared_dict")]
-        dictionary: Dictionary::from(new_unique),
-        null_mask: mask_opt,
-    })
+    Ok(CategoricalArray::from_parts(data, new_unique, mask_opt))
 }
 
 // Cross-tabulation
@@ -3158,14 +3107,7 @@ mod tests {
             "bee".to_string()
         ];
         let indices = vec64![1u32, 0, 3, 2]; // "zebra", "dog", "bee", "ant"
-        let cat = CategoricalArray {
-            data: indices.clone().into(),
-            #[cfg(not(feature = "shared_dict"))]
-            unique_values: Vec64::from(uniques.clone()),
-            #[cfg(feature = "shared_dict")]
-            dictionary: Dictionary::from(Vec64::from(uniques.clone())),
-            null_mask: None,
-        };
+        let cat = CategoricalArray::from_parts(indices.clone(), Vec64::from(uniques.clone()), None);
         let result = min_categorical_array((&cat, 0, indices.len()));
         assert_eq!(result, Some("ant".to_string()));
     }
@@ -3179,14 +3121,7 @@ mod tests {
             "bee".to_string()
         ];
         let indices = vec64![2u32, 0, 1, 3]; // "ant", "dog", "zebra", "bee"
-        let cat = CategoricalArray {
-            data: indices.clone().into(),
-            #[cfg(not(feature = "shared_dict"))]
-            unique_values: Vec64::from(uniques.clone()),
-            #[cfg(feature = "shared_dict")]
-            dictionary: Dictionary::from(Vec64::from(uniques.clone())),
-            null_mask: None,
-        };
+        let cat = CategoricalArray::from_parts(indices.clone(), Vec64::from(uniques.clone()), None);
         let result = max_categorical_array((&cat, 0, indices.len()));
         assert_eq!(result, Some("zebra".to_string()));
     }
@@ -3199,14 +3134,7 @@ mod tests {
         null_mask.set(0, true);
         null_mask.set(1, false);
         null_mask.set(2, true);
-        let cat = CategoricalArray {
-            data: indices.clone().into(),
-            #[cfg(not(feature = "shared_dict"))]
-            unique_values: Vec64::from(uniques.clone()),
-            #[cfg(feature = "shared_dict")]
-            dictionary: Dictionary::from(Vec64::from(uniques.clone())),
-            null_mask: Some(null_mask),
-        };
+        let cat = CategoricalArray::from_parts(indices.clone(), Vec64::from(uniques.clone()), Some(null_mask));
         let result = min_categorical_array((&cat, 0, indices.len()));
         assert_eq!(result, Some("dog".to_string())); // Only positions 0 and 2 valid: "zebra", "dog" -> "dog" is smaller
     }
@@ -3219,14 +3147,7 @@ mod tests {
         null_mask.set(0, true);
         null_mask.set(1, false);
         null_mask.set(2, true);
-        let cat = CategoricalArray {
-            data: indices.clone().into(),
-            #[cfg(not(feature = "shared_dict"))]
-            unique_values: Vec64::from(uniques.clone()),
-            #[cfg(feature = "shared_dict")]
-            dictionary: Dictionary::from(Vec64::from(uniques.clone())),
-            null_mask: Some(null_mask),
-        };
+        let cat = CategoricalArray::from_parts(indices.clone(), Vec64::from(uniques.clone()), Some(null_mask));
         let result = max_categorical_array((&cat, 0, indices.len()));
         assert_eq!(result, Some("zebra".to_string())); // Only positions 0 and 2 valid: "zebra", "dog" -> "zebra" is larger
     }

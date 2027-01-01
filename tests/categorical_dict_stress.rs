@@ -9,21 +9,18 @@
 //! # Concurrent stress test for the categorical dictionary
 //!
 //! Runs a multi-threaded intern workload against `CategoricalArray<u32>`
-//! and prints throughput. Builds in three configurations:
+//! and prints throughput. Builds in two configurations:
 //!
 //! ```ignore
 //! cargo test --release                                  --test categorical_dict_stress -- --nocapture
 //! cargo test --release --features shared_dict           --test categorical_dict_stress -- --nocapture
-//! cargo test --release --features fast_dict        --test categorical_dict_stress -- --nocapture
 //! ```
 //!
 //! Without `shared_dict`, every thread holds its own `CategoricalArray`
 //! with its own `Vec64<String>` dictionary; interning is a linear scan
 //! of the per-thread dictionary. With `shared_dict`, every thread's
 //! categorical shares one `Dictionary` so codes mean the same string
-//! across all threads, and intern is a sharded hashmap lookup. With
-//! `fast_dict`, the shared dictionary swaps in `parking_lot`,
-//! `ahash`, `hashbrown` for higher throughput under contention.
+//! across all threads, and intern is a sharded index lookup.
 //!
 //! ## Knobs
 //!
@@ -36,7 +33,7 @@
 //!
 //! ```ignore
 //! STRESS_POOL_SIZE=1000 STRESS_THREADS=8 STRESS_ITERS=2000000 \
-//!   cargo test --release --features fast_dict \
+//!   cargo test --release --features shared_dict \
 //!   --test categorical_dict_stress -- --nocapture
 //! ```
 //!
@@ -77,14 +74,10 @@ use std::time::Instant;
 
 use minarrow::CategoricalArray;
 
-#[cfg(feature = "fast_dict")]
-use minarrow::Dictionary;
-#[cfg(all(feature = "shared_dict", not(feature = "fast_dict")))]
+#[cfg(feature = "shared_dict")]
 use minarrow::Dictionary;
 
-#[cfg(feature = "fast_dict")]
-const MODE: &str = "fast_dict";
-#[cfg(all(feature = "shared_dict", not(feature = "fast_dict")))]
+#[cfg(feature = "shared_dict")]
 const MODE: &str = "shared_dict";
 #[cfg(not(feature = "shared_dict"))]
 const MODE: &str = "no_shared_dict (per-thread linear-scan dict)";
@@ -126,7 +119,7 @@ fn xorshift(state: &mut u32) -> u32 {
 /// thread's categorical points at the same store. Without, every thread
 /// gets a fresh independent dictionary.
 #[cfg(feature = "shared_dict")]
-fn new_array_for_thread(capacity: usize, shared: &Dictionary<u32>) -> CategoricalArray<u32> {
+fn new_array_for_thread(capacity: usize, shared: &Arc<Dictionary<u32>>) -> CategoricalArray<u32> {
     use vec64::Vec64;
     CategoricalArray::<u32>::new_existing_dict(
         Vec64::<u32>::with_capacity(capacity),
@@ -156,7 +149,7 @@ fn run_stress(threads: usize, iters: usize) {
     let shared_counter: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
 
     #[cfg(feature = "shared_dict")]
-    let shared_dict: Dictionary<u32> = Dictionary::new();
+    let shared_dict: Arc<Dictionary<u32>> = Arc::new(Dictionary::new());
 
     let start = Instant::now();
     let handles: Vec<_> = (0..threads)

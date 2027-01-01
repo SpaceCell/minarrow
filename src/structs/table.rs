@@ -2735,11 +2735,11 @@ mod tests {
         #[cfg(not(feature = "shared_dict"))]
         #[test]
         fn categorical_dictionaries_are_unchanged() {
-            fn dictionary(table: &Table) -> *const String {
+            fn dictionary(table: &Table) -> *const u8 {
                 let Array::TextArray(TextArray::Categorical32(a)) = column(table, "cat32") else {
                     unreachable!()
                 };
-                a.unique_values.as_ptr()
+                a.unique_values.as_ptr().cast()
             }
             let table = every_type_table();
             let before = dictionary(&table);

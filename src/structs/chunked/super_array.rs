@@ -1208,7 +1208,7 @@ impl SuperArray {
     /// is not categorical or no chunks have been pushed yet.
     ///
     /// This accessor is for sharing-association: two `CategoricalArray`s
-    /// whose dictionaries point at the same `Arc<DictionaryInner>` (check
+    /// whose dictionaries point at the same `Arc<Dictionary>` (check
     /// via `Dictionary::shares_with`) are in the same sharing group.
     /// New values arrive through `push(chunk)`, not through this borrow.
     #[cfg(feature = "shared_dict")]
@@ -2239,7 +2239,7 @@ mod tests {
 
     /// Pushing categorical chunks into a SuperArray installs the shared
     /// dictionary on the first push and merges subsequent chunks into
-    /// it. Every chunk holds a clone of the same `Dictionary` handle
+    /// it. Every chunk holds a clone of the same `Arc<Dictionary>`
     /// (Arc-shared), so a `shares_with` check is true across them, and
     /// growth observed at any one chunk is immediately visible at all
     /// others (single atomic store).
@@ -2266,7 +2266,7 @@ mod tests {
             Array::TextArray(TextArray::Categorical32(a)) => a.dictionary.clone(),
             _ => panic!("expected Categorical32"),
         };
-        // Both chunks hold a clone of the same `Dictionary` handle - the
+        // Both chunks hold a clone of the same `Arc<Dictionary>` - the
         // single atomic store backing the sharing group.
         assert!(d0.shares_with(&d1));
         // Every chunk observes the union of all interned strings,

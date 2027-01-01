@@ -43,11 +43,15 @@ use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use std::hash::{Hash, Hasher};
-use std::mem::{ManuallyDrop, offset_of};
+use std::iter::FusedIterator;
+use std::mem::{ManuallyDrop, offset_of, take};
 use std::ops::{Deref, DerefMut};
 use std::ptr::NonNull;
-use std::slice::{from_raw_parts, from_raw_parts_mut};
+use std::slice::{Iter, from_raw_parts, from_raw_parts_mut};
 use std::str::{from_utf8_unchecked, from_utf8_unchecked_mut};
+
+#[cfg(not(feature = "shared_dict"))]
+use ::vec64::Vec64;
 
 /// UTF-8 text, equivalent to a `String`.
 ///
@@ -101,6 +105,28 @@ impl Utf8 {
     #[inline]
     pub fn capacity(&self) -> usize {
         self.cap
+    }
+
+    /// Converts a list of strings within its own allocation, without copying the text.
+    #[cfg(not(feature = "shared_dict"))]
+    pub(crate) fn from_strings(values: Vec64<String>) -> Vec64<Utf8> {
+        const {
+            assert!(size_of::<String>() == size_of::<Utf8>());
+            assert!(align_of::<String>() == align_of::<Utf8>());
+        }
+        let mut values = ManuallyDrop::new(values);
+        let (len, cap) = (values.len(), values.capacity());
+        let strings = values.as_mut_ptr();
+        let converted = strings.cast::<Utf8>();
+        // SAFETY: Both types have the same size and alignment, therefore `Utf8` fits in
+        // the place of the `String` that was read from it. Converting does not panic,
+        // and the allocation then belongs to the returned `Vec64`.
+        unsafe {
+            for i in 0..len {
+                converted.add(i).write(Utf8::from(strings.add(i).read()));
+            }
+            Vec64::from_raw_parts(converted, len, cap)
+        }
     }
 }
 
@@ -282,6 +308,233 @@ impl Debug for Utf8 {
         Debug::fmt(&**self, f)
     }
 }
+
+impl Utf8 {
+    /// Iterates over the values as `String`s for editing, without copying the text.
+    pub(crate) fn strings_mut(
+        values: &mut [Utf8],
+    ) -> impl DoubleEndedIterator<Item = impl DerefMut<Target = String> + Display + Debug>
+    + ExactSizeIterator {
+        values.iter_mut().map(|slot| StringMut {
+            text: String::from(take(slot)),
+            slot,
+        })
+    }
+}
+
+/// `String` for editing a `Utf8`, which receives the text on drop.
+struct StringMut<'a> {
+    text: String,
+    slot: &'a mut Utf8,
+}
+
+impl Deref for StringMut<'_> {
+    type Target = String;
+
+    #[inline]
+    fn deref(&self) -> &String {
+        &self.text
+    }
+}
+
+impl DerefMut for StringMut<'_> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut String {
+        &mut self.text
+    }
+}
+
+impl Drop for StringMut<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        *self.slot = Utf8::from(take(&mut self.text));
+    }
+}
+
+impl Display for StringMut<'_> {
+    #[inline]
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Display::fmt(&self.text, f)
+    }
+}
+
+impl Debug for StringMut<'_> {
+    #[inline]
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Debug::fmt(&self.text, f)
+    }
+}
+
+/// List of strings
+///
+/// `Utf8s` is in place to ensure a stable C ABI, as Rust does not guarantee the
+/// layout of `String`. In practice it behaves as a list of strings. Regular
+/// `String` and `&str` values are accessible through its standard methods, such
+/// as `to_vec` and `iter`.
+#[repr(transparent)]
+pub struct Utf8s([Utf8]);
+
+impl Utf8s {
+    /// Views a slice of `Utf8` values as `Utf8s`.
+    #[inline]
+    pub(crate) fn from_slice(values: &[Utf8]) -> &Self {
+        // SAFETY: `Utf8s` is a transparent wrapper of `[Utf8]`.
+        unsafe { &*(values as *const [Utf8] as *const Self) }
+    }
+
+    /// Returns an iterator over the strings.
+    #[inline]
+    pub fn iter(&self) -> Utf8sIter<'_> {
+        Utf8sIter(self.0.iter())
+    }
+
+    /// Returns a copy of the strings as a `Vec<String>`.
+    #[inline]
+    pub fn to_vec(&self) -> Vec<String> {
+        self.iter().cloned().collect()
+    }
+
+    /// Returns true if the list contains the given text.
+    #[inline]
+    pub fn contains<S: ?Sized>(&self, text: &S) -> bool
+    where
+        Utf8: PartialEq<S>,
+    {
+        self.0.iter().any(|value| value == text)
+    }
+}
+
+impl Deref for Utf8s {
+    type Target = [Utf8];
+
+    #[inline]
+    fn deref(&self) -> &[Utf8] {
+        &self.0
+    }
+}
+
+impl<'a> IntoIterator for &'a Utf8s {
+    type Item = &'a Utf8;
+    type IntoIter = Utf8sIter<'a>;
+
+    #[inline]
+    fn into_iter(self) -> Utf8sIter<'a> {
+        self.iter()
+    }
+}
+
+impl PartialEq for Utf8s {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for Utf8s {}
+
+impl<S> PartialEq<[S]> for Utf8s
+where
+    Utf8: PartialEq<S>,
+{
+    #[inline]
+    fn eq(&self, other: &[S]) -> bool {
+        self.0 == *other
+    }
+}
+
+impl<S, const N: usize> PartialEq<[S; N]> for Utf8s
+where
+    Utf8: PartialEq<S>,
+{
+    #[inline]
+    fn eq(&self, other: &[S; N]) -> bool {
+        self.0 == other[..]
+    }
+}
+
+impl<S, const N: usize> PartialEq<[S; N]> for &Utf8s
+where
+    Utf8: PartialEq<S>,
+{
+    #[inline]
+    fn eq(&self, other: &[S; N]) -> bool {
+        self.0 == other[..]
+    }
+}
+
+impl<S> PartialEq<Vec<S>> for Utf8s
+where
+    Utf8: PartialEq<S>,
+{
+    #[inline]
+    fn eq(&self, other: &Vec<S>) -> bool {
+        self.0 == other[..]
+    }
+}
+
+impl<S> PartialEq<Vec<S>> for &Utf8s
+where
+    Utf8: PartialEq<S>,
+{
+    #[inline]
+    fn eq(&self, other: &Vec<S>) -> bool {
+        self.0 == other[..]
+    }
+}
+
+impl Debug for Utf8s {
+    #[inline]
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Debug::fmt(&self.0, f)
+    }
+}
+
+/// Iterator over the strings of a [`Utf8s`].
+#[derive(Clone, Debug)]
+pub struct Utf8sIter<'a>(Iter<'a, Utf8>);
+
+impl<'a> Utf8sIter<'a> {
+    /// Copies the strings, returning each one as a `String`.
+    #[inline]
+    pub fn cloned(self) -> impl DoubleEndedIterator<Item = String> + ExactSizeIterator + 'a {
+        self.0.map(Utf8::clone)
+    }
+}
+
+impl<'a> Iterator for Utf8sIter<'a> {
+    type Item = &'a Utf8;
+
+    #[inline]
+    fn next(&mut self) -> Option<&'a Utf8> {
+        self.0.next()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+
+    #[inline]
+    fn nth(&mut self, n: usize) -> Option<&'a Utf8> {
+        self.0.nth(n)
+    }
+
+    #[inline]
+    fn fold<B, F: FnMut(B, &'a Utf8) -> B>(self, init: B, f: F) -> B {
+        self.0.fold(init, f)
+    }
+}
+
+impl DoubleEndedIterator for Utf8sIter<'_> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.0.next_back()
+    }
+}
+
+impl ExactSizeIterator for Utf8sIter<'_> {}
+
+impl FusedIterator for Utf8sIter<'_> {}
 
 #[cfg(test)]
 mod tests {
