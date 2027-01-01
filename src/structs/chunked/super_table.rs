@@ -557,6 +557,9 @@ impl SuperTable {
     /// # Errors
     /// - Returns `IndexError` if `Count(0)` is specified
     /// - Returns `IndexError` if memory-based calculation results in 0 chunk size
+    /// - Returns an error if the batches cannot be joined or split
+    ///
+    /// The table is left unchanged when an error is returned.
     ///
     /// # Example
     /// ```ignore
@@ -570,6 +573,41 @@ impl SuperTable {
     /// table.rechunk(RechunkStrategy::Memory(65536))?;
     /// ```
     pub fn rechunk(&mut self, strategy: RechunkStrategy) -> Result<(), MinarrowError> {
+        // Keep the original batches when a join can fail, to restore them on an error. This is
+        // skipped otherwise, because it makes joins and splits copy.
+        let original = self.rechunk_can_fail().then(|| self.clone());
+        let result = self.rechunk_in_place(strategy);
+        if let (Err(_), Some(original)) = (&result, original) {
+            *self = original;
+        }
+        result
+    }
+
+    /// Returns true if columns differ in length, field, type or dictionary between
+    /// batches, which can make joining or splitting them return an error.
+    fn rechunk_can_fail(&self) -> bool {
+        let Some(first) = self.batches.first() else {
+            return false;
+        };
+        self.batches.iter().any(|batch| {
+            batch.cols.len() != first.cols.len()
+                || batch.cols.iter().zip(&first.cols).any(|(col, first)| {
+                    #[cfg(feature = "shared_dict")]
+                    if first.array.is_categorical_array()
+                        && CategoryManagerT::install_from(&mut first.array.clone())
+                            .is_some_and(|manager| !manager.shares_with(&col.array))
+                    {
+                        return true;
+                    }
+                    col.array.len() != batch.n_rows
+                        || col.field != first.field
+                        || col.array.arrow_type() != first.array.arrow_type()
+                })
+        })
+    }
+
+    /// Rechunks without restoring the original batches on an error.
+    fn rechunk_in_place(&mut self, strategy: RechunkStrategy) -> Result<(), MinarrowError> {
         if self.batches.is_empty() || self.n_rows == 0 {
             return Ok(());
         }
@@ -684,12 +722,30 @@ impl SuperTable {
     /// - Returns `IndexError` if `up_to_row` is greater than total row count
     /// - Returns same errors as `rechunk()` for invalid strategies
     ///
+    /// The table is left unchanged when an error is returned.
+    ///
     /// # Example
     /// ```ignore
     /// // Rechunk first 1000 rows, leave the rest untouched
     /// table.rechunk_to(1000, RechunkStrategy::Count(512))?;
     /// ```
     pub fn rechunk_to(
+        &mut self,
+        up_to_row: usize,
+        strategy: RechunkStrategy,
+    ) -> Result<(), MinarrowError> {
+        // Invalid strategies are only found once the batches have been divided.
+        let can_fail = strategy == RechunkStrategy::Count(0) || self.rechunk_can_fail();
+        let original = can_fail.then(|| self.clone());
+        let result = self.rechunk_to_in_place(up_to_row, strategy);
+        if let (Err(_), Some(original)) = (&result, original) {
+            *self = original;
+        }
+        result
+    }
+
+    /// Rechunks up to `up_to_row` without restoring the original batches on an error.
+    fn rechunk_to_in_place(
         &mut self,
         up_to_row: usize,
         strategy: RechunkStrategy,
@@ -1887,6 +1943,53 @@ mod tests {
         let strings: Vec<_> = (0..4).map(|i| column.get_str(i).unwrap()).collect();
         assert_eq!(strings, ["a", "b", "x", "b"]);
         assert!(manager.shares_with(&table.cols[0].array));
+    }
+
+    // Tests that the batches are kept when rechunking returns an error.
+    #[test]
+    fn test_rechunk_error_leaves_the_table_unchanged() {
+        use crate::tbl;
+
+        let mut st = st!("t", tbl!("b", fa_i32!("x", 1, 2, 3)), tbl!("b", fa_i32!("x", 4, 5)));
+        let before = st.clone();
+        assert!(st.rechunk_to(2, RechunkStrategy::Count(0)).is_err());
+        assert_eq!(st, before);
+
+        let null = FieldArray::new(Field::new("n", ArrowType::Null, true, None), Array::Null);
+        let batch = tbl!("b", fa_i32!("x", 1, 2, 3), null);
+        let mut st = st!("t", batch.clone(), batch);
+        let before = st.clone();
+        assert!(st.rechunk(RechunkStrategy::Count(2)).is_err());
+        assert_eq!(st, before);
+        assert!(st.rechunk_to(4, RechunkStrategy::Count(3)).is_err());
+        assert_eq!(st, before);
+    }
+
+    // Tests that the batches are kept when rechunking overflows the dictionary.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn test_rechunk_overflow_leaves_the_table_unchanged() {
+        use crate::{CategoricalArray, Dictionary, Vec64, tbl};
+
+        let dictionary: Dictionary<u32> = Dictionary::with_capacity(2);
+        let codes = ["a", "b"].map(|s| dictionary.add_cat(s).unwrap());
+        let codes = CategoricalArray::new_existing_dict(Vec64::from_slice(&codes), dictionary, None);
+        let mut st = st!(
+            "t",
+            tbl!("b", FieldArray::from_arr("s", Array::from_categorical32(codes))),
+            tbl!("b", fa_cat32!("s", "x", "y", "z"))
+        );
+        let before = st.clone();
+        assert_eq!(
+            st.rechunk(RechunkStrategy::Count(5)),
+            Err(MinarrowError::DictionaryOverflow)
+        );
+        assert_eq!(st, before);
+        assert_eq!(
+            st.rechunk_to(4, RechunkStrategy::Count(4)),
+            Err(MinarrowError::DictionaryOverflow)
+        );
+        assert_eq!(st, before);
     }
 
     #[test]

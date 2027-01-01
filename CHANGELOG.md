@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `Vec<Table>`, `SuperTable`, `SuperArray` and `SuperTableV` now panic on `consolidate` when their categorical values do not fit one dictionary. Previously, this could return the wrong strings with `shared_dict`.
 * `Dictionary::add_remap_cat` now adds none of the values when they do not all fit, instead of leaving some of them in the dictionary
 * `Dictionary::detach_to_owned` and `CategoricalArray::values_iter_mut` now support dictionaries with more than 1,048,576 values
+* `rechunk` and `rechunk_to` on `SuperTable` and `SuperArray` now keep the data when they return an error
 
 ## Breaking
 * As part of a repository cleanup to restore compilation times, improve maintainability and keep the repo focused (i.e., removing experimental layers that aren't really appropriate for the generalised Arrow spec), Value and broadcasting have been removed from Minarrow. If this causes you or your organisation any particular issues, please file an issue or reach out directly.

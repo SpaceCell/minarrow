@@ -895,6 +895,9 @@ impl SuperArray {
     /// # Errors
     /// - Returns `IndexError` if `Count(0)` is specified
     /// - Returns `IndexError` if memory-based calculation results in 0 chunk size
+    /// - Returns an error if the chunks cannot be joined
+    ///
+    /// The array is left unchanged when an error is returned.
     ///
     /// # Example
     /// ```ignore
@@ -908,6 +911,33 @@ impl SuperArray {
     /// array.rechunk(RechunkStrategy::Memory(65536))?;
     /// ```
     pub fn rechunk(&mut self, strategy: RechunkStrategy) -> Result<(), MinarrowError> {
+        // Keep the original chunks when a join can fail, to restore them on an error. This is
+        // skipped otherwise, because it makes joins and splits copy.
+        let original = self.rechunk_can_fail().then(|| self.clone());
+        let result = self.rechunk_in_place(strategy);
+        if let (Err(_), Some(original)) = (&result, original) {
+            *self = original;
+        }
+        result
+    }
+
+    /// Returns true if the chunks have different types or dictionaries, which can make
+    /// joining them return an error.
+    fn rechunk_can_fail(&self) -> bool {
+        let Some(first) = self.chunks.first() else {
+            return false;
+        };
+        #[cfg(feature = "shared_dict")]
+        let manager = CategoryManagerT::install_from(&mut first.clone());
+        #[cfg(feature = "shared_dict")]
+        if manager.is_some_and(|m| !self.chunks.iter().all(|chunk| m.shares_with(chunk))) {
+            return true;
+        }
+        self.chunks.iter().any(|chunk| chunk.arrow_type() != first.arrow_type())
+    }
+
+    /// Rechunks without restoring the original chunks on an error.
+    fn rechunk_in_place(&mut self, strategy: RechunkStrategy) -> Result<(), MinarrowError> {
         if self.chunks.is_empty() || self.len() == 0 {
             return Ok(());
         }
@@ -1030,12 +1060,30 @@ impl SuperArray {
     /// - Returns `IndexError` if `up_to_index` is greater than array length
     /// - Returns same errors as `rechunk()` for invalid strategies
     ///
+    /// The array is left unchanged when an error is returned.
+    ///
     /// # Example
     /// ```ignore
     /// // Rechunk first 1000 elements, leave the rest untouched
     /// array.rechunk_to(1000, RechunkStrategy::Count(512))?;
     /// ```
     pub fn rechunk_to(
+        &mut self,
+        up_to_index: usize,
+        strategy: RechunkStrategy,
+    ) -> Result<(), MinarrowError> {
+        // Invalid strategies are only found once the chunks have been divided.
+        let can_fail = strategy == RechunkStrategy::Count(0) || self.rechunk_can_fail();
+        let original = can_fail.then(|| self.clone());
+        let result = self.rechunk_to_in_place(up_to_index, strategy);
+        if let (Err(_), Some(original)) = (&result, original) {
+            *self = original;
+        }
+        result
+    }
+
+    /// Rechunks up to `up_to_index` without restoring the original chunks on an error.
+    fn rechunk_to_in_place(
         &mut self,
         up_to_index: usize,
         strategy: RechunkStrategy,
@@ -2357,6 +2405,46 @@ mod tests {
         let strings: Vec<_> = (0..4).map(|i| column.get_str(i).unwrap()).collect();
         assert_eq!(strings, ["a", "b", "x", "b"]);
         assert!(manager.shares_with(&array));
+    }
+
+    // Tests that the chunks are kept when rechunking returns an error.
+    #[test]
+    fn test_rechunk_error_leaves_the_array_unchanged() {
+        let mut sa = SuperArray::from_arrays(vec![int_array(&[1, 2, 3]), int_array(&[4, 5])]);
+        let before = sa.clone();
+        assert!(sa.rechunk_to(2, RechunkStrategy::Count(0)).is_err());
+        assert_eq!(sa, before);
+
+        sa.chunks.push(crate::arr_f64!(6.0, 7.0));
+        let before = sa.clone();
+        assert!(sa.rechunk(RechunkStrategy::Count(6)).is_err());
+        assert_eq!(sa, before);
+    }
+
+    // Tests that the chunks are kept when rechunking overflows the dictionary.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn test_rechunk_overflow_leaves_the_array_unchanged() {
+        use crate::{CategoricalArray, Dictionary, arr_cat32};
+
+        let dictionary: Dictionary<u32> = Dictionary::with_capacity(2);
+        let codes = ["a", "b"].map(|s| dictionary.add_cat(s).unwrap());
+        let codes = CategoricalArray::new_existing_dict(Vec64::from_slice(&codes), dictionary, None);
+        let mut sa = SuperArray::from_arrays(vec![
+            Array::from_categorical32(codes),
+            arr_cat32!("x", "y", "z"),
+        ]);
+        let before = sa.clone();
+        assert_eq!(
+            sa.rechunk(RechunkStrategy::Count(5)),
+            Err(MinarrowError::DictionaryOverflow)
+        );
+        assert_eq!(sa, before);
+        assert_eq!(
+            sa.rechunk_to(4, RechunkStrategy::Count(4)),
+            Err(MinarrowError::DictionaryOverflow)
+        );
+        assert_eq!(sa, before);
     }
 
     #[test]
