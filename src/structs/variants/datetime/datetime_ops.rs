@@ -31,7 +31,7 @@
 //!
 //! ## Timezone Handling
 //! `DatetimeArray` stores raw UTC timestamps as integers. Timezone information is metadata-only
-//! and held in `Dt::Timestamp(TimeUnit, Option<String>)`, on the array and its `Field`.
+//! and held in `Dt::Timestamp(TimeUnit, Option<Utf8>)`, on the array and its `Field`.
 //! For timezone operations, use `FieldArray::with_timezone()` and `FieldArray::to_utc()` which
 //! update metadata without modifying the underlying UTC data.
 //!
@@ -1858,7 +1858,7 @@ mod tests {
     fn arithmetic_and_truncation_keep_the_input_type() {
         let types = [
             Dt::Timestamp(TimeUnit::Seconds, None),
-            Dt::Timestamp(TimeUnit::Milliseconds, Some("UTC".to_string())),
+            Dt::Timestamp(TimeUnit::Milliseconds, Some("UTC".into())),
             Dt::Date64,
             Dt::Time64(TimeUnit::Nanoseconds),
             Dt::Duration64(TimeUnit::Microseconds),
@@ -1889,8 +1889,8 @@ mod tests {
     fn cast_time_unit_keeps_variant_and_timezone() {
         let cases = [
             (
-                Dt::Timestamp(TimeUnit::Seconds, Some("Asia/Tokyo".to_string())),
-                Dt::Timestamp(TimeUnit::Nanoseconds, Some("Asia/Tokyo".to_string())),
+                Dt::Timestamp(TimeUnit::Seconds, Some("Asia/Tokyo".into())),
+                Dt::Timestamp(TimeUnit::Nanoseconds, Some("Asia/Tokyo".into())),
             ),
             (
                 Dt::Timestamp(TimeUnit::Milliseconds, None),

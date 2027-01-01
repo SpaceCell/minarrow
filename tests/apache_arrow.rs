@@ -588,8 +588,8 @@ fn temporal_types() -> Vec<Dt> {
         Dt::Timestamp(TimeUnit::Milliseconds, None),
         Dt::Timestamp(TimeUnit::Microseconds, None),
         Dt::Timestamp(TimeUnit::Nanoseconds, None),
-        Dt::Timestamp(TimeUnit::Milliseconds, Some("UTC".to_string())),
-        Dt::Timestamp(TimeUnit::Nanoseconds, Some("America/New_York".to_string())),
+        Dt::Timestamp(TimeUnit::Milliseconds, Some("UTC".into())),
+        Dt::Timestamp(TimeUnit::Nanoseconds, Some("America/New_York".into())),
     ]
 }
 
@@ -827,14 +827,14 @@ fn rt_arrow_timestamp_ns_with_tz() {
         minarrow::DatetimeArray::<i64> {
             data: minarrow::Buffer::from_slice(&[1_600_000_000_000_000_000_i64]),
             null_mask: None,
-            dtype: Dt::Timestamp(TimeUnit::Nanoseconds, Some("UTC".to_string())),
+            dtype: Dt::Timestamp(TimeUnit::Nanoseconds, Some("UTC".into())),
         },
     )));
     let fa = FieldArray::new(
         Field::new(
             "ts_ns_utc",
             ArrowType::DateTime(
-                Dt::Timestamp(TimeUnit::Nanoseconds, Some("UTC".to_string())),
+                Dt::Timestamp(TimeUnit::Nanoseconds, Some("UTC".into())),
             ),
             false,
             None,

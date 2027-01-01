@@ -181,6 +181,20 @@ def test_duration_roundtrip(unit):
     assert out.equals(source)
 
 
+@pytest.mark.parametrize("tz", [None, "Australia/Sydney"])
+def test_timestamp_timezone_roundtrip(tz):
+    import pyarrow as pa
+
+    dtype = mp.ArrowType.Timestamp(mp.TimeUnit.Microseconds, tz)
+    assert dtype.tz == tz
+    assert mp.Field("t", dtype).arrow_type == dtype
+
+    array = pa.array([0, 1_000_000], type=pa.timestamp("us", tz=tz))
+    imported = mp.Array.from_arrow(array)
+    assert imported.arrow_type == dtype
+    assert imported.to_arrow().type == array.type
+
+
 # --- Element access -------------------------------------------------------
 
 

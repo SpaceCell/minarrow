@@ -42,21 +42,22 @@ use crate::enums::error::MinarrowError;
 /// - Unit values are held within the `DatetimeArray`'s `Dt`, and read through
 ///   `DatetimeArray::time_unit()`, enabling variant-specific logic.
 /// - When transmitted over FFI, an `Apache Arrow`- produces compatible native format.
+#[repr(u8)]
 #[derive(PartialEq, Eq, Hash, Clone, Copy, Debug, Default)]
 pub enum TimeUnit {
     /// Seconds for Apache Arrow `Time32` and `Time64` units.
-    Seconds,
+    Seconds = 0,
     /// Milliseconds for Apache Arrow `Time32` and `Time64` units.
-    Milliseconds,
+    Milliseconds = 1,
     /// Microseconds for Apache Arrow `Time32` and `Time64` units.
-    Microseconds,
+    Microseconds = 2,
     /// Nanoseconds for Apache Arrow `Time32` and `Time64` units.
-    Nanoseconds,
+    Nanoseconds = 3,
     /// Default = days unspecified
     ///
     /// Apache Arrow's `Date32` and `Date64` types use days implicitly.
     #[default]
-    Days,
+    Days = 4,
 }
 
 /// # IntervalUnit
@@ -68,11 +69,12 @@ pub enum TimeUnit {
 /// T-integer represents an interval, rather than an epoch value.
 /// Then, it will materialise as an `Interval` *Apache Arrow* type
 /// when sent over FFI.
+#[repr(u8)]
 #[derive(PartialEq, Eq, Hash, Clone, Debug)]
 pub enum IntervalUnit {
-    YearMonth,
-    DaysTime,
-    MonthDaysNs,
+    YearMonth = 0,
+    DaysTime = 1,
+    MonthDaysNs = 2,
 }
 
 impl Display for TimeUnit {
@@ -225,5 +227,28 @@ mod time_period_tests {
     #[should_panic]
     fn from_panics_on_unknown_label() {
         let _ = TimePeriod::from("fortnight");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_time_unit_variant_numbers() {
+        assert_eq!(TimeUnit::Seconds as u8, 0);
+        assert_eq!(TimeUnit::Milliseconds as u8, 1);
+        assert_eq!(TimeUnit::Microseconds as u8, 2);
+        assert_eq!(TimeUnit::Nanoseconds as u8, 3);
+        assert_eq!(TimeUnit::Days as u8, 4);
+        assert_eq!(size_of::<TimeUnit>(), 1);
+    }
+
+    #[test]
+    fn test_interval_unit_variant_numbers() {
+        assert_eq!(IntervalUnit::YearMonth as u8, 0);
+        assert_eq!(IntervalUnit::DaysTime as u8, 1);
+        assert_eq!(IntervalUnit::MonthDaysNs as u8, 2);
+        assert_eq!(size_of::<IntervalUnit>(), 1);
     }
 }

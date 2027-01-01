@@ -208,7 +208,7 @@ fn main() {
     // Example 1: Single FieldArray with timezone
     println!("\n1. FieldArray with Sydney timezone:");
     let sydney_type =
-        Dt::Timestamp(TimeUnit::Seconds, Some("Australia/Sydney".to_string()));
+        Dt::Timestamp(TimeUnit::Seconds, Some("Australia/Sydney".into()));
     let sydney_events = DatetimeArray::<i64>::from_slice(
         &[
             1_700_000_000, // 2023-11-14 22:13:20 UTC = 2023-11-15 09:13:20 AEDT
@@ -234,7 +234,7 @@ fn main() {
     println!("\n2. Multiple FieldArrays with different timezones:");
 
     // New York events (EST/EDT)
-    let ny_type = Dt::Timestamp(TimeUnit::Seconds, Some("America/New_York".to_string()));
+    let ny_type = Dt::Timestamp(TimeUnit::Seconds, Some("America/New_York".into()));
     let ny_events =
         DatetimeArray::<i64>::from_slice(&[1_700_000_000, 1_700_086_400], ny_type.clone());
     let ny_field_array = FieldArray::from_parts(
@@ -246,7 +246,7 @@ fn main() {
     );
 
     // Tokyo events (JST)
-    let tokyo_type = Dt::Timestamp(TimeUnit::Seconds, Some("Asia/Tokyo".to_string()));
+    let tokyo_type = Dt::Timestamp(TimeUnit::Seconds, Some("Asia/Tokyo".into()));
     let tokyo_events =
         DatetimeArray::<i64>::from_slice(&[1_700_000_000, 1_700_086_400], tokyo_type.clone());
     let tokyo_field_array = FieldArray::from_parts(
@@ -284,7 +284,7 @@ fn main() {
 
     // Example 3: FieldArray with unusual offset
     println!("\n3. FieldArray with unusual timezone offset:");
-    let nepal_type = Dt::Timestamp(TimeUnit::Seconds, Some("Asia/Kathmandu".to_string()));
+    let nepal_type = Dt::Timestamp(TimeUnit::Seconds, Some("Asia/Kathmandu".into()));
     let nepal_events = DatetimeArray::<i64>::from_slice(&[1_700_000_000], nepal_type.clone());
     let nepal_field_array = FieldArray::from_parts(
         "nepal_event",

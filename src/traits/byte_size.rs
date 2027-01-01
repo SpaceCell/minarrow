@@ -1104,4 +1104,21 @@ mod tests {
         assert_eq!(Scalar::Boolean(true).logical_bytes(), 1);
         assert_eq!(Scalar::Null.logical_bytes(), 0);
     }
+
+    #[cfg(feature = "scalar_type")]
+    #[test]
+    fn scalar_est_bytes_counts_text_capacity() {
+        assert_eq!(Scalar::Int64(7).est_bytes(), 0);
+        assert_eq!(Scalar::String32("abc".into()).est_bytes(), 3);
+        #[cfg(feature = "large_string")]
+        assert_eq!(Scalar::String64("abc".into()).est_bytes(), 3);
+        #[cfg(feature = "decimal")]
+        assert_eq!(Scalar::Decimal128(1.into(), 38, 0).est_bytes(), 0);
+
+        // Include spare capacity in the estimate, as it is still allocated memory.
+        let mut text = String::with_capacity(64);
+        text.push_str("abc");
+        let cap = text.capacity();
+        assert_eq!(Scalar::String32(text.into()).est_bytes(), cap);
+    }
 }
