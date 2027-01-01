@@ -76,13 +76,13 @@ impl<T: Float> SuperNdArrayV<T> {
         slices: Vec<NdArrayV<T>>,
         ndim: usize,
         inner_shape: Vec<usize>,
-        name: String,
+        name: impl Into<String>,
     ) -> Self {
         Self {
             slices: slices.into(),
             ndim,
             inner_shape: inner_shape.into(),
-            name,
+            name: name.into(),
         }
     }
 
@@ -92,7 +92,7 @@ impl<T: Float> SuperNdArrayV<T> {
         slices: Vec<NdArrayV<T>>,
         ndim: usize,
         inner_shape: Vec<usize>,
-        name: String,
+        name: impl Into<String>,
     ) -> Self {
         for (i, s) in slices.iter().enumerate() {
             assert_eq!(
