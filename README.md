@@ -20,12 +20,14 @@ Minarrow is open-source software released under the Apache-2.0 licence and maint
 
 **Highlights**:
 - Embed and run Python ML in Rust
-- Non-flow breaking compilation times (roughly ~2-4 seconds depending on features/hardware)
+- Non-flow breaking compilation times (~2 seconds on a laptop¹).
 - Enforced 64-byte buffer alignment for SIMD
 - Fully-typed - no compiler-guarantee forfeiting dynamic dispatch
 - Rust to Python interchange in under 220ns¹
 - Plug Polars, Arrow, and Python with Zero-copy FFI, PyCapsule and PYO3
 - NdArray and XArray with native DLPack integration for bridging to Python AI/ML.
+
+▎ ¹ = Intel Core Ultra 7 155H - 32 GB - Ubuntu 24.04 - 1.101.0 nightly build.
 
 ## Why Minarrow?
 
@@ -237,7 +239,7 @@ Minarrow's direct access is within the noise threshold of raw Vec performance wh
 See `minarrow-pyo3/examples`
 
 ### Test machine
-▎ ¹ = Intel Core Ultra 7 155H · 32 GB · Ubuntu 24.04 · 1.97-nightly release build.
+▎ ¹ = Intel Core Ultra 7 155H - 32 GB - Ubuntu 24.04 - 1.97-nightly release build.
 
 ## Feature Flags
 
