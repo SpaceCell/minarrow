@@ -132,8 +132,7 @@ impl<T: Float> SuperNdArray<T> {
         assert!(chunk.ndim() > 0, "SuperNdArray batches require an axis 0");
         if self.batches.is_empty() {
             self.ndim = chunk.ndim();
-            self.inner_shape.clear();
-            self.inner_shape.extend_from_slice(&chunk.shape()[1..]);
+            self.inner_shape = chunk.shape()[1..].iter().copied().collect();
         } else {
             assert_eq!(
                 chunk.ndim(), self.ndim,
@@ -552,7 +551,7 @@ impl<T: Float> SuperNdArray<T> {
         let strides = consolidated.strides().to_vec();
         let buf = consolidated.as_slice();
 
-        self.batches.reserve(total_obs.div_ceil(chunk_size));
+        let mut new_batches = Vec::with_capacity(total_obs.div_ceil(chunk_size));
         let mut row_offset = 0;
 
         while row_offset < total_obs {
@@ -562,7 +561,7 @@ impl<T: Float> SuperNdArray<T> {
 
             if ndim <= 1 {
                 let chunk = NdArray::from_slice(&buf[row_offset..row_offset + n], &chunk_shape);
-                self.batches.push(chunk);
+                new_batches.push(chunk);
             } else {
                 let mut chunk = NdArray::new(&chunk_shape);
                 let dst_stride = chunk.strides()[1];
@@ -574,13 +573,14 @@ impl<T: Float> SuperNdArray<T> {
                     dst[dst_start..dst_start + n]
                         .copy_from_slice(&buf[src_start..src_start + n]);
                 }
-                self.batches.push(chunk);
+                new_batches.push(chunk);
             }
             row_offset += n;
         }
 
         self.ndim = ndim;
         self.inner_shape.extend(inner_shape);
+        self.batches.extend(new_batches);
         Ok(())
     }
 }
