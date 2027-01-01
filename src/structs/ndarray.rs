@@ -1012,7 +1012,9 @@ impl NdArray<f64> {
 
         let name = self.name.clone();
         let compact: Vec64<f64> = self.into_iter().collect();
-        Ok(Matrix::from_f64_unaligned(&compact, n_rows, n_cols, name.map(Into::into)))
+        let mut matrix = Matrix::from_f64_unaligned(&compact, n_rows, n_cols, None);
+        matrix.name = name;
+        Ok(matrix)
     }
 }
 
@@ -1479,12 +1481,10 @@ impl<T: Float> Concatenate for NdArray<T> {
 
         // The result name joins both sides, matching Table's concat.
         let name = match (&self.name, &other.name) {
-            (Some(a), Some(b)) => Some(format!("{}+{}", a, b)),
-            (Some(a), None) => Some(a.clone()),
-            (None, Some(b)) => Some(b.clone()),
-            (None, None) => None,
-        }
-        .map(Into::into);
+            (Some(a), Some(b)) => Some(format!("{}+{}", a, b).into()),
+            (Some(_), None) => self.name.clone(),
+            (None, _) => other.name.clone(),
+        };
 
         // 1D: plain append
         if s1.len() == 1 {
@@ -1586,7 +1586,7 @@ impl<T: Float> RowSelection for NdArray<T> {
         NdArrayV::from_ndarray(gather_obs_mask_impl(
             &mask,
             self.shape(),
-            self.name().map(Into::into),
+            self.name(),
             |idx| self.get(idx),
         ))
     }
@@ -1605,7 +1605,7 @@ impl<T: Float> RowSelection for NdArray<T> {
 pub(crate) fn gather_obs_impl<T: Float>(
     indices: &[usize],
     shape: &[usize],
-    name: Option<String>,
+    name: Option<impl Into<String>>,
     get: impl Fn(&[usize]) -> T,
 ) -> NdArray<T> {
     let mut out_shape = shape.to_vec();
@@ -1635,7 +1635,9 @@ pub(crate) fn gather_obs_impl<T: Float>(
         }
     }
     let mut result = NdArray::from_slice(&flat, &out_shape);
-    result.name = name.map(Into::into);
+    if let Some(name) = name {
+        result.set_name(name);
+    }
     result
 }
 
@@ -1646,7 +1648,7 @@ pub(crate) fn gather_obs_impl<T: Float>(
 pub(crate) fn gather_obs_mask_impl<T: Float>(
     mask: &Bitmask,
     shape: &[usize],
-    name: Option<String>,
+    name: Option<impl Into<String>>,
     get: impl Fn(&[usize]) -> T,
 ) -> NdArray<T> {
     let n_selected = mask.count_ones();
@@ -1677,7 +1679,9 @@ pub(crate) fn gather_obs_mask_impl<T: Float>(
         }
     }
     let mut result = NdArray::from_slice(&flat, &out_shape);
-    result.name = name.map(Into::into);
+    if let Some(name) = name {
+        result.set_name(name);
+    }
     result
 }
 
@@ -2076,8 +2080,11 @@ impl TryFrom<&Table> for NdArray<f64> {
             }
         }
 
-        let name = if table.name.is_empty() { None } else { Some(table.name.clone()) };
-        Ok(NdArray { data: Arc::new(Buffer::from_vec64(buf)), dims, name: name.map(Into::into) })
+        let mut array = NdArray { data: Arc::new(Buffer::from_vec64(buf)), dims, name: None };
+        if !table.name.is_empty() {
+            array.set_name(&table.name);
+        }
+        Ok(array)
     }
 }
 

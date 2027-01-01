@@ -469,7 +469,7 @@ impl<T: Float> RowSelection for NdArrayV<T> {
         NdArrayV::from_ndarray(gather_obs_mask_impl(
             &mask,
             self.dims.shape(),
-            self.source.name().map(Into::into),
+            self.source.name(),
             |idx| self.get(idx),
         ))
     }
