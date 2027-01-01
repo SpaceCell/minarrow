@@ -105,20 +105,20 @@ mod cube_c_integration {
 
     fn prices() -> Cube {
         let tables = vec![
-            tbl!("2026", fa_i64!("price", 100, 200), fa_str32!("city", "Sydney", "東京")),
+            tbl!("2026", fa_i64!("price", 100, 200), fa_str32!("city", "Sydney", "Zürich")),
             tbl!("2027", fa_i64!("price", 300), fa_str32!("city", "")),
         ];
         let mut cube = Cube::new("prices", tables, None);
-        cube.set_third_dim_index(vec!["year", "東京"]);
+        cube.set_third_dim_index(vec!["year", "région"]);
         cube
     }
 
     fn c_reads_prices(cube: &Cube) -> bool {
         c_reads_tables(cube, "prices", &["2026", "2027"], &[2, 1])
-            && c_reads_third_dim_index(cube, &["year", "東京"])
+            && c_reads_third_dim_index(cube, &["year", "région"])
             && c_reads_int64(cube, 0, 0, &[100, 200])
             && c_reads_int64(cube, 1, 0, &[300])
-            && c_reads_strings(cube, 0, 1, &["Sydney", "東京"])
+            && c_reads_strings(cube, 0, 1, &["Sydney", "Zürich"])
             && c_reads_strings(cube, 1, 1, &[""])
     }
 

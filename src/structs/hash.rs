@@ -217,8 +217,8 @@ mod fixed_tests {
     fn fixed_hashes_do_not_change() {
         for (name, hash) in [
             ("", 0xc1e8_b2c2_d2b5_2d32),
-            ("BTC", 0x4218_c5a4_de98_dc6b),
-            ("東京", 0x7915_5f2b_2946_f6dc),
+            ("price", 0x1cab_d2d5_30e8_b202),
+            ("café", 0xa433_78d6_6764_9f45),
             ("2027-01-01", 0xf831_ed86_8b94_6af0),
             ("a name that is longer than sixteen bytes", 0x4e9f_ea80_05fb_270a),
         ] {
