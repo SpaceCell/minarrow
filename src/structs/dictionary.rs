@@ -416,9 +416,10 @@ impl<T: Integer> Dictionary<T> {
     /// User-only; no internal call sites. Use when you want to keep the
     /// current entries but stop receiving updates from the group.
     pub fn detach_to_owned(self: &mut Arc<Self>) {
-        let fresh = Dictionary::<T>::with_capacity(self.values.capacity());
+        let cap = self.values.capacity().max(max_cap::<T>());
+        let fresh = Dictionary::<T>::with_capacity(cap);
         for (_, s) in self.values.iter() {
-            // SAFETY: fresh dict's cap matches the source dict's cap,
+            // SAFETY: fresh dict's cap is at least the source dict's cap,
             // so push always succeeds.
             let idx = unsafe { fresh.values.push(s.clone_utf8()).unwrap_unchecked() };
             fresh.index_code(s, T::from_usize(idx));
@@ -947,6 +948,17 @@ mod tests {
         assert_eq!(cat.get_str(0), Some("SYM1499999"));
         assert_eq!(cat.get_str(1), Some("SYM1048576"));
         assert_eq!(cat.get_str(2), Some("SYM0000000"));
+    }
+
+    // Detaching restores the default capacity of dictionaries created with less.
+    #[test]
+    fn detached_small_dictionaries_can_grow() {
+        let mut small: Arc<Dictionary<u32>> = Arc::new(Dictionary::with_capacity(1));
+        small.add_cat("a").unwrap();
+        assert_eq!(small.add_cat("b"), Err(DictionaryError::Overflow));
+        small.detach_to_owned();
+        assert_eq!(small.add_cat("b"), Ok(1));
+        assert_eq!(small.values.capacity(), DEFAULT_WIDE_CAP);
     }
 
     #[test]

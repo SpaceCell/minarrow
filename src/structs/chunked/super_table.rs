@@ -309,7 +309,8 @@ impl SuperTable {
         index: usize,
         other: impl Into<SuperTable>,
     ) -> Result<(), MinarrowError> {
-        let other = other.into();
+        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
+        let mut other = other.into();
 
         // Validate index
         if index > self.n_rows {
@@ -381,6 +382,8 @@ impl SuperTable {
             self.batches = other.batches;
             self.schema = other.schema;
             self.n_rows = other.n_rows;
+            #[cfg(feature = "shared_dict")]
+            self.rebuild_category_managers();
             return Ok(());
         }
 
@@ -402,6 +405,20 @@ impl SuperTable {
         }
 
         let target_batch_rows = self.batches[target_idx].n_rows;
+
+        // Return split errors before the table changes, because splitting consumes the batch.
+        if local_index != 0
+            && local_index != target_batch_rows
+            && self.batches[target_idx].cols.iter().any(|c| c.array.len() <= local_index)
+        {
+            Table::clone(&self.batches[target_idx]).split(local_index)?;
+        }
+
+        // Move the inserted batches onto the existing dictionaries
+        #[cfg(feature = "shared_dict")]
+        for batch in &mut other.batches {
+            self.add_dict_categories(batch);
+        }
 
         // Handle edge cases: prepend or append to a batch without splitting
         if local_index == 0 {
@@ -1603,6 +1620,151 @@ mod tests {
 
         let result = st.insert_rows(10, insert_st);
         assert!(result.is_err());
+    }
+
+    // Tests that the table keeps its batches when an insert cannot split a column.
+    #[test]
+    fn test_insert_rows_split_error_leaves_the_table_unchanged() {
+        use crate::tbl;
+
+        let null = FieldArray::new(Field::new("n", ArrowType::Null, true, None), Array::Null);
+        for (column, error) in [
+            (null, "Cannot split Null array"),
+            (fa_i32!("n", 1, 2), "Split index 2 must be > 0 and < array length 2"),
+        ] {
+            let mut batch = tbl!("b", fa_cat32!("s", "a", "b", "c"));
+            batch.cols.push(column);
+            let mut other = batch.clone();
+            other.cols[0] = fa_cat32!("s", "x", "y", "z");
+
+            let mut st = st!("t", batch.clone(), batch);
+            let before = st.clone();
+            assert_eq!(
+                st.insert_rows(2, other),
+                Err(MinarrowError::IndexError(error.to_string()))
+            );
+            assert_eq!(st, before);
+            #[cfg(feature = "shared_dict")]
+            assert_eq!(st.category_manager(0).unwrap().len(), 3);
+        }
+    }
+
+    // Tests that inserted batches return the right strings and share the dictionary,
+    // wherever they are inserted.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn test_insert_rows_moves_batches_onto_the_shared_dictionary() {
+        use crate::{fa_cat32_opt, tbl};
+
+        let rows = [Some("a"), None, Some("b"), Some("c"), None, Some("a")];
+        let inserted = [Some("x"), None, Some("a"), Some("y"), None];
+        let mut actual = Vec::new();
+        let mut expected = Vec::new();
+        for index in [0, 1, 3, 4, 6] {
+            let mut st = st!(
+                "t",
+                tbl!("b", fa_cat32_opt!("s", Some("a"), None::<&str>, Some("b"))),
+                tbl!("b", fa_cat32_opt!("s", Some("c"), None::<&str>, Some("a")))
+            );
+            let other = st!(
+                "t",
+                tbl!("b", fa_cat32_opt!("s", Some("x"), None::<&str>, Some("a"))),
+                tbl!("b", fa_cat32_opt!("s", Some("y"), None::<&str>))
+            );
+            st.insert_rows(index, other).unwrap();
+
+            let manager = st.category_manager(0).unwrap();
+            let shared = st.batches.iter().all(|b| manager.shares_with(&b.cols[0].array));
+            let column = st.consolidate().cols[0].array.str().cat32();
+            let strings: Vec<_> = (0..column.len())
+                .map(|i| column.get_str(i).map(str::to_string))
+                .collect();
+            actual.push((index, shared, strings));
+
+            let mut want = rows.map(|s| s.map(str::to_string)).to_vec();
+            want.splice(index..index, inserted.map(|s| s.map(str::to_string)));
+            expected.push((index, true, want));
+        }
+        assert_eq!(actual, expected);
+    }
+
+    // Tests that an empty table shares the dictionary of its first insert with later batches.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn test_insert_rows_into_an_empty_table_shares_later_batches() {
+        use crate::{fa_cat32_opt, tbl};
+
+        let mut st = SuperTable::new("t");
+        st.insert_rows(0, tbl!("b", fa_cat32_opt!("s", Some("a"), None::<&str>, Some("b"))))
+            .unwrap();
+        st.push(Arc::new(tbl!("b", fa_cat32_opt!("s", Some("x"), None::<&str>))));
+        st.insert_rows(5, tbl!("b", fa_cat32_opt!("s", None::<&str>, Some("b"))))
+            .unwrap();
+
+        let column = st.clone().consolidate().cols[0].array.str().cat32();
+        let strings: Vec<_> = (0..column.len()).map(|i| column.get_str(i)).collect();
+        assert_eq!(
+            strings,
+            [Some("a"), None, Some("b"), Some("x"), None, None, Some("b")]
+        );
+        let manager = st.category_manager(0).unwrap();
+        assert!(st.batches.iter().all(|b| manager.shares_with(&b.cols[0].array)));
+    }
+
+    // Tests that an insert does not change the dictionary or codes of existing batches.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn test_insert_rows_keeps_the_dictionary_and_codes_of_existing_batches() {
+        use crate::tbl;
+
+        let mut st = st!("t", tbl!("b", fa_cat32!("s", "a", "b", "c")));
+        let existing = Arc::clone(&st.batches[0]);
+        st.insert_rows(0, tbl!("b", fa_cat32!("s", "x", "c"))).unwrap();
+        assert!(Arc::ptr_eq(&existing, &st.batches[1]));
+
+        let dictionary = existing.cols[0].array.str().cat32().dictionary.clone();
+        let Some(CategoryManagerT::U32(shared)) = st.category_manager(0) else {
+            panic!("Expected a u32 category manager");
+        };
+        assert!(shared.shares_with(&dictionary));
+        assert_eq!(dictionary.values(), &["a", "b", "c", "x"]);
+
+        // Insert inside the existing batch, which splits it.
+        st.insert_rows(3, tbl!("b", fa_cat32!("s", "y", "a"))).unwrap();
+        let codes: Vec<Vec<u32>> = st
+            .batches
+            .iter()
+            .map(|b| b.cols[0].array.str().cat32().indices().to_vec())
+            .collect();
+        assert_eq!(codes, [vec![3, 2], vec![0], vec![4, 0], vec![1, 2]]);
+    }
+
+    // Tests that batches already sharing the dictionary are not copied on insert.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn test_insert_rows_keeps_a_batch_on_the_shared_dictionary_uncopied() {
+        use crate::tbl;
+
+        let mut st = st!("t", tbl!("b", fa_cat32!("s", "a", "b")));
+        let batch = Arc::clone(&st.batches[0]);
+        st.insert_rows(1, SuperTable::from_batches(vec![Arc::clone(&batch)], None))
+            .unwrap();
+        assert!(Arc::ptr_eq(&batch, &st.batches[1]));
+        assert_eq!(st.category_manager(0).unwrap().len(), 2);
+    }
+
+    // Tests that rejected inserts do not change the dictionary.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn test_insert_rows_error_leaves_the_dictionary_unchanged() {
+        use crate::tbl;
+
+        let mut st = st!("t", tbl!("b", fa_cat32!("s", "a", "b")));
+        let before = st.clone();
+        assert!(st.insert_rows(3, tbl!("b", fa_cat32!("s", "x", "y"))).is_err());
+        assert!(st.insert_rows(0, tbl!("b", fa_cat32!("other", "x", "y"))).is_err());
+        assert_eq!(st, before);
+        assert_eq!(st.category_manager(0).unwrap().len(), 2);
     }
 
     #[test]
