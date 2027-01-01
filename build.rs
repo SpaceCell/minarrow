@@ -57,6 +57,15 @@ fn main() {
 
     #[cfg(feature = "c_ffi_tests")]
     cc::Build::new()
+        .std("c11")
+        .file("tests/c_inspect_array.c")
+        .compile("cinspect_array");
+
+    #[cfg(feature = "c_ffi_tests")]
+    println!("cargo:rerun-if-changed=tests/c_inspect_array.c");
+
+    #[cfg(feature = "c_ffi_tests")]
+    cc::Build::new()
         .file("tests/c_inspect_buffer.c")
         .compile("cinspect_buffer");
 

@@ -79,16 +79,16 @@ use crate::{
 /// - If you use an accessor to a different base type, e.g., `.dt64()` when it's a
 /// `.dt32()` already in the enum, it will convert it. Therefore, be mindful
 /// of performance when this occurs.
-#[repr(C, align(64))]
+#[repr(C, u8, align(64))]
 #[derive(PartialEq, Clone, Debug, Default)]
 pub enum TemporalArray {
     // The datetimes are chunked by their common memory layout, with the logical type
     // of each array held in its `Dt`.
-    Datetime32(Arc<DatetimeArray<i32>>), // DATE32, TIME32 (32-bit)
+    Datetime32(Arc<DatetimeArray<i32>>) = 1, // DATE32, TIME32 (32-bit)
     // DATE64, TIMESTAMP (s/ms/us/ns), DURATION (s/ms/us/ns), TIME64
-    Datetime64(Arc<DatetimeArray<i64>>),
+    Datetime64(Arc<DatetimeArray<i64>>) = 2,
     #[default]
-    Null, // Default Marker for mem::take
+    Null = 0, // Default Marker for mem::take
 }
 
 impl TemporalArray {
@@ -754,4 +754,29 @@ fn write_temporal_array_with_header(
         arr.null_count()
     )?;
     Display::fmt(arr, f)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Dt, arr_dt32, arr_dt64};
+    use std::ptr::from_ref;
+
+    #[test]
+    fn test_temporal_array_variant_numbers() {
+        fn number(array: &TemporalArray) -> u8 {
+            // SAFETY: The first byte of a `repr(C, u8)` enum is always its variant number.
+            unsafe { from_ref(array).cast::<u8>().read() }
+        }
+
+        assert_eq!(number(&TemporalArray::Null), 0);
+        assert_eq!(number(&arr_dt32![Dt::Date32; 1, 2].dt()), 1);
+        assert_eq!(number(&arr_dt64![Dt::Date64; 1, 2].dt()), 2);
+        assert_eq!(number(&TemporalArray::default()), 0);
+    }
+
+    #[test]
+    fn test_temporal_array_size_and_alignment() {
+        assert_eq!((size_of::<TemporalArray>(), align_of::<TemporalArray>()), (64, 64));
+    }
 }

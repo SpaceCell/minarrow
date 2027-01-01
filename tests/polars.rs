@@ -470,8 +470,8 @@ fn temporal_types() -> Vec<Dt> {
         Dt::Timestamp(TimeUnit::Milliseconds, None),
         Dt::Timestamp(TimeUnit::Microseconds, None),
         Dt::Timestamp(TimeUnit::Nanoseconds, None),
-        Dt::Timestamp(TimeUnit::Milliseconds, Some("UTC".to_string())),
-        Dt::Timestamp(TimeUnit::Nanoseconds, Some("America/New_York".to_string())),
+        Dt::Timestamp(TimeUnit::Milliseconds, Some("UTC".into())),
+        Dt::Timestamp(TimeUnit::Nanoseconds, Some("America/New_York".into())),
     ]
 }
 

@@ -213,13 +213,15 @@ pub mod structs {
     pub mod dictionary;
     pub mod field;
     pub mod field_array;
+    #[cfg(feature = "decimal")]
+    pub mod int128;
     #[cfg(feature = "matrix")]
     pub mod matrix;
     #[cfg(feature = "ndarray")]
     pub mod ndarray;
     pub mod shared_buffer;
     pub mod table;
-    pub mod utf8;
+    pub(crate) mod utf8;
     #[cfg(feature = "xarray")]
     pub mod xarray;
 }
@@ -328,6 +330,8 @@ pub use structs::cube::Cube;
 pub use structs::dictionary::Dictionary;
 pub use structs::field::Field;
 pub use structs::field_array::{FieldArray, field_array};
+#[cfg(feature = "decimal")]
+pub use structs::int128::I128;
 #[cfg(feature = "matrix")]
 pub use structs::matrix::Matrix;
 #[cfg(feature = "ndarray")]
@@ -336,7 +340,6 @@ pub use structs::ndarray::NdArray;
 pub use structs::xarray::XArray;
 pub use structs::shared_buffer::SharedBuffer;
 pub use structs::table::Table;
-pub use structs::utf8::Utf8;
 pub use structs::variants::boolean::BooleanArray;
 pub use structs::variants::categorical::CategoricalArray;
 #[cfg(feature = "datetime")]
