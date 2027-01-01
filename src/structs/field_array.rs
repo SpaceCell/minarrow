@@ -229,14 +229,14 @@ impl FieldArray {
             ArrowType::DateTime(Dt::Timestamp(unit, _)) => {
                 let mut new_field = (*self.field).clone();
                 new_field.dtype =
-                    ArrowType::DateTime(Dt::Timestamp(*unit, Some(tz.to_string())));
+                    ArrowType::DateTime(Dt::Timestamp(*unit, Some(tz.into())));
                 // Set the same timezone on the array's `Timestamp` type.
                 let array = match &self.array {
                     Array::TemporalArray(TemporalArray::Datetime64(arr)) => match &arr.dtype {
                         Dt::Timestamp(array_unit, _) => {
                             let mut timestamps = (**arr).clone();
                             timestamps.dtype =
-                                Dt::Timestamp(*array_unit, Some(tz.to_string()));
+                                Dt::Timestamp(*array_unit, Some(tz.into()));
                             Array::from_datetime_i64(timestamps)
                         }
                         _ => self.array.clone(),

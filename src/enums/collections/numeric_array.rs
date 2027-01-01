@@ -81,31 +81,31 @@ use crate::{
 /// These are loose wrappers over the `num-traits` crate to help improve
 /// type ergonomics when traits are required, but without requiring
 /// any downcasting.
-#[repr(C, align(64))]
+#[repr(C, u8, align(64))]
 #[derive(PartialEq, Clone, Debug, Default)]
 pub enum NumericArray {
     #[cfg(feature = "extended_numeric_types")]
-    Int8(Arc<IntegerArray<i8>>),
+    Int8(Arc<IntegerArray<i8>>) = 1,
     #[cfg(feature = "extended_numeric_types")]
-    Int16(Arc<IntegerArray<i16>>),
-    Int32(Arc<IntegerArray<i32>>),
-    Int64(Arc<IntegerArray<i64>>),
+    Int16(Arc<IntegerArray<i16>>) = 2,
+    Int32(Arc<IntegerArray<i32>>) = 3,
+    Int64(Arc<IntegerArray<i64>>) = 4,
     #[cfg(feature = "extended_numeric_types")]
-    UInt8(Arc<IntegerArray<u8>>),
+    UInt8(Arc<IntegerArray<u8>>) = 5,
     #[cfg(feature = "extended_numeric_types")]
-    UInt16(Arc<IntegerArray<u16>>),
-    UInt32(Arc<IntegerArray<u32>>),
-    UInt64(Arc<IntegerArray<u64>>),
-    Float32(Arc<FloatArray<f32>>),
-    Float64(Arc<FloatArray<f64>>),
+    UInt16(Arc<IntegerArray<u16>>) = 6,
+    UInt32(Arc<IntegerArray<u32>>) = 7,
+    UInt64(Arc<IntegerArray<u64>>) = 8,
+    Float32(Arc<FloatArray<f32>>) = 9,
+    Float64(Arc<FloatArray<f64>>) = 10,
     #[cfg(feature = "decimal")]
-    Decimal32(Arc<DecimalArray<i32>>),
+    Decimal32(Arc<DecimalArray<i32>>) = 11,
     #[cfg(feature = "decimal")]
-    Decimal64(Arc<DecimalArray<i64>>),
+    Decimal64(Arc<DecimalArray<i64>>) = 12,
     #[cfg(feature = "decimal")]
-    Decimal128(Arc<DecimalArray<i128>>),
+    Decimal128(Arc<DecimalArray<i128>>) = 13,
     #[default]
-    Null, // Default Marker for mem::take
+    Null = 0, // Default Marker for mem::take
 }
 
 // Decimal-to-integer conversion: divides raw value by 10^scale (truncating),
@@ -1619,5 +1619,51 @@ mod decimal_tests {
         let num = NumericArray::from(dec);
         let display = format!("{}", num);
         assert!(display.contains("Decimal32"), "got: {display}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[cfg(feature = "decimal")]
+    use crate::{arr_dec32, arr_dec64, arr_dec128};
+    #[cfg(feature = "extended_numeric_types")]
+    use crate::{arr_i8, arr_i16, arr_u8, arr_u16, vec64};
+    use crate::{arr_f32, arr_f64, arr_i32, arr_i64, arr_u32, arr_u64};
+    use std::ptr::from_ref;
+
+    #[test]
+    fn test_numeric_array_variant_numbers() {
+        fn number(array: &NumericArray) -> u8 {
+            // SAFETY: The first byte of a `repr(C, u8)` enum is always its variant number.
+            unsafe { from_ref(array).cast::<u8>().read() }
+        }
+
+        assert_eq!(number(&NumericArray::Null), 0);
+        #[cfg(feature = "extended_numeric_types")]
+        {
+            assert_eq!(number(&arr_i8![1, 2].num()), 1);
+            assert_eq!(number(&arr_i16![1, 2].num()), 2);
+            assert_eq!(number(&arr_u8![1, 2].num()), 5);
+            assert_eq!(number(&arr_u16![1, 2].num()), 6);
+        }
+        assert_eq!(number(&arr_i32![1, 2].num()), 3);
+        assert_eq!(number(&arr_i64![1, 2].num()), 4);
+        assert_eq!(number(&arr_u32![1, 2].num()), 7);
+        assert_eq!(number(&arr_u64![1, 2].num()), 8);
+        assert_eq!(number(&arr_f32![1.0, 2.0].num()), 9);
+        assert_eq!(number(&arr_f64![1.0, 2.0].num()), 10);
+        #[cfg(feature = "decimal")]
+        {
+            assert_eq!(number(&arr_dec32!(&[1, 2], 9, 2).num()), 11);
+            assert_eq!(number(&arr_dec64!(&[1, 2], 18, 2).num()), 12);
+            assert_eq!(number(&arr_dec128!(&[1, 2], 38, 2).num()), 13);
+        }
+        assert_eq!(number(&NumericArray::default()), 0);
+    }
+
+    #[test]
+    fn test_numeric_array_size_and_alignment() {
+        assert_eq!((size_of::<NumericArray>(), align_of::<NumericArray>()), (64, 64));
     }
 }

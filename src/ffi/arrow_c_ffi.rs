@@ -828,7 +828,7 @@ pub unsafe fn import_from_c(arr_ptr: *const ArrowArray, sch_ptr: *const ArrowSch
                 if tz_str.is_empty() {
                     None
                 } else {
-                    Some(tz_str)
+                    Some(tz_str.into())
                 }
             } else {
                 None
@@ -3697,7 +3697,7 @@ fn parse_arrow_format(fmt: &[u8]) -> ArrowType {
                 if tz_str.is_empty() {
                     None
                 } else {
-                    Some(tz_str)
+                    Some(tz_str.into())
                 }
             } else {
                 None
@@ -4092,14 +4092,14 @@ mod tests {
         let mut dt = DatetimeArray::<i64>::default();
         dt.push(1609459200);
         dt.push(1640995200);
-        dt.dtype = Dt::Timestamp(TimeUnit::Seconds, Some("UTC".to_string()));
+        dt.dtype = Dt::Timestamp(TimeUnit::Seconds, Some("UTC".into()));
 
         let array = Arc::new(Array::from_datetime_i64(dt));
         let schema = schema_for(
             "ts",
             ArrowType::DateTime(Dt::Timestamp(
                 TimeUnit::Seconds,
-                Some("UTC".to_string()),
+                Some("UTC".into()),
             )),
             false,
         );
@@ -4119,7 +4119,7 @@ mod tests {
                 assert_eq!(imported_dt.time_unit(), TimeUnit::Seconds);
                 assert_eq!(
                     imported_dt.dtype,
-                    Dt::Timestamp(TimeUnit::Seconds, Some("UTC".to_string()))
+                    Dt::Timestamp(TimeUnit::Seconds, Some("UTC".into()))
                 );
             } else {
                 panic!("Expected Datetime64 array");
@@ -4140,12 +4140,12 @@ mod tests {
         dt.push(1609459200000);
         dt.push(1640995200000);
         let tz = "America/New_York".to_string();
-        dt.dtype = Dt::Timestamp(TimeUnit::Milliseconds, Some(tz.clone()));
+        dt.dtype = Dt::Timestamp(TimeUnit::Milliseconds, Some(tz.as_str().into()));
 
         let array = Arc::new(Array::from_datetime_i64(dt));
         let schema = schema_for(
             "ts",
-            ArrowType::DateTime(Dt::Timestamp(TimeUnit::Milliseconds, Some(tz.clone()))),
+            ArrowType::DateTime(Dt::Timestamp(TimeUnit::Milliseconds, Some(tz.as_str().into()))),
             false,
         );
 
@@ -4167,7 +4167,7 @@ mod tests {
                 assert_eq!(imported_dt.time_unit(), TimeUnit::Milliseconds);
                 assert_eq!(
                     imported_dt.dtype,
-                    Dt::Timestamp(TimeUnit::Milliseconds, Some(tz.clone()))
+                    Dt::Timestamp(TimeUnit::Milliseconds, Some(tz.as_str().into()))
                 );
             } else {
                 panic!("Expected Datetime64 array");
@@ -4187,12 +4187,12 @@ mod tests {
         let mut dt = DatetimeArray::<i64>::default();
         dt.push(1609459200000000);
         let tz = "+05:30".to_string();
-        dt.dtype = Dt::Timestamp(TimeUnit::Microseconds, Some(tz.clone()));
+        dt.dtype = Dt::Timestamp(TimeUnit::Microseconds, Some(tz.as_str().into()));
 
         let array = Arc::new(Array::from_datetime_i64(dt));
         let schema = schema_for(
             "ts",
-            ArrowType::DateTime(Dt::Timestamp(TimeUnit::Microseconds, Some(tz.clone()))),
+            ArrowType::DateTime(Dt::Timestamp(TimeUnit::Microseconds, Some(tz.as_str().into()))),
             false,
         );
 
@@ -4214,7 +4214,7 @@ mod tests {
                 assert_eq!(imported_dt.time_unit(), TimeUnit::Microseconds);
                 assert_eq!(
                     imported_dt.dtype,
-                    Dt::Timestamp(TimeUnit::Microseconds, Some(tz.clone()))
+                    Dt::Timestamp(TimeUnit::Microseconds, Some(tz.as_str().into()))
                 );
             } else {
                 panic!("Expected Datetime64 array");
@@ -5058,11 +5058,11 @@ mod tests {
             (Dt::Timestamp(TimeUnit::Microseconds, None), "tsu:"),
             (Dt::Timestamp(TimeUnit::Nanoseconds, None), "tsn:"),
             (
-                Dt::Timestamp(TimeUnit::Milliseconds, Some("UTC".to_string())),
+                Dt::Timestamp(TimeUnit::Milliseconds, Some("UTC".into())),
                 "tsm:UTC",
             ),
             (
-                Dt::Timestamp(TimeUnit::Nanoseconds, Some("Asia/Kolkata".to_string())),
+                Dt::Timestamp(TimeUnit::Nanoseconds, Some("Asia/Kolkata".into())),
                 "tsn:Asia/Kolkata",
             ),
         ]
