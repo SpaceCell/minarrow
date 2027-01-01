@@ -1315,7 +1315,8 @@ impl Consolidate for SuperArray {
                 None => Array::Null,
             };
         }
-        // Chunks added through the `chunks` field can have other dictionaries.
+        // Merge the dictionaries first, as chunks that were added through the `chunks`
+        // field can have different ones.
         #[cfg(feature = "shared_dict")]
         CategoryManagerT::merge_all(&mut self.chunks);
         #[cfg(feature = "arena")]
@@ -2375,7 +2376,7 @@ mod tests {
         }
     }
 
-    // Chunks added by hand are joined to the first dictionary before consolidating.
+    // Consolidating merges the dictionaries of chunks that were added by hand.
     #[cfg(feature = "shared_dict")]
     #[test]
     fn consolidate_joins_chunks_with_other_dictionaries() {
@@ -2390,7 +2391,7 @@ mod tests {
         assert_eq!(strings, ["Perth", "Sydney", "Hobart", "Perth", "Sydney", "Darwin"]);
     }
 
-    // Incoming chunks join the dictionary of whichever chunk is first at the time.
+    // The dictionary of the current first chunk is used for incoming chunks.
     #[cfg(feature = "shared_dict")]
     #[test]
     fn test_category_manager_follows_the_first_chunk() {

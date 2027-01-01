@@ -660,7 +660,10 @@ impl CategoryManagerT {
     }
 
     /// Merges the dictionary of `incoming` into that of the first categorical array in
-    /// `arrays`. Does nothing if they already share one, or there is none to merge into.
+    /// `arrays`.
+    ///
+    /// No changes are made if both arrays already share a dictionary, or if `arrays` does
+    /// not contain a categorical array.
     pub(crate) fn merge_into(arrays: &[crate::Array], incoming: &mut crate::Array) {
         if !incoming.is_categorical_array() {
             return;

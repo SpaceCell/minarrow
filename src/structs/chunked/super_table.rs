@@ -824,7 +824,8 @@ impl Consolidate for SuperTable {
             table.set_name(self.name);
             return table;
         }
-        // Batches added through the `batches` field can have other dictionaries.
+        // Merge the dictionaries first, as batches that were added through the `batches`
+        // field can have different ones.
         #[cfg(feature = "shared_dict")]
         self.merge_dictionaries();
         #[cfg(feature = "arena")]
@@ -2292,7 +2293,7 @@ mod tests {
         assert_eq!(dictionary.len(), 2);
     }
 
-    // Batches added by hand are joined to the first dictionary before consolidating.
+    // Consolidating merges the dictionaries of batches that were added by hand.
     #[cfg(feature = "shared_dict")]
     #[test]
     fn consolidate_joins_batches_with_other_dictionaries() {
@@ -2308,7 +2309,7 @@ mod tests {
         assert_eq!(strings, ["Perth", "Sydney", "Hobart", "Perth", "Sydney", "Darwin"]);
     }
 
-    // Incoming batches join the dictionaries of whichever batch is first at the time.
+    // The dictionaries of the current first batch are used for incoming batches.
     #[cfg(feature = "shared_dict")]
     #[test]
     fn test_category_manager_follows_the_first_batch() {
