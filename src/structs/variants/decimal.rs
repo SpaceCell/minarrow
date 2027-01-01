@@ -55,7 +55,8 @@
 //! assert_eq!(format!("{}", arr), "DecimalArray [2 values] (precision: 10, scale: 2, nulls: 0)\n[123.45, 678.90]");
 //! ```
 
-use std::fmt::{Display, Formatter};
+use std::fmt::{Debug, Display, Formatter};
+use std::mem::offset_of;
 use std::sync::Arc;
 
 use crate::enums::error::MinarrowError;
@@ -98,7 +99,7 @@ use vec64::Vec64;
 /// assert_eq!(arr.scale, 2);
 /// ```
 #[repr(C, align(64))]
-#[derive(PartialEq, Clone, Debug)]
+#[derive(PartialEq, Clone)]
 pub struct DecimalArray<T> {
     /// Backing buffer of unscaled integer values (Arrow-compatible).
     pub data: Buffer<T>,
@@ -107,19 +108,25 @@ pub struct DecimalArray<T> {
     /// Digits after the decimal point. Positive shifts the point left,
     /// negative appends trailing zeros.
     pub scale: i8,
-    /// Optional null mask (bit-packed, 1=valid, 0=null).
-    pub null_mask: Option<Bitmask>,
+    /// Optional null mask (bit-packed, 1=valid, 0=null). An empty mask means no nulls.
+    pub(crate) null_mask: Bitmask,
 }
 
 // Fail the build if the array exceeds two 64-byte cache lines.
 const _: () = assert!(size_of::<DecimalArray<i128>>() == 128);
 const _: () = assert!(align_of::<DecimalArray<i128>>() == 64);
 
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = assert!(offset_of!(DecimalArray<i128>, data) == 0);
+const _: () = assert!(offset_of!(DecimalArray<i128>, precision) == size_of::<Buffer<i128>>());
+const _: () = assert!(offset_of!(DecimalArray<i128>, scale) == size_of::<Buffer<i128>>() + 1);
+const _: () = assert!(offset_of!(DecimalArray<i128>, null_mask) == 64);
+
 impl<T: Default> Default for DecimalArray<T> {
     fn default() -> Self {
         Self {
             data: Buffer::default(),
-            null_mask: None,
+            null_mask: Bitmask::default(),
             precision: 0,
             scale: 0,
         }
@@ -144,7 +151,7 @@ impl<T: Integer> DecimalArray<T> {
         crate::utils::validate_null_mask_len(data.len(), &null_mask);
         Self {
             data,
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             precision,
             scale,
         }
@@ -165,7 +172,7 @@ impl<T: Integer> DecimalArray<T> {
         try_validate_null_mask_len(data.len(), &null_mask)?;
         Ok(Self {
             data,
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             precision,
             scale,
         })
@@ -183,9 +190,9 @@ impl<T: Integer> DecimalArray<T> {
         Self {
             data: Vec64::with_capacity(cap).into(),
             null_mask: if nullable {
-                Some(Bitmask::new_set_all(cap, true))
+                Bitmask::new_set_all(cap, true)
             } else {
-                None
+                Bitmask::default()
             },
             precision,
             scale,
@@ -199,7 +206,7 @@ impl<T: Integer> DecimalArray<T> {
     pub fn from_slice(slice: &[T], precision: u8, scale: i8) -> Self {
         Self {
             data: Vec64::from_slice(slice).into(),
-            null_mask: None,
+            null_mask: Bitmask::default(),
             precision,
             scale,
         }
@@ -216,7 +223,7 @@ impl<T: Integer> DecimalArray<T> {
     ) -> Self {
         Self {
             data: data.into(),
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             precision,
             scale,
         }
@@ -253,13 +260,13 @@ impl<T: Integer> DecimalArray<T> {
     /// Returns `None` when the data buffer is owned.
     pub(crate) fn shared_window(&self, offset: usize, len: usize) -> Option<Self> {
         let data = self.data.shared_window(offset, len)?;
-        let null_mask = self.null_mask.as_ref().map(|m| {
+        let null_mask = self.null_mask().map(|m| {
             m.shared_window(offset, len)
                 .unwrap_or_else(|| m.slice_clone(offset, len))
         });
         Some(Self {
             data,
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             precision: self.precision,
             scale: self.scale,
         })
@@ -271,14 +278,14 @@ impl<T: Integer> DecimalArray<T> {
     /// If any of these buffers are owned and the `Arc` has multiple strong
     /// references, the array is cloned before conversion.
     pub(crate) fn into_shared(self: Arc<Self>) -> Arc<Self> {
-        let mask_owned = self.null_mask.as_ref().is_some_and(|m| m.bits.is_owned());
+        let mask_owned = self.null_mask().is_some_and(|m| m.bits.is_owned());
         if !self.data.is_owned() && !mask_owned {
             return self;
         }
         let arr = Arc::try_unwrap(self).unwrap_or_else(|arc| (*arc).clone());
         Arc::new(Self {
             data: arr.data.into_shared(),
-            null_mask: arr.null_mask.map(Bitmask::into_shared),
+            null_mask: if mask_owned { arr.null_mask.into_shared() } else { arr.null_mask },
             ..arr
         })
     }
@@ -305,7 +312,7 @@ impl<T: Integer> MaskedArray for DecimalArray<T> {
 
     fn delete_range(&mut self, start: usize, end: usize) {
         self.data.delete_range(start, end);
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.delete_range(start, end);
         }
     }
@@ -314,7 +321,7 @@ impl<T: Integer> MaskedArray for DecimalArray<T> {
     fn push(&mut self, value: T) {
         self.data_mut().push(value);
         let idx = self.len() - 1;
-        if let Some(nm) = &mut self.null_mask {
+        if let Some(nm) = self.null_mask_mut() {
             nm.set(idx, true);
         }
     }
@@ -337,7 +344,7 @@ impl<T: Integer> MaskedArray for DecimalArray<T> {
     }
 
     fn null_mask(&self) -> Option<&Bitmask> {
-        self.null_mask.as_ref()
+        (self.null_mask.len() != 0).then_some(&self.null_mask)
     }
 
     /// Returns a copy of `[offset, offset+len)` with precision and scale
@@ -346,11 +353,11 @@ impl<T: Integer> MaskedArray for DecimalArray<T> {
         assert!(offset + len <= self.data.len(), "slice out of bounds");
 
         let data = Vec64::from_slice(&self.data[offset..offset + len]);
-        let null_mask = self.null_mask.as_ref().map(|m| m.slice_clone(offset, len));
+        let null_mask = self.null_mask().map(|m| m.slice_clone(offset, len));
 
         Self {
             data: data.into(),
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             precision: self.precision,
             scale: self.scale,
         }
@@ -362,11 +369,11 @@ impl<T: Integer> MaskedArray for DecimalArray<T> {
     }
 
     fn null_mask_mut(&mut self) -> Option<&mut Bitmask> {
-        self.null_mask.as_mut()
+        (self.null_mask.len() != 0).then_some(&mut self.null_mask)
     }
 
     fn set_null_mask(&mut self, mask: Option<Bitmask>) {
-        self.null_mask = mask;
+        self.null_mask = mask.unwrap_or_default();
     }
 
     fn data_mut(&mut self) -> &mut Buffer<T> {
@@ -459,7 +466,16 @@ impl<T: Integer> MaskedArray for DecimalArray<T> {
     }
 
     fn resize(&mut self, n: usize, value: T) {
-        self.data.resize(n, value)
+        let len = self.len();
+        self.data.resize(n, value);
+        if let Some(mask) = self.null_mask_mut() {
+            if mask.len() > len {
+                // Keep the rows that `with_capacity` reserved in the null mask.
+                mask.set_range(n.min(len), n.max(len), true);
+            } else {
+                mask.resize(n, true);
+            }
+        }
     }
 
     /// Appends all values and null mask from `other` to `self`.
@@ -472,14 +488,13 @@ impl<T: Integer> MaskedArray for DecimalArray<T> {
             return None;
         }
         let data = self.data.adjacent_window(&other.data)?;
-        let null_mask = match (&self.null_mask, &other.null_mask) {
+        let null_mask = match (self.null_mask(), other.null_mask()) {
             (None, None) => None,
             // Join the null masks without copying when they are consecutive windows
             // over one allocation. Otherwise, copy both into a new mask, treating a
             // missing mask as all set. The values remain shared in both cases.
             (a, b) => Some(
-                a.as_ref()
-                    .zip(b.as_ref())
+                a.zip(b)
                     .and_then(|(a, b)| a.adjacent_window(b))
                     .unwrap_or_else(|| {
                         let mut mask = Bitmask::default();
@@ -497,7 +512,7 @@ impl<T: Integer> MaskedArray for DecimalArray<T> {
         };
         Some(DecimalArray {
             data,
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             precision: self.precision,
             scale: self.scale,
         })
@@ -690,7 +705,7 @@ impl<T: Integer> MaskedArray for DecimalArray<T> {
         let scale = self.scale;
 
         let after_data = self.data.split_off(index);
-        let after_mask = if let Some(ref mut mask) = self.null_mask {
+        let after_mask = if let Some(mask) = self.null_mask_mut() {
             Some(mask.split_off(index))
         } else {
             None
@@ -704,7 +719,7 @@ impl<T: Integer> MaskedArray for DecimalArray<T> {
         };
         let after = Self {
             data: after_data,
-            null_mask: after_mask,
+            null_mask: after_mask.unwrap_or_default(),
             precision,
             scale,
         };
@@ -721,7 +736,7 @@ impl<T: Integer> MaskedArray for DecimalArray<T> {
         let start_len = self.len();
         self.data.resize(start_len + values.len(), Default::default());
         // Extend the null mask to cover the new rows, as `set_unchecked` does not extend it.
-        if let Some(mask) = &mut self.null_mask
+        if let Some(mask) = self.null_mask_mut()
             && mask.len() < start_len + values.len()
         {
             mask.resize(start_len + values.len(), true);
@@ -736,7 +751,7 @@ impl<T: Integer> MaskedArray for DecimalArray<T> {
         self.data.reserve(slice.len());
         self.data.resize(start_len + slice.len(), Default::default());
         // Extend the null mask to cover the new rows, as `set_unchecked` does not extend it.
-        if let Some(mask) = &mut self.null_mask
+        if let Some(mask) = self.null_mask_mut()
             && mask.len() < start_len + slice.len()
         {
             mask.resize(start_len + slice.len(), true);
@@ -822,6 +837,17 @@ pub(crate) fn format_decimal_value<T: Integer + Display>(raw: T, scale: i8) -> S
         format!("-{}.{}", int_part, frac_part)
     } else {
         format!("{}.{}", int_part, frac_part)
+    }
+}
+
+impl<T: Debug> Debug for DecimalArray<T> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DecimalArray")
+            .field("data", &self.data)
+            .field("precision", &self.precision)
+            .field("scale", &self.scale)
+            .field("null_mask", &(self.null_mask.len() != 0).then_some(&self.null_mask))
+            .finish()
     }
 }
 
@@ -934,7 +960,7 @@ impl<'a, T: Integer> crate::traits::consolidate::Consolidate
         let scale = first.scale;
 
         let total_len: usize = self.iter().map(|(_, _, len)| *len).sum();
-        let has_nulls = self.iter().any(|(arr, _, _)| arr.null_mask.is_some());
+        let has_nulls = self.iter().any(|(arr, _, _)| arr.null_mask().is_some());
 
         let mut result = DecimalArray::<T>::with_capacity(total_len, false, precision, scale);
         let mut result_mask: Option<Bitmask> = if has_nulls {
@@ -1390,7 +1416,7 @@ where
         &self,
     ) -> impl rayon::prelude::ParallelIterator<Item = Option<&T>> + '_ {
         use rayon::prelude::*;
-        let nmask = self.null_mask.as_ref();
+        let nmask = self.null_mask();
         self.data.par_iter().enumerate().map(move |(idx, val)| {
             if nmask.map(|m| !m.get(idx)).unwrap_or(false) {
                 None
@@ -1422,7 +1448,7 @@ where
         for<'r> &'r T: Send,
     {
         use rayon::prelude::*;
-        let nmask = self.null_mask.as_ref();
+        let nmask = self.null_mask();
         let data = &self.data;
         debug_assert!(start <= end && end <= data.len());
         (start..end).into_par_iter().map(move |i| {
@@ -1444,7 +1470,7 @@ where
         end: usize,
     ) -> impl rayon::prelude::ParallelIterator<Item = Option<&T>> + '_ {
         use rayon::prelude::*;
-        let nmask = self.null_mask.as_ref();
+        let nmask = self.null_mask();
         let data = &self.data;
         (start..end).into_par_iter().map(move |i| {
             if nmask.map(|m| !m.get(i)).unwrap_or(false) {
@@ -1488,7 +1514,7 @@ where
         for<'r> &'r T: Send,
     {
         use rayon::prelude::*;
-        let nmask = self.null_mask.as_ref();
+        let nmask = self.null_mask();
         let data = &self.data;
         (start..end).into_par_iter().map(move |i| unsafe {
             if nmask.map(|m| !m.get_unchecked(i)).unwrap_or(false) {
@@ -1519,7 +1545,7 @@ mod tests {
     fn test_default() {
         let arr = DecimalArray::<i32>::default();
         assert_eq!(arr.data.len(), 0);
-        assert!(arr.null_mask.is_none());
+        assert!(arr.null_mask().is_none());
         assert_eq!(arr.precision, 0);
         assert_eq!(arr.scale, 0);
     }
@@ -1529,7 +1555,7 @@ mod tests {
         let mut arr = DecimalArray::<i64>::with_capacity(8, true, 10, 2);
         assert_eq!(arr.data.len(), 0);
         assert!(arr.data.capacity() >= 8);
-        assert!(arr.null_mask.is_some());
+        assert!(arr.null_mask().is_some());
         assert_eq!(arr.precision, 10);
         assert_eq!(arr.scale, 2);
         assert_eq!(arr.null_count(), 0);
@@ -1607,7 +1633,7 @@ mod tests {
         arr.push_null();
         assert_eq!(arr.data, vec64![0]);
         assert!(arr.is_null(0));
-        assert!(arr.null_mask.is_some());
+        assert!(arr.null_mask().is_some());
     }
 
     #[test]
@@ -1681,7 +1707,7 @@ mod tests {
     #[test]
     fn test_slice_clone_propagates_precision_scale() {
         let mut arr = DecimalArray::<i32>::from_slice(&[10, 20, 30, 40, 50], 10, 3);
-        arr.null_mask = Some(Bitmask::new_set_all(5, true));
+        arr.set_null_mask(Some(Bitmask::new_set_all(5, true)));
         arr.set_null(3);
 
         let sliced = arr.slice_clone(1, 3);
@@ -2318,8 +2344,8 @@ mod tests {
         arr.push(67890);
         let f64_arr = arr.to_float64_array();
         assert_eq!(f64_arr.len(), 3);
-        assert!(f64_arr.null_mask.is_some());
-        let mask = f64_arr.null_mask.as_ref().unwrap();
+        assert!(f64_arr.null_mask().is_some());
+        let mask = f64_arr.null_mask().unwrap();
         assert!(mask.get(0));
         assert!(!mask.get(1));
         assert!(mask.get(2));
@@ -2352,8 +2378,8 @@ mod tests {
         arr.push_null();
         let f32_arr = arr.to_float32_array();
         assert_eq!(f32_arr.len(), 2);
-        assert!(f32_arr.null_mask.is_some());
-        let mask = f32_arr.null_mask.as_ref().unwrap();
+        assert!(f32_arr.null_mask().is_some());
+        let mask = f32_arr.null_mask().unwrap();
         assert!(mask.get(0));
         assert!(!mask.get(1));
     }
@@ -2398,8 +2424,8 @@ mod tests {
         arr.push(0);
         let i64_arr = arr.to_int64_array().unwrap();
         assert_eq!(i64_arr.len(), 3);
-        assert!(i64_arr.null_mask.is_some());
-        let mask = i64_arr.null_mask.as_ref().unwrap();
+        assert!(i64_arr.null_mask().is_some());
+        let mask = i64_arr.null_mask().unwrap();
         assert!(mask.get(0));
         assert!(!mask.get(1));
         assert!(mask.get(2));
@@ -2517,8 +2543,8 @@ mod tests {
         ints.push(30);
         let dec = DecimalArray::<i64>::from_integer_array(&ints, 10, 2).unwrap();
         assert_eq!(dec.len(), 3);
-        assert!(dec.null_mask.is_some());
-        let mask = dec.null_mask.as_ref().unwrap();
+        assert!(dec.null_mask().is_some());
+        let mask = dec.null_mask().unwrap();
         assert!(mask.get(0));
         assert!(!mask.get(1));
         assert!(mask.get(2));
@@ -2581,8 +2607,8 @@ mod tests {
         arr.push(0);
         let rescaled = arr.rescale(4).unwrap();
         assert_eq!(rescaled.len(), 3);
-        assert!(rescaled.null_mask.is_some());
-        let mask = rescaled.null_mask.as_ref().unwrap();
+        assert!(rescaled.null_mask().is_some());
+        let mask = rescaled.null_mask().unwrap();
         assert!(mask.get(0));
         assert!(!mask.get(1));
         assert!(mask.get(2));

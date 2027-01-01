@@ -43,7 +43,8 @@
 //! references from outliving the array. The inherent `*_str` methods on this
 //! type are equivalent and exist for backwards-compatibility.
 use std::collections::HashMap;
-use std::fmt::{Display, Formatter};
+use std::fmt::{Debug, Display, Formatter};
+use std::mem::offset_of;
 use std::ops::{Index, Range};
 use std::str::from_utf8;
 use std::sync::Arc;
@@ -119,7 +120,7 @@ use vec64::Vec64;
 /// assert_eq!(arr.get_str(2), Some("gamma"));
 /// ```
 #[repr(C, align(64))]
-#[derive(PartialEq, Clone, Debug)]
+#[derive(PartialEq, Clone)]
 pub struct StringArray<T> {
     /// Offsets into the values buffer. The i-th string is at values[offsets[i]..offsets[i+1]].
     pub offsets: Buffer<T>,
@@ -127,8 +128,8 @@ pub struct StringArray<T> {
     /// Concatenated UTF-8 byte values for all strings.
     pub data: Buffer<u8>,
 
-    /// Optional null mask (bit-packed; 1=valid, 0=null).
-    pub null_mask: Option<Bitmask>,
+    /// Optional null mask (bit-packed; 1=valid, 0=null). An empty mask means no nulls.
+    pub(crate) null_mask: Bitmask,
 }
 
 // Fail the build if the array exceeds three 64-byte cache lines on
@@ -136,6 +137,12 @@ pub struct StringArray<T> {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<StringArray<u32>>() == 192);
 const _: () = assert!(align_of::<StringArray<u32>>() == 64);
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = assert!(offset_of!(StringArray<u32>, offsets) == 0);
+const _: () = assert!(offset_of!(StringArray<u32>, data) == size_of::<Buffer<u32>>());
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(offset_of!(StringArray<u32>, null_mask) == 128);
 
 impl<T: Integer> StringArray<T> {
     /// Constructs a new, empty array.
@@ -160,7 +167,7 @@ impl<T: Integer> StringArray<T> {
         }
         Self {
             data,
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             offsets,
         }
     }
@@ -220,7 +227,7 @@ impl<T: Integer> StringArray<T> {
         }
         Ok(Self {
             data,
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             offsets,
         })
     }
@@ -239,7 +246,7 @@ impl<T: Integer> StringArray<T> {
         Self {
             offsets: offsets.into(),
             data: data.into(),
-            null_mask: None,
+            null_mask: Bitmask::default(),
         }
     }
 
@@ -254,9 +261,9 @@ impl<T: Integer> StringArray<T> {
             null_mask: if null_mask {
                 // All-valid (1) default - reserved null mask slots default to
                 // valid under Arrow's 1=valid, 0=null convention.
-                Some(Bitmask::new_set_all(n_strings, true))
+                Bitmask::new_set_all(n_strings, true)
             } else {
-                None
+                Bitmask::default()
             },
         }
     }
@@ -279,7 +286,7 @@ impl<T: Integer> StringArray<T> {
         Self {
             offsets: offsets.into(),
             data: data.into(),
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
         }
     }
 
@@ -299,7 +306,7 @@ impl<T: Integer> StringArray<T> {
         Self {
             offsets: offsets.into(),
             data: data.into(),
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
         }
     }
 
@@ -319,7 +326,7 @@ impl<T: Integer> StringArray<T> {
         Self {
             offsets: offsets.into(),
             data: data.into(),
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
         }
     }
 
@@ -365,7 +372,7 @@ impl<T: Integer> StringArray<T> {
         }
 
         // An absent mask means all values are valid, so only touch an existing mask.
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.set(idx, true);
         }
     }
@@ -388,7 +395,7 @@ impl<T: Integer> StringArray<T> {
         off.as_mut_slice()[idx + 1] = t_new;
 
         // An absent mask means all values are valid, so only touch an existing mask.
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.set(idx, true);
         }
     }
@@ -410,7 +417,7 @@ impl<T: Integer> StringArray<T> {
         self.offsets.push(next_offset);
 
         let idx = self.len() - 1; // safe because we just pushed an offset
-        if let Some(mask) = self.null_mask.as_mut() {
+        if let Some(mask) = self.null_mask_mut() {
             unsafe { mask.set_unchecked(idx, true) };
         }
     }
@@ -429,7 +436,7 @@ impl<T: Integer> StringArray<T> {
     /// Invoking this with an out-of-bounds index or invalid UTF-8 data results in UB.
     #[inline(always)]
     pub unsafe fn get_str_unchecked(&self, idx: usize) -> &str {
-        if let Some(mask) = &self.null_mask {
+        if let Some(mask) = self.null_mask() {
             if !unsafe { mask.get_unchecked(idx) } {
                 return "";
             }
@@ -499,7 +506,7 @@ impl<T: Integer> StringArray<T> {
         self.data.extend_from_slice(value.as_bytes());
         self.offsets.push(new_offset);
         let idx = self.len() - 1;
-        if let Some(m) = &mut self.null_mask {
+        if let Some(m) = self.null_mask_mut() {
             m.set(idx, true);
         }
     }
@@ -510,7 +517,7 @@ impl<T: Integer> StringArray<T> {
         self.offsets.reserve(count);
         let len = self.len();
         self.data.reserve(byte_cap);
-        if let Some(m) = &mut self.null_mask {
+        if let Some(m) = self.null_mask_mut() {
             m.ensure_capacity(len + count);
         }
     }
@@ -549,7 +556,7 @@ impl<T: Integer> StringArray<T> {
             unique_values: Vec64::from(uniques),
             #[cfg(feature = "shared_dict")]
             dictionary: Dictionary::from(Vec64::from(uniques)),
-            null_mask: self.null_mask.clone(),
+            null_mask: self.null_mask().cloned(),
         }
     }
 
@@ -586,14 +593,14 @@ impl<T: Integer> StringArray<T> {
             let relative = self.offsets[offset + i].to_usize() - start_byte;
             offsets.push(T::from(relative).unwrap());
         }
-        let null_mask = self.null_mask.as_ref().map(|m| {
+        let null_mask = self.null_mask().map(|m| {
             m.shared_window(offset, len)
                 .unwrap_or_else(|| m.slice_clone(offset, len))
         });
         Some(StringArray {
             offsets: offsets.into(),
             data,
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
         })
     }
 
@@ -603,7 +610,7 @@ impl<T: Integer> StringArray<T> {
     /// If any of these buffers are owned and the `Arc` has multiple strong
     /// references, the array is cloned before conversion.
     pub(crate) fn into_shared(self: Arc<Self>) -> Arc<Self> {
-        let mask_owned = self.null_mask.as_ref().is_some_and(|m| m.bits.is_owned());
+        let mask_owned = self.null_mask().is_some_and(|m| m.bits.is_owned());
         if !self.offsets.is_owned() && !self.data.is_owned() && !mask_owned {
             return self;
         }
@@ -611,7 +618,7 @@ impl<T: Integer> StringArray<T> {
         Arc::new(StringArray {
             offsets: arr.offsets.into_shared(),
             data: arr.data.into_shared(),
-            null_mask: arr.null_mask.map(Bitmask::into_shared),
+            null_mask: if mask_owned { arr.null_mask.into_shared() } else { arr.null_mask },
         })
     }
 }
@@ -672,7 +679,7 @@ impl<T: Integer> MaskedArray for StringArray<T> {
                 *offset = *offset - delta;
             }
         }
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.delete_range(start, end);
         }
     }
@@ -722,7 +729,7 @@ impl<T: Integer> MaskedArray for StringArray<T> {
     #[inline]
     unsafe fn get_unchecked(&self, idx: usize) -> Option<&str> {
         // null‐check
-        if let Some(mask) = &self.null_mask {
+        if let Some(mask) = self.null_mask() {
             if !mask.get(idx) {
                 return None;
             }
@@ -818,20 +825,19 @@ impl<T: Integer> MaskedArray for StringArray<T> {
         let last = *self.offsets.last().unwrap();
         self.offsets.push(last);
         let idx = self.len() - 1;
-        match self.null_mask.as_mut() {
+        match self.null_mask_mut() {
             Some(m) => m.set(idx, false),
             None => {
                 let mut nm = Bitmask::new_set_all(self.len(), true);
                 nm.set(idx, false);
-                self.null_mask = Some(nm);
+                self.set_null_mask(Some(nm));
             }
         }
     }
 
     /// Returns the total number of nulls.
     fn null_count(&self) -> usize {
-        self.null_mask
-            .as_ref()
+        self.null_mask()
             .map(|mask| mask.null_count())
             .unwrap_or(0)
     }
@@ -855,13 +861,12 @@ impl<T: Integer> MaskedArray for StringArray<T> {
             sliced_offsets.push(T::from(relative).unwrap());
         }
         let sliced_mask = self
-            .null_mask
-            .as_ref()
+            .null_mask()
             .map(|mask| mask.slice_clone(offset, len));
         StringArray {
             offsets: sliced_offsets.into(),
             data: sliced_data.into(),
-            null_mask: sliced_mask,
+            null_mask: sliced_mask.unwrap_or_default(),
         }
     }
 
@@ -880,7 +885,7 @@ impl<T: Integer> MaskedArray for StringArray<T> {
     /// If `n` is greater than the current length, the `value` is appended repeatedly.
     /// If `n` is smaller, the array is truncated at the correct byte and offset boundary.
     ///
-    /// The `null_mask` is left untouched. Callers are responsible for managing the null mask if needed.
+    /// The null mask is resized to match when there is one, and new strings are not null.
     ///
     /// # Panics
     /// Panics if `offsets` are invalid or not of length `self.len() + 1`.
@@ -911,21 +916,29 @@ impl<T: Integer> MaskedArray for StringArray<T> {
             self.data.truncate(byte_end);
             self.offsets.truncate(n + 1);
         }
+        if let Some(mask) = self.null_mask_mut() {
+            if mask.len() > current_len {
+                // Keep the rows that `with_capacity` reserved in the null mask.
+                mask.set_range(n.min(current_len), n.max(current_len), true);
+            } else {
+                mask.resize(n, true);
+            }
+        }
     }
 
     /// Returns a reference to the null bitmask
     fn null_mask(&self) -> Option<&Bitmask> {
-        self.null_mask.as_ref()
+        (self.null_mask.len() != 0).then_some(&self.null_mask)
     }
 
     /// Returns a mutable reference to the null bitmask
     fn null_mask_mut(&mut self) -> Option<&mut Bitmask> {
-        self.null_mask.as_mut()
+        (self.null_mask.len() != 0).then_some(&mut self.null_mask)
     }
 
     /// Sets the null bitmask
     fn set_null_mask(&mut self, mask: Option<Bitmask>) {
-        self.null_mask = mask;
+        self.null_mask = mask.unwrap_or_default();
     }
 
     #[inline]
@@ -1189,7 +1202,7 @@ impl<T: Integer> MaskedArray for StringArray<T> {
         self.offsets = new_offsets.into();
 
         // Handle null masks with unchecked operations after validation
-        match (self.null_mask.as_mut(), other.null_mask.as_ref()) {
+        match (self.null_mask_mut(), other.null_mask()) {
             (Some(self_mask), Some(other_mask)) => {
                 let mut new_mask = Bitmask::new_set_all(orig_len + other_len, true);
                 for i in 0..index {
@@ -1230,7 +1243,7 @@ impl<T: Integer> MaskedArray for StringArray<T> {
                         new_mask.set_unchecked(index + i, other_mask.get_unchecked(i));
                     }
                 }
-                self.null_mask = Some(new_mask);
+                self.set_null_mask(Some(new_mask));
             }
             (None, None) => {}
         }
@@ -1270,12 +1283,12 @@ impl<T: Integer> MaskedArray for StringArray<T> {
         }
 
         // Split null mask
-        let after_mask = self.null_mask.as_mut().map(|mask| mask.split_off(index));
+        let after_mask = self.null_mask_mut().map(|mask| mask.split_off(index));
 
         let after = StringArray {
             data: after_data,
             offsets: after_offsets,
-            null_mask: after_mask,
+            null_mask: after_mask.unwrap_or_default(),
         };
 
         Ok((self, after))
@@ -1301,7 +1314,7 @@ impl<T: Integer> MaskedArray for StringArray<T> {
         self.offsets
             .resize(start_len + values.len() + 1, T::from_usize(0));
         // Extend null mask if it exists
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.resize(start_len + values.len(), true);
         }
 
@@ -1325,7 +1338,7 @@ impl<T: Integer> MaskedArray for StringArray<T> {
 
             byte_offset += string_bytes.len();
 
-            if let Some(mask) = &mut self.null_mask {
+            if let Some(mask) = self.null_mask_mut() {
                 unsafe { mask.set_unchecked(offset_idx, true) };
             }
         }
@@ -1354,7 +1367,7 @@ impl<T: Integer> MaskedArray for StringArray<T> {
         self.offsets
             .resize(start_len + slice.len() + 1, T::from_usize(0));
         // Extend null mask if it exists
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.resize(start_len + slice.len(), true);
         }
 
@@ -1378,7 +1391,7 @@ impl<T: Integer> MaskedArray for StringArray<T> {
 
             byte_offset += string_bytes.len();
 
-            if let Some(mask) = &mut self.null_mask {
+            if let Some(mask) = self.null_mask_mut() {
                 unsafe { mask.set_unchecked(offset_idx, true) };
             }
         }
@@ -1398,7 +1411,7 @@ impl<T: Integer> MaskedArray for StringArray<T> {
         let mut array = StringArray::<T> {
             offsets: Vec64::<T>::zeros(count + 1).into(),
             data: Vec64::<u8>::zeros(total_bytes).into(),
-            null_mask: None,
+            null_mask: Bitmask::default(),
         };
 
         let string_bytes = value.as_bytes();
@@ -1439,7 +1452,7 @@ impl<T: Integer + Send + Sync> StringArray<T> {
         use rayon::prelude::*;
         let data = &self.data;
         let offsets = &self.offsets;
-        let null_mask = self.null_mask.as_ref();
+        let null_mask = self.null_mask();
         (0..self.len()).into_par_iter().map(move |i| {
             if null_mask.map(|m| !m.get(i)).unwrap_or(false) {
                 ""
@@ -1467,7 +1480,7 @@ impl<T: Integer + Send + Sync> StringArray<T> {
         use rayon::prelude::*;
         let data = &self.data;
         let offsets = &self.offsets;
-        let null_mask = self.null_mask.as_ref();
+        let null_mask = self.null_mask();
         debug_assert!(start <= end && end <= self.len());
         (start..end).into_par_iter().map(move |i| {
             if null_mask.map(|m| !m.get(i)).unwrap_or(false) {
@@ -1490,7 +1503,7 @@ impl<T: Integer + Send + Sync> StringArray<T> {
         use rayon::prelude::*;
         let data = &self.data;
         let offsets = &self.offsets;
-        let null_mask = self.null_mask.as_ref();
+        let null_mask = self.null_mask();
         debug_assert!(start <= end && end <= self.len());
         (start..end).into_par_iter().map(move |i| {
             if null_mask.map(|m| !m.get(i)).unwrap_or(false) {
@@ -1513,7 +1526,7 @@ impl<T: Integer + Send + Sync> StringArray<T> {
         use rayon::prelude::*;
         let data = &self.data;
         let offsets = &self.offsets;
-        let null_mask = self.null_mask.as_ref();
+        let null_mask = self.null_mask();
         (start..end).into_par_iter().map(move |i| {
             if null_mask.map(|m| !m.get(i)).unwrap_or(false) {
                 ""
@@ -1535,7 +1548,7 @@ impl<T: Integer + Send + Sync> StringArray<T> {
         use rayon::prelude::*;
         let data = &self.data;
         let offsets = &self.offsets;
-        let null_mask = self.null_mask.as_ref();
+        let null_mask = self.null_mask();
         (start..end).into_par_iter().map(move |i| {
             if null_mask.map(|m| !m.get(i)).unwrap_or(false) {
                 None
@@ -1587,7 +1600,7 @@ impl<'a, T: Integer> crate::traits::consolidate::Consolidate
         );
 
         let total_len: usize = self.iter().map(|(_, _, len)| *len).sum();
-        let has_nulls = self.iter().any(|(arr, _, _)| arr.null_mask.is_some());
+        let has_nulls = self.iter().any(|(arr, _, _)| arr.null_mask().is_some());
 
         let mut result_offsets: Vec64<T> = Vec64::with_capacity(total_len + 1);
         let mut result_data: Vec64<u8> = Vec64::new();
@@ -1653,7 +1666,7 @@ impl<T: Zero> Default for StringArray<T> {
         Self {
             offsets: vec64![T::zero()].into(),
             data: Vec64::new().into(),
-            null_mask: None,
+            null_mask: Bitmask::default(),
         }
     }
 }
@@ -1698,6 +1711,16 @@ impl<T: crate::traits::type_unions::Integer> Index<Range<usize>> for StringArray
         let start = self.offsets[range.start].to_usize();
         let end = self.offsets[range.end].to_usize();
         unsafe { std::str::from_utf8_unchecked(&self.data[start..end]) }
+    }
+}
+
+impl<T: Debug> Debug for StringArray<T> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StringArray")
+            .field("offsets", &self.offsets)
+            .field("data", &self.data)
+            .field("null_mask", &(self.null_mask.len() != 0).then_some(&self.null_mask))
+            .finish()
     }
 }
 
@@ -1752,14 +1775,14 @@ mod tests {
         assert_eq!(arr.len(), 0);
         assert_eq!(arr.offsets, offsets(&[0]));
         assert!(arr.data.is_empty());
-        assert!(arr.null_mask.is_none());
+        assert!(arr.null_mask().is_none());
 
         let mut arr: StringArray<u32> = StringArray::with_capacity(10, 64, true);
         assert_eq!(arr.len(), 0);
         assert_eq!(arr.offsets, offsets(&[0]));
         assert!(arr.data.capacity() >= 64);
         assert!(arr.offsets.capacity() >= 11);
-        assert!(arr.null_mask.is_some());
+        assert!(arr.null_mask().is_some());
 
         // Reserved null-mask slots must default to valid (1).
         assert_eq!(arr.null_count(), 0);
@@ -1810,7 +1833,7 @@ mod tests {
         arr.push_null();
         arr.push_str("dog");
         assert_eq!(arr.get(1), None);
-        assert!(arr.null_mask.is_some());
+        assert!(arr.null_mask().is_some());
         assert_eq!(arr.get(2), Some("dog"));
     }
 
@@ -1840,7 +1863,7 @@ mod tests {
         arr.reserve(20, 100);
         assert!(arr.offsets.capacity() >= old_cap);
         assert!(arr.data.capacity() >= 100);
-        assert!(arr.null_mask.as_ref().unwrap().capacity() >= ((20 + 7) / 8));
+        assert!(arr.null_mask().unwrap().capacity() >= ((20 + 7) / 8));
     }
 
     #[test]
@@ -1854,7 +1877,7 @@ mod tests {
         assert_eq!(arr.get(0), Some("foo"));
         assert_eq!(arr.get(2), None);
         assert_eq!(arr.get(3), Some("baz"));
-        assert!(arr.null_mask.as_ref().is_some());
+        assert!(arr.null_mask().is_some());
     }
 
     #[test]
@@ -1875,7 +1898,7 @@ mod tests {
         let mut arr: StringArray<u32> = StringArray::with_capacity(2, 10, false);
         arr.push_str("a");
         arr.push_str("b");
-        assert!(arr.null_mask.is_none());
+        assert!(arr.null_mask().is_none());
         assert_eq!(arr.get(1), Some("b"));
         assert!(!arr.is_null(1));
     }
@@ -1886,14 +1909,14 @@ mod tests {
         assert_eq!(arr.len(), 0);
         assert_eq!(arr.offsets, offsets(&[0]));
         assert!(arr.data.is_empty());
-        assert!(arr.null_mask.is_none());
+        assert!(arr.null_mask().is_none());
 
         let mut arr: StringArray<u64> = StringArray::with_capacity(10, 64, true);
         assert_eq!(arr.len(), 0);
         assert_eq!(arr.offsets, offsets(&[0]));
         assert!(arr.data.capacity() >= 64);
         assert!(arr.offsets.capacity() >= 11);
-        assert!(arr.null_mask.is_some());
+        assert!(arr.null_mask().is_some());
 
         // Reserved null-mask slots must default to valid (1).
         assert_eq!(arr.null_count(), 0);
@@ -1963,7 +1986,7 @@ mod tests {
             assert_eq!(input.get(i), restored.get(i), "Mismatch at index {}", i);
         }
 
-        assert_eq!(restored.null_mask.unwrap().as_slice(), mask.as_slice());
+        assert_eq!(restored.null_mask().unwrap().as_slice(), mask.as_slice());
     }
 
     #[test]
@@ -2201,7 +2224,7 @@ mod tests {
         // A null on each side of the split
         let arr = arr_str32_opt!(Some("p"), None::<&str>, Some("qr"), None::<&str>, Some("s"));
         let (left, right) = arr.str().split(3).unwrap();
-        assert_eq!(left.str32().null_mask.as_ref().unwrap().len(), 3);
+        assert_eq!(left.str32().null_mask().unwrap().len(), 3);
         assert_eq!(Array::TextArray(left), arr_str32_opt!(Some("p"), None::<&str>, Some("qr")));
         assert_eq!(Array::TextArray(right), arr_str32_opt!(None::<&str>, Some("s")));
 
@@ -2451,7 +2474,7 @@ mod parallel_tests {
     fn test_stringarray_par_iter_range_opt_unchecked() {
         let mut arr = StringArray::<u32>::from_slice(&["a", "b", "c", "d", "e"]);
         // Null mask: only positions 1,3 valid
-        arr.null_mask = Some(Bitmask::from_bools(&[false, true, false, true, false]));
+        arr.set_null_mask(Some(Bitmask::from_bools(&[false, true, false, true, false])));
         let out: Vec<Option<&str>> = unsafe { arr.par_iter_range_opt_unchecked(1, 5).collect() };
         assert_eq!(
             out,
@@ -2496,9 +2519,9 @@ mod parallel_tests {
 
         // Validate null mask
         assert_eq!(arr1.null_count(), 1);
-        assert!(!arr1.null_mask.as_ref().unwrap().get(3)); // 3rd appended value is null
-        assert!(arr1.null_mask.as_ref().unwrap().get(2));
-        assert!(arr1.null_mask.as_ref().unwrap().get(4));
+        assert!(!arr1.null_mask().unwrap().get(3)); // 3rd appended value is null
+        assert!(arr1.null_mask().unwrap().get(2));
+        assert!(arr1.null_mask().unwrap().get(4));
     }
 
     #[test]
@@ -2508,11 +2531,11 @@ mod parallel_tests {
         arr.push_str("a");
         arr.push_str("b");
         arr.push_str("c");
-        assert!(arr.null_mask.is_none());
+        assert!(arr.null_mask().is_none());
 
         arr.set_str(1, "z");
 
-        assert!(arr.null_mask.is_none());
+        assert!(arr.null_mask().is_none());
         assert_eq!(arr.get(0), Some("a"));
         assert_eq!(arr.get(1), Some("z"));
         assert_eq!(arr.get(2), Some("c"));

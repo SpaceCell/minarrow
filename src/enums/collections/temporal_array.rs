@@ -147,8 +147,8 @@ impl TemporalArray {
     #[inline]
     pub fn null_mask(&self) -> Option<&Bitmask> {
         match self {
-            TemporalArray::Datetime32(arr) => arr.null_mask.as_ref(),
-            TemporalArray::Datetime64(arr) => arr.null_mask.as_ref(),
+            TemporalArray::Datetime32(arr) => arr.null_mask(),
+            TemporalArray::Datetime64(arr) => arr.null_mask(),
             TemporalArray::Null => None,
         }
     }

@@ -82,7 +82,9 @@ use crate::traits::print::print_ndarray_body;
 use crate::traits::selection::{AxisSelection, DataSelector, RowSelection};
 use crate::traits::type_unions::Float;
 use crate::traits::{concatenate::Concatenate, shape::Shape};
-use crate::{Array, ArrowType, Bitmask, Field, FieldArray, FloatArray, NumericArray, Table, Vec64};
+use crate::{
+    Array, ArrowType, Bitmask, Field, FieldArray, FloatArray, MaskedArray, NumericArray, Table, Vec64,
+};
 
 #[cfg(feature = "matrix")]
 use crate::structs::matrix::{Matrix, aligned_stride};
@@ -2058,7 +2060,7 @@ impl TryFrom<&Table> for NdArray<f64> {
             let dst = &mut buf.as_mut_slice()[start..start + n_rows];
 
             // Copy data, converting nulls to NaN
-            match f64_arr.null_mask.as_ref() {
+            match f64_arr.null_mask() {
                 Some(mask) => {
                     for i in 0..n_rows {
                         dst[i] = if mask.get(i) { src[i] } else { f64::NAN };

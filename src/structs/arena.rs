@@ -102,7 +102,7 @@ use crate::ffi::arrow_dtype::{ArrowType, CategoricalIndexType};
 use crate::structs::shared_buffer::SharedBuffer;
 use crate::utils::align64;
 #[cfg(feature = "chunked")]
-use crate::ArrayVT;
+use crate::{ArrayVT, MaskedArray};
 use crate::{Bitmask, Buffer};
 use vec64::Vec64;
 
@@ -1068,7 +1068,7 @@ pub(crate) fn consolidate_array_arena(chunks: &[&Array], dtype: &ArrowType) -> A
                         .iter()
                         .map(|a| {
                             if let Array::NumericArray(NumericArray::$variant(inner)) = a {
-                                (inner.data.as_slice() as &[$ty], inner.null_mask.as_ref())
+                                (inner.data.as_slice() as &[$ty], inner.null_mask())
                             } else {
                                 unreachable!()
                             }
@@ -1114,7 +1114,7 @@ pub(crate) fn consolidate_array_arena(chunks: &[&Array], dtype: &ArrowType) -> A
                             (
                                 s.offsets.as_slice() as &[u32],
                                 s.data.as_slice() as &[u8],
-                                s.null_mask.as_ref(),
+                                s.null_mask(),
                             )
                         } else {
                             unreachable!()
@@ -1133,7 +1133,7 @@ pub(crate) fn consolidate_array_arena(chunks: &[&Array], dtype: &ArrowType) -> A
                             (
                                 s.offsets.as_slice() as &[u64],
                                 s.data.as_slice() as &[u8],
-                                s.null_mask.as_ref(),
+                                s.null_mask(),
                             )
                         } else {
                             unreachable!()
@@ -1297,7 +1297,7 @@ pub(crate) fn consolidate_array_arena(chunks: &[&Array], dtype: &ArrowType) -> A
                 .iter()
                 .map(|a| {
                     if let Array::BooleanArray(b) = a {
-                        (&b.data as &Bitmask, b.null_mask.as_ref())
+                        (&b.data as &Bitmask, b.null_mask())
                     } else {
                         unreachable!()
                     }
@@ -1314,7 +1314,7 @@ pub(crate) fn consolidate_array_arena(chunks: &[&Array], dtype: &ArrowType) -> A
                         .iter()
                         .map(|a| {
                             if let Array::TemporalArray(TemporalArray::$variant(inner)) = a {
-                                (inner.data.as_slice() as &[$ty], inner.null_mask.as_ref())
+                                (inner.data.as_slice() as &[$ty], inner.null_mask())
                             } else {
                                 unreachable!()
                             }

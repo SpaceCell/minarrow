@@ -58,7 +58,8 @@
 //! - [`Bitmask`]: underlying null-mask storage.
 //! - [`MaskedArray`]: trait defining the nullable array API.
 
-use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::fmt::{Debug, Display, Formatter, Result as FmtResult};
+use std::mem::offset_of;
 
 #[cfg(feature = "datetime")]
 use crate::Buffer;
@@ -146,12 +147,12 @@ pub const UNIX_EPOCH_JULIAN_DAY: i64 = 2_440_588;
 /// ```
 #[cfg(feature = "datetime")]
 #[repr(C, align(64))]
-#[derive(PartialEq, Clone, Debug)]
+#[derive(PartialEq, Clone)]
 pub struct DatetimeArray<T> {
     /// Backing buffer of time values (e.g., milliseconds since epoch).
     pub data: Buffer<T>,
-    /// Optional null mask (bit-packed; 1=valid, 0=null).
-    pub null_mask: Option<Bitmask>,
+    /// Optional null mask (bit-packed; 1=valid, 0=null). An empty mask means no nulls.
+    pub(crate) null_mask: Bitmask,
     /// The temporal type of the stored values, including their time unit.
     pub dtype: Dt,
 }
@@ -159,6 +160,11 @@ pub struct DatetimeArray<T> {
 // Fail the build if the array exceeds three 64-byte cache lines.
 const _: () = assert!(size_of::<DatetimeArray<i64>>() == 192);
 const _: () = assert!(align_of::<DatetimeArray<i64>>() == 64);
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = assert!(offset_of!(DatetimeArray<i64>, data) == 0);
+const _: () = assert!(offset_of!(DatetimeArray<i64>, null_mask) == 64);
+const _: () = assert!(offset_of!(DatetimeArray<i64>, dtype) == 128);
 
 impl<T: Integer> DatetimeArray<T> {
     /// Constructs a new array from a buffer, an optional null mask and its temporal type.
@@ -176,7 +182,7 @@ impl<T: Integer> DatetimeArray<T> {
         Self::validate_dtype(&dtype);
         Self {
             data: data.into(),
-            null_mask: null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             dtype,
         }
     }
@@ -208,7 +214,7 @@ impl<T: Integer> DatetimeArray<T> {
         }
         Ok(Self {
             data,
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             dtype,
         })
     }
@@ -228,9 +234,9 @@ impl<T: Integer> DatetimeArray<T> {
             null_mask: if null_mask {
                 // All-valid (1) default - reserved null mask slots default to
                 // valid under Arrow's 1=valid, 0=null convention.
-                Some(Bitmask::new_set_all(cap, true))
+                Bitmask::new_set_all(cap, true)
             } else {
-                None
+                Bitmask::default()
             },
             dtype,
         }
@@ -242,7 +248,7 @@ impl<T: Integer> DatetimeArray<T> {
         Self::validate_dtype(&dtype);
         Self {
             data: Vec64::new().into(),
-            null_mask: None,
+            null_mask: Bitmask::default(),
             dtype,
         }
     }
@@ -253,7 +259,7 @@ impl<T: Integer> DatetimeArray<T> {
         Self::validate_dtype(&dtype);
         Self {
             data: Vec64::from_slice(slice).into(),
-            null_mask: None,
+            null_mask: Bitmask::default(),
             dtype,
         }
     }
@@ -333,7 +339,7 @@ impl<T: Integer> DatetimeArray<T> {
         Self::validate_dtype(&dtype);
         Self {
             data: data.into(),
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
             dtype,
         }
     }
@@ -365,7 +371,7 @@ impl<T: Integer> Default for DatetimeArray<T> {
         };
         Self {
             data: Buffer::default(),
-            null_mask: None,
+            null_mask: Bitmask::default(),
             dtype,
         }
     }
@@ -479,6 +485,16 @@ impl_arc_masked_array!(
     Bound = Integer,
 );
 
+impl<T: Debug> Debug for DatetimeArray<T> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct("DatetimeArray")
+            .field("data", &self.data)
+            .field("null_mask", &(self.null_mask.len() != 0).then_some(&self.null_mask))
+            .field("dtype", &self.dtype)
+            .finish()
+    }
+}
+
 /// There are 2 options for displaying dates
 /// One - is to enable the `datetime_ops` feature and then they will display as native datetimes.
 /// Second, is to not enable `datetime_ops` and they will display as the value with a suffix e.g. " ms".
@@ -543,7 +559,7 @@ impl<'a, T: Integer> crate::traits::consolidate::Consolidate
         );
 
         let total_len: usize = self.iter().map(|(_, _, len)| *len).sum();
-        let has_nulls = self.iter().any(|(arr, _, _)| arr.null_mask.is_some());
+        let has_nulls = self.iter().any(|(arr, _, _)| arr.null_mask().is_some());
         let dtype = self[0].0.dtype.clone();
 
         let mut result = DatetimeArray::<T>::with_capacity(total_len, has_nulls, dtype);
@@ -608,12 +624,12 @@ mod tests {
         let arr = DatetimeArray::<i64>::default();
         assert_eq!(arr.len(), 0);
         assert!(arr.data.is_empty());
-        assert!(arr.null_mask.is_none());
+        assert!(arr.null_mask().is_none());
 
         let mut arr = DatetimeArray::<i64>::with_capacity(50, true, Dt::Date64);
         assert_eq!(arr.len(), 0);
         assert!(arr.data.capacity() >= 50);
-        assert!(arr.null_mask.is_some());
+        assert!(arr.null_mask().is_some());
 
         // Reserved null-mask slots must default to valid (1).
         assert_eq!(arr.null_count(), 0);
@@ -657,7 +673,7 @@ mod tests {
         arr.push_null();
         assert_eq!(arr.len(), 1);
         assert!(arr.is_null(0));
-        assert!(arr.null_mask.is_some());
+        assert!(arr.null_mask().is_some());
         assert_eq!(arr.value(0), None);
     }
 
@@ -1492,7 +1508,7 @@ mod parallel_tests {
         arr.data.extend_from_slice(&[10, 20, 30]);
         let mut mask = Bitmask::new_set_all(3, false);
         mask.set_bits_chunk(0, 0b0000_0011, 3);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
         let out: Vec<&i64> = arr.par_iter().collect();
         let expected: Vec<i64> = vec![10, 20, 30];
         for (i, val) in out.iter().enumerate() {
@@ -1522,7 +1538,7 @@ mod parallel_tests {
         arr.data.extend_from_slice(&[77, 88, 99, 111]);
         let mut mask = Bitmask::new_set_all(4, false);
         mask.set_bits_chunk(0, 0b0000_1011, 4);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
         let out: Vec<Option<&i64>> = arr.par_iter_opt().collect();
         assert_eq!(out.len(), 4);
         assert_eq!(out[0], Some(&77));

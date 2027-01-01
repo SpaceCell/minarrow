@@ -23,7 +23,7 @@ use minarrow::{
     fa_str32, fa_u32,
 };
 #[cfg(feature = "datetime")]
-use minarrow::{Dt, TemporalArray, TimeUnit, arr_dt64_opt};
+use minarrow::{Dt, TemporalArray, TimeUnit, arr_dt32, arr_dt64, arr_dt64_opt};
 use polars_core::prelude::*;
 
 // ----- helpers -----
@@ -87,13 +87,7 @@ fn test_array_to_polars_string() {
 #[cfg(feature = "datetime")]
 #[test]
 fn test_array_to_polars_datetime_date32() {
-    let a = Array::TemporalArray(TemporalArray::Datetime32(Arc::new(
-        minarrow::DatetimeArray::<i32> {
-            data: minarrow::Buffer::from_slice(&[1_600_000_000 / 86_400; 3]),
-            null_mask: None,
-            dtype: Dt::Date32,
-        },
-    )));
+    let a = arr_dt32!(Dt::Date32; &[1_600_000_000 / 86_400; 3]);
     let s = a.to_polars("d32");
     // Polars maps Arrow Date32 -> DataType::Date
     assert_eq!(s.dtype(), &DataType::Date);
@@ -103,13 +97,7 @@ fn test_array_to_polars_datetime_date32() {
 #[cfg(feature = "datetime")]
 #[test]
 fn test_array_to_polars_datetime_time32s() {
-    let a = Array::TemporalArray(TemporalArray::Datetime32(Arc::new(
-        minarrow::DatetimeArray::<i32> {
-            data: minarrow::Buffer::from_slice(&[1, 2, 3]),
-            null_mask: None,
-            dtype: Dt::Time32(TimeUnit::Seconds),
-        },
-    )));
+    let a = arr_dt32!(Dt::Time32(TimeUnit::Seconds); 1, 2, 3);
     let s = a.to_polars("t32s");
     // Polars maps Arrow Time32(s) to Int32 logical time; exact dtype may vary, presence is sufficient
     assert_eq!(s.len(), 3);
@@ -118,24 +106,12 @@ fn test_array_to_polars_datetime_time32s() {
 #[cfg(feature = "datetime")]
 #[test]
 fn test_array_to_polars_datetime_date64_or_ts() {
-    let a_ms = Array::TemporalArray(TemporalArray::Datetime64(Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&[1_600_000_000_000, 1_600_000_000_001]),
-            null_mask: None,
-            dtype: Dt::Date64,
-        },
-    )));
+    let a_ms = arr_dt64!(Dt::Date64; 1_600_000_000_000, 1_600_000_000_001);
     let s_ms = a_ms.to_polars("d64");
     // In practice Polars treats Arrow Date64 as Datetime(Milliseconds)
     assert_eq!(s_ms.len(), 2);
 
-    let a_ns = Array::TemporalArray(TemporalArray::Datetime64(Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&[1, 2, 3]),
-            null_mask: None,
-            dtype: Dt::Timestamp(TimeUnit::Nanoseconds, None),
-        },
-    )));
+    let a_ns = arr_dt64!(Dt::Timestamp(TimeUnit::Nanoseconds, None); 1, 2, 3);
     let s_ns = a_ns.to_polars("ts_ns");
     // Arrow Timestamp(ns) -> Polars Datetime(ns)
     assert_eq!(s_ns.len(), 3);
@@ -536,13 +512,7 @@ fn rt_polars_every_temporal_type_keeps_its_type() {
 #[cfg(feature = "datetime")]
 #[test]
 fn rt_polars_date32() {
-    let a = Array::TemporalArray(TemporalArray::Datetime32(Arc::new(
-        minarrow::DatetimeArray::<i32> {
-            data: minarrow::Buffer::from_slice(&[18000_i32, 18500, 19000]),
-            null_mask: None,
-            dtype: Dt::Date32,
-        },
-    )));
+    let a = arr_dt32!(Dt::Date32; 18000_i32, 18500, 19000);
     let fa = FieldArray::new(
         Field::new("d32", ArrowType::DateTime(Dt::Date32), false, None),
         a,
@@ -558,13 +528,7 @@ fn rt_polars_date64_promotes_to_timestamp_ms() {
     // only the logical type label changes. We assert both halves explicitly so a
     // future polars behaviour change (or one of our own bugs) surfaces immediately.
     let original_data = [1_600_000_000_000_i64, 1_700_000_000_000];
-    let a = Array::TemporalArray(TemporalArray::Datetime64(Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&original_data),
-            null_mask: None,
-            dtype: Dt::Date64,
-        },
-    )));
+    let a = arr_dt64!(Dt::Date64; &original_data);
     let fa = FieldArray::new(
         Field::new("d64", ArrowType::DateTime(Dt::Date64), false, None),
         a.clone(),
@@ -587,7 +551,7 @@ fn rt_polars_date64_promotes_to_timestamp_ms() {
         ) => {
             assert_eq!(rhs.time_unit(), TimeUnit::Milliseconds, "time_unit drifted");
             assert_eq!(&rhs.data[..], &original_data[..], "i64 ms payload changed");
-            assert_eq!(lhs.null_mask, rhs.null_mask, "null mask changed");
+            assert_eq!(lhs.null_mask(), rhs.null_mask(), "null mask changed");
         }
         other => panic!("expected Datetime64 on both sides, got {:?}", other),
     }
@@ -596,13 +560,7 @@ fn rt_polars_date64_promotes_to_timestamp_ms() {
 #[cfg(feature = "datetime")]
 #[test]
 fn rt_polars_timestamp_ns() {
-    let a = Array::TemporalArray(TemporalArray::Datetime64(Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&[1_600_000_000_000_000_000_i64]),
-            null_mask: None,
-            dtype: Dt::Timestamp(TimeUnit::Nanoseconds, None),
-        },
-    )));
+    let a = arr_dt64!(Dt::Timestamp(TimeUnit::Nanoseconds, None); &[1_600_000_000_000_000_000_i64]);
     let fa = FieldArray::new(
         Field::new(
             "ts_ns",
@@ -618,13 +576,7 @@ fn rt_polars_timestamp_ns() {
 #[cfg(feature = "datetime")]
 #[test]
 fn rt_polars_timestamp_us() {
-    let a = Array::TemporalArray(TemporalArray::Datetime64(Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&[1_600_000_000_000_000_i64]),
-            null_mask: None,
-            dtype: Dt::Timestamp(TimeUnit::Microseconds, None),
-        },
-    )));
+    let a = arr_dt64!(Dt::Timestamp(TimeUnit::Microseconds, None); &[1_600_000_000_000_000_i64]);
     let fa = FieldArray::new(
         Field::new(
             "ts_us",
@@ -640,13 +592,7 @@ fn rt_polars_timestamp_us() {
 #[cfg(feature = "datetime")]
 #[test]
 fn rt_polars_duration_ns() {
-    let a = Array::TemporalArray(TemporalArray::Datetime64(Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&[1_000_000_i64, 2_000_000]),
-            null_mask: None,
-            dtype: Dt::Duration64(TimeUnit::Nanoseconds),
-        },
-    )));
+    let a = arr_dt64!(Dt::Duration64(TimeUnit::Nanoseconds); 1_000_000_i64, 2_000_000);
     let fa = FieldArray::new(
         Field::new(
             "dur_ns",
@@ -930,7 +876,7 @@ fn assert_time_promotes_to_ns_i64(fa: FieldArray, name: &str, expected_ns: &[i64
         Array::TemporalArray(TemporalArray::Datetime64(d)) => {
             assert_eq!(d.time_unit(), TimeUnit::Nanoseconds, "time_unit drifted");
             assert_eq!(&d.data[..], expected_ns, "rescaled ns payload mismatch");
-            assert!(d.null_mask.is_none(), "no nulls expected");
+            assert!(d.null_mask().is_none(), "no nulls expected");
         }
         other => panic!("expected Datetime64, got {:?}", other),
     }
@@ -946,13 +892,7 @@ fn rt_polars_time32_sec_promotes_to_time64_ns() {
             false,
             None,
         ),
-        Array::TemporalArray(TemporalArray::Datetime32(Arc::new(
-            minarrow::DatetimeArray::<i32> {
-                data: minarrow::Buffer::from_slice(&[0_i32, 3600, 86399]),
-                null_mask: None,
-                dtype: Dt::Time32(TimeUnit::Seconds),
-            },
-        ))),
+        arr_dt32!(Dt::Time32(TimeUnit::Seconds); 0_i32, 3600, 86399),
     );
     assert_time_promotes_to_ns_i64(fa, "t32s", &[0, 3_600_000_000_000, 86_399_000_000_000]);
 }
@@ -967,13 +907,7 @@ fn rt_polars_time32_ms_promotes_to_time64_ns() {
             false,
             None,
         ),
-        Array::TemporalArray(TemporalArray::Datetime32(Arc::new(
-            minarrow::DatetimeArray::<i32> {
-                data: minarrow::Buffer::from_slice(&[0_i32, 1000, 86_399_000]),
-                null_mask: None,
-                dtype: Dt::Time32(TimeUnit::Milliseconds),
-            },
-        ))),
+        arr_dt32!(Dt::Time32(TimeUnit::Milliseconds); 0_i32, 1000, 86_399_000),
     );
     assert_time_promotes_to_ns_i64(fa, "t32m", &[0, 1_000_000_000, 86_399_000_000_000]);
 }
@@ -988,13 +922,7 @@ fn rt_polars_time64_us_promotes_to_time64_ns() {
             false,
             None,
         ),
-        Array::TemporalArray(TemporalArray::Datetime64(Arc::new(
-            minarrow::DatetimeArray::<i64> {
-                data: minarrow::Buffer::from_slice(&[0_i64, 1_000_000, 86_399_000_000]),
-                null_mask: None,
-                dtype: Dt::Time64(TimeUnit::Microseconds),
-            },
-        ))),
+        arr_dt64!(Dt::Time64(TimeUnit::Microseconds); 0_i64, 1_000_000, 86_399_000_000),
     );
     assert_time_promotes_to_ns_i64(fa, "t64u", &[0, 1_000_000_000, 86_399_000_000_000]);
 }
@@ -1010,13 +938,7 @@ fn rt_polars_time64_ns() {
             false,
             None,
         ),
-        Array::TemporalArray(TemporalArray::Datetime64(Arc::new(
-            minarrow::DatetimeArray::<i64> {
-                data: minarrow::Buffer::from_slice(&[0_i64, 1_000_000_000, 86_399_000_000_000]),
-                null_mask: None,
-                dtype: Dt::Time64(TimeUnit::Nanoseconds),
-            },
-        ))),
+        arr_dt64!(Dt::Time64(TimeUnit::Nanoseconds); 0_i64, 1_000_000_000, 86_399_000_000_000),
     );
     round_trip_field_array_polars(fa);
 }
@@ -1028,15 +950,11 @@ fn rt_polars_time64_ns() {
 fn rt_polars_date64_preserves_null_mask_through_timestamp_promotion() {
     // Build a Date64 with a null in the middle, send through polars (which
     // promotes to Timestamp(Ms, None)), and assert the null position survives.
-    let mut data = minarrow::DatetimeArray::<i64> {
-        data: minarrow::Buffer::from_slice(&[1_600_000_000_000_i64, 0, 1_700_000_000_000]),
-        null_mask: None,
-        dtype: Dt::Date64,
-    };
+    let mut data = minarrow::DatetimeArray::<i64>::from_slice(&[1_600_000_000_000_i64, 0, 1_700_000_000_000], Dt::Date64);
     // Mark index 1 as null
     let mut mask = minarrow::Bitmask::new_set_all(3, true);
     unsafe { mask.set_unchecked(1, false) };
-    data.null_mask = Some(mask);
+    data.set_null_mask(Some(mask));
 
     let a = Array::TemporalArray(TemporalArray::Datetime64(Arc::new(data)));
     let fa = FieldArray::new(
@@ -1053,8 +971,7 @@ fn rt_polars_date64_preserves_null_mask_through_timestamp_promotion() {
     match &back.array {
         Array::TemporalArray(TemporalArray::Datetime64(d)) => {
             let mask = d
-                .null_mask
-                .as_ref()
+                .null_mask()
                 .expect("null mask must survive promotion");
             assert!(unsafe { mask.get_unchecked(0) }, "idx 0 should be valid");
             assert!(!unsafe { mask.get_unchecked(1) }, "idx 1 should be null");
@@ -1068,14 +985,10 @@ fn rt_polars_date64_preserves_null_mask_through_timestamp_promotion() {
 #[test]
 fn rt_polars_time32_sec_preserves_null_mask_through_promotion() {
     // Time32(Sec) with a null, promoted to Time64(Ns) by polars.
-    let mut data = minarrow::DatetimeArray::<i32> {
-        data: minarrow::Buffer::from_slice(&[0_i32, 0, 3600]),
-        null_mask: None,
-        dtype: Dt::Time32(TimeUnit::Seconds),
-    };
+    let mut data = minarrow::DatetimeArray::<i32>::from_slice(&[0_i32, 0, 3600], Dt::Time32(TimeUnit::Seconds));
     let mut mask = minarrow::Bitmask::new_set_all(3, true);
     unsafe { mask.set_unchecked(1, false) };
-    data.null_mask = Some(mask);
+    data.set_null_mask(Some(mask));
 
     let a = Array::TemporalArray(TemporalArray::Datetime32(Arc::new(data)));
     let fa = FieldArray::new(
@@ -1094,8 +1007,7 @@ fn rt_polars_time32_sec_preserves_null_mask_through_promotion() {
     match &back.array {
         Array::TemporalArray(TemporalArray::Datetime64(d)) => {
             let mask = d
-                .null_mask
-                .as_ref()
+                .null_mask()
                 .expect("null mask must survive promotion");
             assert!(unsafe { mask.get_unchecked(0) }, "idx 0 should be valid");
             assert!(!unsafe { mask.get_unchecked(1) }, "idx 1 should be null");
@@ -1111,14 +1023,10 @@ fn rt_polars_time32_sec_preserves_null_mask_through_promotion() {
 #[cfg(feature = "datetime")]
 #[test]
 fn rt_polars_time64_us_preserves_null_mask_through_promotion() {
-    let mut data = minarrow::DatetimeArray::<i64> {
-        data: minarrow::Buffer::from_slice(&[0_i64, 0, 1_000_000]),
-        null_mask: None,
-        dtype: Dt::Time64(TimeUnit::Microseconds),
-    };
+    let mut data = minarrow::DatetimeArray::<i64>::from_slice(&[0_i64, 0, 1_000_000], Dt::Time64(TimeUnit::Microseconds));
     let mut mask = minarrow::Bitmask::new_set_all(3, true);
     unsafe { mask.set_unchecked(1, false) };
-    data.null_mask = Some(mask);
+    data.set_null_mask(Some(mask));
 
     let a = Array::TemporalArray(TemporalArray::Datetime64(Arc::new(data)));
     let fa = FieldArray::new(
@@ -1137,8 +1045,7 @@ fn rt_polars_time64_us_preserves_null_mask_through_promotion() {
     match &back.array {
         Array::TemporalArray(TemporalArray::Datetime64(d)) => {
             let mask = d
-                .null_mask
-                .as_ref()
+                .null_mask()
                 .expect("null mask must survive promotion");
             assert!(unsafe { mask.get_unchecked(0) });
             assert!(!unsafe { mask.get_unchecked(1) });

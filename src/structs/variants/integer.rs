@@ -52,7 +52,8 @@
 //! - For (extreme) latency-sensitive paths, prefer direct `IntegerArray`; otherwise differences are minor
 //!   vs. real compute/system overhead.
 
-use std::fmt::{Display, Formatter};
+use std::fmt::{Debug, Display, Formatter};
+use std::mem::offset_of;
 
 use crate::enums::shape_dim::ShapeDim;
 use crate::traits::concatenate::Concatenate;
@@ -103,17 +104,21 @@ use vec64::Vec64;
 /// assert_eq!(arr.null_count(), 1);
 /// ```
 #[repr(C, align(64))]
-#[derive(PartialEq, Clone, Debug, Default)]
+#[derive(PartialEq, Clone, Default)]
 pub struct IntegerArray<T> {
     /// Backing buffer for values (Arrow-compatible).
     pub data: Buffer<T>,
-    /// Optional null mask (bit-packed; 1=valid, 0=null).
-    pub null_mask: Option<Bitmask>,
+    /// Optional null mask (bit-packed; 1=valid, 0=null). An empty mask means no nulls.
+    pub(crate) null_mask: Bitmask,
 }
 
 // Fail the build if the array exceeds two 64-byte cache lines.
 const _: () = assert!(size_of::<IntegerArray<i64>>() == 128);
 const _: () = assert!(align_of::<IntegerArray<i64>>() == 64);
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = assert!(offset_of!(IntegerArray<i64>, data) == 0);
+const _: () = assert!(offset_of!(IntegerArray<i64>, null_mask) == 64);
 
 impl_numeric_array_constructors!(IntegerArray, Integer);
 impl_masked_array!(IntegerArray, Integer, Buffer<T>, T);
@@ -129,6 +134,15 @@ impl_arc_masked_array!(
     Variant = NumericArray,
     Bound = Integer,
 );
+
+impl<T: Debug> Debug for IntegerArray<T> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IntegerArray")
+            .field("data", &self.data)
+            .field("null_mask", &(self.null_mask.len() != 0).then_some(&self.null_mask))
+            .finish()
+    }
+}
 
 impl<T> Display for IntegerArray<T>
 where
@@ -192,7 +206,7 @@ impl<'a, T: Integer> crate::traits::consolidate::Consolidate
         );
 
         let total_len: usize = self.iter().map(|(_, _, len)| *len).sum();
-        let has_nulls = self.iter().any(|(arr, _, _)| arr.null_mask.is_some());
+        let has_nulls = self.iter().any(|(arr, _, _)| arr.null_mask().is_some());
 
         let mut result = IntegerArray::<T>::with_capacity(total_len, has_nulls);
         let mut result_mask: Option<Bitmask> = if has_nulls {
@@ -224,6 +238,8 @@ impl<'a, T: Integer> crate::traits::consolidate::Consolidate
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::enums::error::MinarrowError;
     use crate::structs::bitmask::Bitmask;
@@ -234,12 +250,12 @@ mod tests {
     fn test_new_and_with_capacity() {
         let arr = IntegerArray::<i32>::default();
         assert_eq!(arr.data.len(), 0);
-        assert!(arr.null_mask.is_none());
+        assert!(arr.null_mask().is_none());
 
         let mut arr = IntegerArray::<u16>::with_capacity(8, true);
         assert_eq!(arr.data.len(), 0);
         assert!(arr.data.capacity() >= 8);
-        assert!(arr.null_mask.is_some());
+        assert!(arr.null_mask().is_some());
 
         // Reserved null-mask slots must default to valid (1).
         // null_count() == 0 on a fresh, empty array.
@@ -289,7 +305,7 @@ mod tests {
         arr.push_null();
         assert_eq!(arr.data, vec64![0]);
         assert!(arr.is_null(0));
-        assert!(arr.null_mask.is_some());
+        assert!(arr.null_mask().is_some());
     }
 
     #[test]
@@ -367,6 +383,48 @@ mod tests {
         mask.set(0, true);
         arr.set_null_mask(Some(mask));
         assert!(!arr.is_null(0));
+    }
+
+    #[test]
+    fn empty_null_mask_reads_as_none() {
+        let mut arr = IntegerArray::<i32>::new(vec64![], Some(Bitmask::default()));
+        assert_eq!(arr.null_mask(), None);
+        assert_eq!(arr, IntegerArray::new(vec64![], None));
+
+        arr.extend_from_slice(&[1, 2, 3]);
+        arr.set_null_mask(Some(Bitmask::new_set_all(3, true)));
+        assert!(arr.is_nullable());
+        arr.set_null_mask(Some(Bitmask::default()));
+        assert!(!arr.is_nullable());
+        assert!(arr.null_mask_mut().is_none());
+
+        arr.set_null(1);
+        assert_eq!(arr.null_mask(), Some(&Bitmask::from_bools(&[true, false, true])));
+        arr.set_null_mask(None);
+        assert_eq!(arr, IntegerArray::from_slice(&[1, 2, 3]));
+    }
+
+    #[test]
+    fn arrays_without_nulls_do_not_allocate_a_null_mask() {
+        let arr = IntegerArray::<i32>::from_slice(&[1, 2, 3]);
+        for arr in [
+            IntegerArray::default(),
+            IntegerArray::with_capacity(8, false),
+            IntegerArray::new(vec64![1, 2, 3], None),
+            arr.slice_clone(1, 2),
+            arr.clone(),
+            Arc::unwrap_or_clone(Arc::new(arr).into_shared()),
+        ] {
+            assert_eq!(arr.null_mask.bits.capacity(), 0);
+        }
+    }
+
+    #[test]
+    fn debug_shows_the_null_mask_as_an_option() {
+        let mut arr = IntegerArray::<i32>::from_slice(&[1, 2]);
+        assert_eq!(format!("{arr:?}"), "IntegerArray { data: Buffer([1, 2]), null_mask: None }");
+        arr.set_null(0);
+        assert!(format!("{arr:?}").contains("null_mask: Some(Bitmask { len: 2, ones: 1, zeros: 1"));
     }
 
     #[test]
@@ -526,7 +584,7 @@ mod parallel_tests {
         // Only idx 1 valid
         let mut mask = Bitmask::new_set_all(4, false);
         mask.set(1, true);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
         let vals: Vec<i32> = arr.par_iter().map(|v| *v).collect();
         assert_eq!(vals, vec![1, 2, 3, 4]);
     }
@@ -536,7 +594,7 @@ mod parallel_tests {
         let mut arr = IntegerArray::<i32>::from_slice(&[1, 2, 3, 4]);
         let mut mask = Bitmask::new_set_all(4, false);
         mask.set(1, true);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
         let opt: Vec<Option<i32>> = arr.par_iter_opt().map(|opt| opt.copied()).collect();
         assert_eq!(opt, vec![None, Some(2), None, None]);
     }
@@ -566,7 +624,7 @@ mod parallel_tests {
         mask.set(0, true);
         mask.set(2, true);
         mask.set(4, true);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
         let out: Vec<Option<&i32>> = unsafe { arr.par_iter_range_opt_unchecked(0, 5).collect() };
         assert_eq!(
             out.iter().map(|x| x.copied()).collect::<Vec<_>>(),

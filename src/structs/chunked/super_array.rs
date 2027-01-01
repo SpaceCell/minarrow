@@ -1737,10 +1737,7 @@ mod tests {
     }
 
     fn int_array(data: &[i32]) -> Array {
-        Array::from_int32(crate::IntegerArray::<i32> {
-            data: Vec64::from_slice(data).into(),
-            null_mask: None,
-        })
+        crate::arr_i32!(data)
     }
 
     #[test]
@@ -1774,10 +1771,7 @@ mod tests {
     fn test_type_mismatch() {
         let mut ca = SuperArray::new();
         ca.push(int_array(&[1, 2, 3]));
-        let wrong = Array::from_float64(crate::FloatArray::<f64> {
-            data: Vec64::from_slice(&[1.0, 2.0]).into(),
-            null_mask: None,
-        });
+        let wrong = crate::arr_f64!(1.0, 2.0);
         ca.push(wrong);
     }
 
@@ -2122,10 +2116,7 @@ mod tests {
     fn test_insert_rows_type_mismatch() {
         let mut ca = SuperArray::from_arrays(vec![int_array(&[1, 2, 3])]);
 
-        let wrong_type = Array::from_float64(crate::FloatArray::<f64> {
-            data: Vec64::from_slice(&[99.0]).into(),
-            null_mask: None,
-        });
+        let wrong_type = crate::arr_f64!(&[99.0]);
         let other = SuperArray::from_arrays(vec![wrong_type]);
 
         let result = ca.insert_rows(0, other);

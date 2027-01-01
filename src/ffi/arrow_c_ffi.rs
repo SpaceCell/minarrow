@@ -666,11 +666,7 @@ fn export_categorical_array_to_c(
         .copied()
         .collect();
 
-    let dict_array = StringArray {
-        offsets: dict_offsets.into(),
-        data: dict_data.into(),
-        null_mask: None,
-    };
+    let dict_array = StringArray::from_parts(dict_offsets, dict_data, None);
 
     let dict_schema = Schema::from(vec![Field::new(
         "dictionary",
@@ -1860,11 +1856,7 @@ unsafe fn import_datetime<T: Integer>(
         Vec64::from(data).into()
     };
 
-    let dt_arr = DatetimeArray::<T> {
-        data: buffer,
-        null_mask,
-        dtype,
-    };
+    let dt_arr = DatetimeArray::<T>::new(buffer, null_mask, dtype);
 
     if std::any::TypeId::of::<T>() == std::any::TypeId::of::<i64>() {
         Arc::new(Array::TemporalArray(TemporalArray::Datetime64(Arc::new(
@@ -3889,11 +3881,9 @@ mod tests {
     #[test]
     fn test_export_returns_an_error_over_the_arrow_offset_limit() {
         // The offsets are above Arrow's limit, while no text is allocated for them
-        let array = Arc::new(Array::from_string32(StringArray {
-            offsets: vec64![0u32, i32::MAX as u32, i32::MAX as u32 + 1].into(),
-            data: vec64![].into(),
-            null_mask: None,
-        }));
+        let mut strings = StringArray::default();
+        strings.offsets = vec64![0u32, i32::MAX as u32, i32::MAX as u32 + 1].into();
+        let array = Arc::new(Array::from_string32(strings));
         assert!(super::check_offset_limit(&array, 0, 1).is_ok());
         assert!(super::check_offset_limit(&array, 0, 2).is_err());
 
@@ -3914,11 +3904,9 @@ mod tests {
         use std::ffi::CStr;
 
         // The offsets are above Arrow's limit, while no text is allocated for them
-        let array = Arc::new(Array::from_string32(StringArray {
-            offsets: vec64![0u32, i32::MAX as u32, i32::MAX as u32 + 1].into(),
-            data: vec64![].into(),
-            null_mask: None,
-        }));
+        let mut strings = StringArray::default();
+        strings.offsets = vec64![0u32, i32::MAX as u32, i32::MAX as u32 + 1].into();
+        let array = Arc::new(Array::from_string32(strings));
         let field = Field::new("t", ArrowType::String, false, None);
         let columns = vec![(array.clone(), Schema::from(vec![field.clone()]))];
         let mut produced = Some(columns.clone());
@@ -4919,8 +4907,8 @@ mod tests {
             assert_eq!(inner.data.as_slice(), &[3, 4, 5, 6, 7, 8, 9]);
 
             let mask = inner
-                .null_mask
-                .clone()
+                .null_mask()
+                .cloned()
                 .expect("null mask must survive offset");
             // Indices in the imported array: 1 (was parent index 4) and
             // 4 (was parent index 7) should read as null; everything else valid.

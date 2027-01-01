@@ -40,7 +40,7 @@ use minarrow::{
 };
 
 #[cfg(feature = "datetime")]
-use minarrow::{Dt, TemporalArray, TimeUnit, Vec64, arr_dt64_opt, fa_dt64};
+use minarrow::{Dt, TimeUnit, Vec64, arr_dt32, arr_dt64, arr_dt64_opt, fa_dt64};
 
 // ----- helpers -----
 
@@ -105,13 +105,7 @@ fn test_array_to_arrow_string() {
 #[test]
 fn test_array_to_arrow_datetime_date32() {
     // Date32 = days since epoch
-    let a = MArray::TemporalArray(TemporalArray::Datetime32(Arc::new(
-        minarrow::DatetimeArray::<i32> {
-            data: minarrow::Buffer::from_slice(&[1_600_000_000 / 86_400; 3]),
-            null_mask: None,
-            dtype: Dt::Date32,
-        },
-    )));
+    let a = arr_dt32!(Dt::Date32; &[1_600_000_000 / 86_400; 3]);
     let ar = a.to_apache_arrow("d32");
 
     assert_eq!(ar.data_type(), &ADataType::Date32);
@@ -123,13 +117,7 @@ fn test_array_to_arrow_datetime_date32() {
 #[test]
 fn test_array_to_arrow_datetime_time32s() {
     // Time32(Second) through a Field of the same type
-    let a = MArray::TemporalArray(TemporalArray::Datetime32(Arc::new(
-        minarrow::DatetimeArray::<i32> {
-            data: minarrow::Buffer::from_slice(&[1, 2, 3]),
-            null_mask: None,
-            dtype: Dt::Time32(TimeUnit::Seconds),
-        },
-    )));
+    let a = arr_dt32!(Dt::Time32(TimeUnit::Seconds); 1, 2, 3);
     let f = Field::new(
         "t32s",
         ArrowType::DateTime(Dt::Time32(TimeUnit::Seconds)),
@@ -150,13 +138,7 @@ fn test_array_to_arrow_datetime_time32s() {
 #[test]
 fn test_array_to_arrow_datetime_date64_and_ts_ns() {
     // Date64 = ms since epoch
-    let a_ms = MArray::TemporalArray(TemporalArray::Datetime64(Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&[1_600_000_000_000, 1_600_000_000_001]),
-            null_mask: None,
-            dtype: Dt::Date64,
-        },
-    )));
+    let a_ms = arr_dt64!(Dt::Date64; 1_600_000_000_000, 1_600_000_000_001);
     let ar_ms = a_ms.to_apache_arrow("d64");
     assert_eq!(ar_ms.data_type(), &ADataType::Date64);
     let c_ms = ar_ms.as_any().downcast_ref::<Date64Array>().unwrap();
@@ -165,13 +147,7 @@ fn test_array_to_arrow_datetime_date64_and_ts_ns() {
     assert_eq!(c_ms.value(1), 1_600_000_000_001);
 
     // Timestamp(ns) - explicit Field
-    let a_ns = MArray::TemporalArray(TemporalArray::Datetime64(Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&[1, 2, 3]),
-            null_mask: None,
-            dtype: Dt::Timestamp(TimeUnit::Nanoseconds, None),
-        },
-    )));
+    let a_ns = arr_dt64!(Dt::Timestamp(TimeUnit::Nanoseconds, None); 1, 2, 3);
     let f_tsns = Field::new(
         "ts_ns",
         ArrowType::DateTime(Dt::Timestamp(TimeUnit::Nanoseconds, None)),
@@ -263,13 +239,7 @@ fn test_field_array_from_arrow_round_trip_preserves_field() {
 #[cfg(feature = "datetime")]
 #[test]
 fn test_field_array_from_arrow_round_trip_timestamp() {
-    let dt = MArray::TemporalArray(TemporalArray::Datetime64(Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&[1, 2, 3]),
-            null_mask: None,
-            dtype: Dt::Timestamp(TimeUnit::Nanoseconds, None),
-        },
-    )));
+    let dt = arr_dt64!(Dt::Timestamp(TimeUnit::Nanoseconds, None); 1, 2, 3);
     let field = Field::new(
         "ts_ns",
         ArrowType::DateTime(Dt::Timestamp(TimeUnit::Nanoseconds, None)),
@@ -493,11 +463,8 @@ fn rt_arrow_string64() {
 
 #[test]
 fn string32_over_the_arrow_offset_limit_returns_an_error() {
-    let strings = minarrow::StringArray::<u32> {
-        offsets: minarrow::vec64![0u32, i32::MAX as u32 + 1].into(),
-        data: minarrow::vec64![].into(),
-        null_mask: None,
-    };
+    let mut strings = minarrow::StringArray::<u32>::default();
+    strings.offsets = minarrow::vec64![0u32, i32::MAX as u32 + 1].into();
     let error = MArray::from_string32(strings).try_to_apache_arrow("t").unwrap_err();
     assert!(error.to_string().contains("use LargeString"));
 }
@@ -635,13 +602,7 @@ fn rt_arrow_every_temporal_type_keeps_its_type() {
 #[cfg(feature = "datetime")]
 #[test]
 fn rt_arrow_date32() {
-    let a = MArray::TemporalArray(TemporalArray::Datetime32(std::sync::Arc::new(
-        minarrow::DatetimeArray::<i32> {
-            data: minarrow::Buffer::from_slice(&[18000, 18500, 19000]),
-            null_mask: None,
-            dtype: Dt::Date32,
-        },
-    )));
+    let a = arr_dt32!(Dt::Date32; 18000, 18500, 19000);
     let fa = FieldArray::new(
         Field::new("d32", ArrowType::DateTime(Dt::Date32), false, None),
         a,
@@ -652,13 +613,7 @@ fn rt_arrow_date32() {
 #[cfg(feature = "datetime")]
 #[test]
 fn rt_arrow_date64() {
-    let a = MArray::TemporalArray(TemporalArray::Datetime64(std::sync::Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&[1_600_000_000_000_i64, 1_700_000_000_000]),
-            null_mask: None,
-            dtype: Dt::Date64,
-        },
-    )));
+    let a = arr_dt64!(Dt::Date64; 1_600_000_000_000_i64, 1_700_000_000_000);
     let fa = FieldArray::new(
         Field::new("d64", ArrowType::DateTime(Dt::Date64), false, None),
         a,
@@ -669,13 +624,7 @@ fn rt_arrow_date64() {
 #[cfg(feature = "datetime")]
 #[test]
 fn rt_arrow_time32_sec() {
-    let a = MArray::TemporalArray(TemporalArray::Datetime32(std::sync::Arc::new(
-        minarrow::DatetimeArray::<i32> {
-            data: minarrow::Buffer::from_slice(&[0_i32, 3600, 86399]),
-            null_mask: None,
-            dtype: Dt::Time32(TimeUnit::Seconds),
-        },
-    )));
+    let a = arr_dt32!(Dt::Time32(TimeUnit::Seconds); 0_i32, 3600, 86399);
     let fa = FieldArray::new(
         Field::new(
             "t32s",
@@ -691,13 +640,7 @@ fn rt_arrow_time32_sec() {
 #[cfg(feature = "datetime")]
 #[test]
 fn rt_arrow_time32_ms() {
-    let a = MArray::TemporalArray(TemporalArray::Datetime32(std::sync::Arc::new(
-        minarrow::DatetimeArray::<i32> {
-            data: minarrow::Buffer::from_slice(&[0_i32, 1000, 86_399_000]),
-            null_mask: None,
-            dtype: Dt::Time32(TimeUnit::Milliseconds),
-        },
-    )));
+    let a = arr_dt32!(Dt::Time32(TimeUnit::Milliseconds); 0_i32, 1000, 86_399_000);
     let fa = FieldArray::new(
         Field::new(
             "t32m",
@@ -713,13 +656,7 @@ fn rt_arrow_time32_ms() {
 #[cfg(feature = "datetime")]
 #[test]
 fn rt_arrow_time64_us() {
-    let a = MArray::TemporalArray(TemporalArray::Datetime64(std::sync::Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&[0_i64, 1_000_000, 86_399_000_000]),
-            null_mask: None,
-            dtype: Dt::Time64(TimeUnit::Microseconds),
-        },
-    )));
+    let a = arr_dt64!(Dt::Time64(TimeUnit::Microseconds); 0_i64, 1_000_000, 86_399_000_000);
     let fa = FieldArray::new(
         Field::new(
             "t64u",
@@ -735,13 +672,7 @@ fn rt_arrow_time64_us() {
 #[cfg(feature = "datetime")]
 #[test]
 fn rt_arrow_time64_ns() {
-    let a = MArray::TemporalArray(TemporalArray::Datetime64(std::sync::Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&[0_i64, 1_000_000_000, 86_399_000_000_000]),
-            null_mask: None,
-            dtype: Dt::Time64(TimeUnit::Nanoseconds),
-        },
-    )));
+    let a = arr_dt64!(Dt::Time64(TimeUnit::Nanoseconds); 0_i64, 1_000_000_000, 86_399_000_000_000);
     let fa = FieldArray::new(
         Field::new(
             "t64n",
@@ -757,13 +688,7 @@ fn rt_arrow_time64_ns() {
 #[cfg(feature = "datetime")]
 #[test]
 fn rt_arrow_timestamp_s() {
-    let a = MArray::TemporalArray(TemporalArray::Datetime64(std::sync::Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&[1_600_000_000_i64, 1_700_000_000]),
-            null_mask: None,
-            dtype: Dt::Timestamp(TimeUnit::Seconds, None),
-        },
-    )));
+    let a = arr_dt64!(Dt::Timestamp(TimeUnit::Seconds, None); 1_600_000_000_i64, 1_700_000_000);
     let fa = FieldArray::new(
         Field::new(
             "ts_s",
@@ -779,13 +704,7 @@ fn rt_arrow_timestamp_s() {
 #[cfg(feature = "datetime")]
 #[test]
 fn rt_arrow_timestamp_ms() {
-    let a = MArray::TemporalArray(TemporalArray::Datetime64(std::sync::Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&[1_600_000_000_000_i64]),
-            null_mask: None,
-            dtype: Dt::Timestamp(TimeUnit::Milliseconds, None),
-        },
-    )));
+    let a = arr_dt64!(Dt::Timestamp(TimeUnit::Milliseconds, None); &[1_600_000_000_000_i64]);
     let fa = FieldArray::new(
         Field::new(
             "ts_ms",
@@ -801,13 +720,7 @@ fn rt_arrow_timestamp_ms() {
 #[cfg(feature = "datetime")]
 #[test]
 fn rt_arrow_timestamp_us() {
-    let a = MArray::TemporalArray(TemporalArray::Datetime64(std::sync::Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&[1_600_000_000_000_000_i64]),
-            null_mask: None,
-            dtype: Dt::Timestamp(TimeUnit::Microseconds, None),
-        },
-    )));
+    let a = arr_dt64!(Dt::Timestamp(TimeUnit::Microseconds, None); &[1_600_000_000_000_000_i64]);
     let fa = FieldArray::new(
         Field::new(
             "ts_us",
@@ -823,13 +736,7 @@ fn rt_arrow_timestamp_us() {
 #[cfg(feature = "datetime")]
 #[test]
 fn rt_arrow_timestamp_ns_with_tz() {
-    let a = MArray::TemporalArray(TemporalArray::Datetime64(std::sync::Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&[1_600_000_000_000_000_000_i64]),
-            null_mask: None,
-            dtype: Dt::Timestamp(TimeUnit::Nanoseconds, Some("UTC".into())),
-        },
-    )));
+    let a = arr_dt64!(Dt::Timestamp(TimeUnit::Nanoseconds, Some("UTC".into())); &[1_600_000_000_000_000_000_i64]);
     let fa = FieldArray::new(
         Field::new(
             "ts_ns_utc",
@@ -854,13 +761,7 @@ fn rt_arrow_duration64_sec() {
 #[cfg(feature = "datetime")]
 #[test]
 fn rt_arrow_duration64_ns() {
-    let a = MArray::TemporalArray(TemporalArray::Datetime64(std::sync::Arc::new(
-        minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::from_slice(&[1_000_000_i64, 2_000_000]),
-            null_mask: None,
-            dtype: Dt::Duration64(TimeUnit::Nanoseconds),
-        },
-    )));
+    let a = arr_dt64!(Dt::Duration64(TimeUnit::Nanoseconds); 1_000_000_i64, 2_000_000);
     let fa = FieldArray::new(
         Field::new(
             "dur64n",

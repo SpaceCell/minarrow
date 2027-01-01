@@ -368,11 +368,11 @@ macro_rules! impl_apply_int_bitwise {
                             int_bitwise_masked_body_simd::<$ty, $lanes>(
                                 op, lhs, rhs, mask, &mut out, &mut out_mask,
                             );
-                            return Ok(IntegerArray { data: out.into(), null_mask: Some(out_mask) });
+                            return Ok(IntegerArray::new(out, Some(out_mask)));
                         }
                         None => {
                             int_bitwise_body_simd::<$ty, $lanes>(op, lhs, rhs, &mut out);
-                            return Ok(IntegerArray { data: out.into(), null_mask: None });
+                            return Ok(IntegerArray::new(out, None));
                         }
                     }
                 }
@@ -384,11 +384,11 @@ macro_rules! impl_apply_int_bitwise {
                 Some(mask) => {
                     let mut out_mask = Bitmask::new_set_all(len, true);
                     int_bitwise_masked_body_std::<$ty>(op, lhs, rhs, mask, &mut out, &mut out_mask);
-                    Ok(IntegerArray { data: out.into(), null_mask: Some(out_mask) })
+                    Ok(IntegerArray::new(out, Some(out_mask)))
                 }
                 None => {
                     int_bitwise_body_std::<$ty>(op, lhs, rhs, &mut out);
-                    Ok(IntegerArray { data: out.into(), null_mask: None })
+                    Ok(IntegerArray::new(out, None))
                 }
             }
         }
@@ -420,11 +420,11 @@ macro_rules! impl_apply_int_not {
                         Some(mask) => {
                             let mut out_mask = Bitmask::new_set_all(len, true);
                             int_not_masked_body_simd::<$ty, $lanes>(input, mask, &mut out, &mut out_mask);
-                            return Ok(IntegerArray { data: out.into(), null_mask: Some(out_mask) });
+                            return Ok(IntegerArray::new(out, Some(out_mask)));
                         }
                         None => {
                             int_not_body_simd::<$ty, $lanes>(input, &mut out);
-                            return Ok(IntegerArray { data: out.into(), null_mask: None });
+                            return Ok(IntegerArray::new(out, None));
                         }
                     }
                 }
@@ -436,11 +436,11 @@ macro_rules! impl_apply_int_not {
                 Some(mask) => {
                     let mut out_mask = Bitmask::new_set_all(len, true);
                     int_not_masked_body_std::<$ty>(input, mask, &mut out, &mut out_mask);
-                    Ok(IntegerArray { data: out.into(), null_mask: Some(out_mask) })
+                    Ok(IntegerArray::new(out, Some(out_mask)))
                 }
                 None => {
                     int_not_body_std::<$ty>(input, &mut out);
-                    Ok(IntegerArray { data: out.into(), null_mask: None })
+                    Ok(IntegerArray::new(out, None))
                 }
             }
         }
@@ -476,6 +476,7 @@ impl_apply_int_not!(apply_int_not_u8, u8, W8);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::MaskedArray;
 
     #[test]
     fn bitwise_and_or_xor_no_nulls() {
@@ -491,7 +492,7 @@ mod tests {
             assert_eq!(or.data[i], lhs[i] | rhs[i]);
             assert_eq!(xor.data[i], lhs[i] ^ rhs[i]);
         }
-        assert!(and.null_mask.is_none());
+        assert!(and.null_mask().is_none());
     }
 
     #[test]
@@ -523,7 +524,7 @@ mod tests {
         mask.set(17, false);
 
         let out = apply_int_bitwise_i64(&lhs, &rhs, BitwiseOperator::Or, Some(&mask)).unwrap();
-        let out_mask = out.null_mask.as_ref().unwrap();
+        let out_mask = out.null_mask().unwrap();
         for i in 0..20 {
             assert_eq!(out_mask.get(i), i != 3 && i != 17);
             if out_mask.get(i) {
@@ -549,8 +550,8 @@ mod tests {
             let rhs: Vec64<i64> = (0..len).map(|i| (i as i64) << 3 ^ 0x5A).collect();
             for op in [BitwiseOperator::And, BitwiseOperator::Or, BitwiseOperator::Xor] {
                 let out = apply_int_bitwise_i64(&lhs, &rhs, op, Some(&mask)).unwrap();
-                let out_mask = out.null_mask.as_ref().unwrap();
                 for i in 0..len {
+                    let out_mask = out.null_mask().unwrap();
                     let expected = match op {
                         BitwiseOperator::And => lhs[i] & rhs[i],
                         BitwiseOperator::Or => lhs[i] | rhs[i],
@@ -578,8 +579,8 @@ mod tests {
                 let xor =
                     apply_int_bitwise_i64(&lhs, &rhs, BitwiseOperator::Xor, Some(&mask)).unwrap();
                 let not = apply_int_not_i64(&lhs, Some(&mask)).unwrap();
-                let xor_mask = xor.null_mask.as_ref().unwrap();
-                let not_mask = not.null_mask.as_ref().unwrap();
+                let xor_mask = xor.null_mask().unwrap();
+                let not_mask = not.null_mask().unwrap();
                 for i in 0..len {
                     let valid = !nulls || i % 3 != 0;
                     let (e_xor, e_not) = if valid { (lhs[i] ^ rhs[i], !lhs[i]) } else { (0, 0) };

@@ -693,11 +693,7 @@ impl<T: Integer> CategoricalArray<T> {
             }
         }
 
-        StringArray {
-            offsets: offsets.into(),
-            data: data.into(),
-            null_mask: self.null_mask.clone(),
-        }
+        StringArray::from_parts(offsets, data, self.null_mask.clone())
     }
 }
 
@@ -991,6 +987,14 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
             }
         } else if n < current_len {
             self.data.truncate(n);
+        }
+        if let Some(mask) = self.null_mask_mut() {
+            if mask.len() > current_len {
+                // Keep the rows that `with_capacity` reserved in the null mask.
+                mask.set_range(n.min(current_len), n.max(current_len), true);
+            } else {
+                mask.resize(n, true);
+            }
         }
     }
 
@@ -2019,7 +2023,7 @@ mod tests {
 
         assert_eq!(str_arr.offsets, vec64![0u32, 3, 3, 6]);
         assert_eq!(str_arr.data, Vec64::from_slice(b"foobar"));
-        assert_eq!(str_arr.null_mask.unwrap().count_zeros(), 1);
+        assert_eq!(str_arr.null_mask().unwrap().count_zeros(), 1);
     }
 
     #[test]

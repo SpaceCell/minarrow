@@ -27,19 +27,50 @@ typedef struct Buffer {
     };
 } Buffer;
 
-/* The null mask is omitted, as its layout is not C-ABI compatible. */
+typedef struct Bitmask {
+    _Alignas(64) Buffer bits;
+    size_t len;
+} Bitmask;
+
+/* The length of the null mask is zero when there are no nulls. Float arrays share this
+ * layout. */
 typedef struct IntegerArray {
-    Buffer data;
+    _Alignas(64) Buffer data;
+    Bitmask null_mask;
 } IntegerArray;
 
+typedef struct DecimalArray {
+    _Alignas(64) Buffer data;
+    uint8_t precision;
+    int8_t scale;
+    Bitmask null_mask;
+} DecimalArray;
+
 typedef struct StringArray {
-    Buffer offsets;
+    _Alignas(64) Buffer offsets;
     Buffer data;
+    Bitmask null_mask;
 } StringArray;
 
-/* Array sizes on the Rust side, including the null mask. */
+/* The fields after the null mask are omitted. */
+typedef struct DatetimeArray {
+    _Alignas(64) Buffer data;
+    Bitmask null_mask;
+} DatetimeArray;
+
+typedef struct BooleanArray {
+    Bitmask data;
+    Bitmask null_mask;
+    size_t len;
+} BooleanArray;
+
+/* Array sizes on the Rust side, including the null mask. They are multiples of 64 bytes, and
+ * the two buffers of a string array fit in one with 32-bit pointers. */
 #define INTEGER_ARRAY_SIZE 128
-#define STRING_ARRAY_SIZE 192
+#define STRING_ARRAY_SIZE (sizeof(void *) == 8 ? 192 : 128)
+
+_Static_assert(sizeof(IntegerArray) == INTEGER_ARRAY_SIZE, "IntegerArray size");
+_Static_assert(sizeof(StringArray) == STRING_ARRAY_SIZE, "StringArray size");
 
 /* Returns 1 when the size, storage, length and values all match. */
 int c_integer_check(const IntegerArray *array, size_t rust_size, uint8_t storage,
@@ -53,6 +84,36 @@ int c_integer_check(const IntegerArray *array, size_t rust_size, uint8_t storage
         if (values[i] != expected[i]) return 0;
     }
     return 1;
+}
+
+/* Returns 1 when the length and bits of the null mask match. */
+static int null_mask_matches(const Bitmask *mask, const uint8_t *expected, size_t expected_len) {
+    if (mask->len != expected_len) return 0;
+    const uint8_t *bits = mask->bits.values.ptr;
+    for (size_t i = 0; i < expected_len; i++) {
+        if (((bits[i / 8] >> (i % 8)) & 1) != expected[i]) return 0;
+    }
+    return 1;
+}
+
+int c_integer_null_mask(const IntegerArray *array, const uint8_t *expected, size_t len) {
+    return null_mask_matches(&array->null_mask, expected, len);
+}
+
+int c_decimal_null_mask(const DecimalArray *array, const uint8_t *expected, size_t len) {
+    return null_mask_matches(&array->null_mask, expected, len);
+}
+
+int c_string_null_mask(const StringArray *array, const uint8_t *expected, size_t len) {
+    return null_mask_matches(&array->null_mask, expected, len);
+}
+
+int c_datetime_null_mask(const DatetimeArray *array, const uint8_t *expected, size_t len) {
+    return null_mask_matches(&array->null_mask, expected, len);
+}
+
+int c_boolean_null_mask(const BooleanArray *array, const uint8_t *expected, size_t len) {
+    return null_mask_matches(&array->null_mask, expected, len);
 }
 
 /* Returns 1 when the size, storage and the text of the row all match. */

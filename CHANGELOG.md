@@ -60,6 +60,7 @@ While some of these improvements introduce breaking changes, making them at this
 - Fixed row counts in nullable dictionary string arithmetic.
 - Fixed `CategoricalArray::insert_rows` to support null rows with categorical codes.
 - View equality no longer depends on whether null counts have been computed and cached, consistent with `ArrayV`.
+- `resize` on arrays now resizes the null mask at the same time.
 
 ### Breaking changes
 
@@ -78,7 +79,8 @@ While some of these improvements introduce breaking changes, making them at this
 - `Array`, `NumericArray`, `TextArray`, `TemporalArray`, `ArrowType`, `Dt`, `CategoricalIndexType`, `TimeUnit`, `IntervalUnit` and `Scalar` now have C ABI-compatible layouts with fixed discriminants across feature configurations.
 - `Table`, `Field`, `FieldArray` and `Schema` now have C ABI-compatible layouts.
 - `SuperTable`, `SuperArray`, `TableV`, `SuperTableV` and `SuperArrayV` now have C ABI-compatible layouts.
-- `Dt::Timestamp` now uses a C-compatible timezone representation. Existing expressions such as `Some("UTC".into())` remain valid; owned `String` values require `.into()`. With the `datetime` feature enabled, `ArrowType` increases from 32 to 48 bytes.
+- Standardised null mask representation to C-ABI compatible across `IntegerArray`, `FloatArray`, `DecimalArray`, `StringArray`, `DatetimeArray` and `BooleanArray`. Empty masks (i.e., `Bitmask` / `Vec64` length of `0`) now represent the exact equivalent of what `None` referred to previously (i.e. no side effects), with access and mutation provided through `null_mask()` and `set_null_mask()` respectively.
+- Moving forward `Dt::Timestamp` uses a C-compatible timezone representation.
 - `Scalar::String32` and `Scalar::String64` now use C-compatible strings. `Scalar::Decimal128` uses `I128` to constrain the enum's size. Owned `String` and `i128` values require `.into()`, and the native `i128` value can be retrieved using `get()`.
 - Names on `SuperTable`, `TableV`, `Matrix`, `NdArray`, `SuperNdArray` and `Axis` are now accessed through `name()` and modified through `set_name()`. Axis coordinates are accessed through `coords()`.
 - Named constructors now accept `&str` directly. For example, use `SuperTable::new("trades")` rather than `SuperTable::new("trades".into())`.

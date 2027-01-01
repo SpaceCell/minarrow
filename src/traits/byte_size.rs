@@ -141,13 +141,13 @@ impl<T> ByteSize for IntegerArray<T> {
     #[inline]
     fn est_bytes(&self) -> usize {
         let data_bytes = self.data.est_bytes();
-        let mask_bytes = self.null_mask.as_ref().map_or(0, |m| m.est_bytes());
+        let mask_bytes = self.null_mask.est_bytes();
         data_bytes + mask_bytes
     }
 
     #[inline]
     fn logical_bytes(&self) -> usize {
-        self.data.logical_bytes() + self.null_mask.as_ref().map_or(0, |m| m.logical_bytes())
+        self.data.logical_bytes() + self.null_mask.logical_bytes()
     }
 }
 
@@ -156,13 +156,13 @@ impl<T> ByteSize for FloatArray<T> {
     #[inline]
     fn est_bytes(&self) -> usize {
         let data_bytes = self.data.est_bytes();
-        let mask_bytes = self.null_mask.as_ref().map_or(0, |m| m.est_bytes());
+        let mask_bytes = self.null_mask.est_bytes();
         data_bytes + mask_bytes
     }
 
     #[inline]
     fn logical_bytes(&self) -> usize {
-        self.data.logical_bytes() + self.null_mask.as_ref().map_or(0, |m| m.logical_bytes())
+        self.data.logical_bytes() + self.null_mask.logical_bytes()
     }
 }
 
@@ -172,13 +172,13 @@ impl<T> ByteSize for crate::DecimalArray<T> {
     #[inline]
     fn est_bytes(&self) -> usize {
         let data_bytes = self.data.est_bytes();
-        let mask_bytes = self.null_mask.as_ref().map_or(0, |m| m.est_bytes());
+        let mask_bytes = self.null_mask.est_bytes();
         data_bytes + mask_bytes
     }
 
     #[inline]
     fn logical_bytes(&self) -> usize {
-        self.data.logical_bytes() + self.null_mask.as_ref().map_or(0, |m| m.logical_bytes())
+        self.data.logical_bytes() + self.null_mask.logical_bytes()
     }
 }
 
@@ -188,7 +188,7 @@ impl<T> ByteSize for StringArray<T> {
     fn est_bytes(&self) -> usize {
         let data_bytes = self.data.est_bytes();
         let offsets_bytes = self.offsets.est_bytes();
-        let mask_bytes = self.null_mask.as_ref().map_or(0, |m| m.est_bytes());
+        let mask_bytes = self.null_mask.est_bytes();
         data_bytes + offsets_bytes + mask_bytes
     }
 
@@ -197,7 +197,7 @@ impl<T> ByteSize for StringArray<T> {
         // The string payload plus its offsets buffer plus any null mask bytes
         self.data.logical_bytes()
             + self.offsets.logical_bytes()
-            + self.null_mask.as_ref().map_or(0, |m| m.logical_bytes())
+            + self.null_mask.logical_bytes()
     }
 }
 
@@ -236,14 +236,14 @@ impl<T> ByteSize for BooleanArray<T> {
     #[inline]
     fn est_bytes(&self) -> usize {
         let data_bytes = self.data.est_bytes();
-        let mask_bytes = self.null_mask.as_ref().map_or(0, |m| m.est_bytes());
+        let mask_bytes = self.null_mask.est_bytes();
         data_bytes + mask_bytes
     }
 
     #[inline]
     fn logical_bytes(&self) -> usize {
         // Bit-packed values plus any null mask bytes
-        self.data.logical_bytes() + self.null_mask.as_ref().map_or(0, |m| m.logical_bytes())
+        self.data.logical_bytes() + self.null_mask.logical_bytes()
     }
 }
 
@@ -256,13 +256,13 @@ impl<T> ByteSize for DatetimeArray<T> {
     #[inline]
     fn est_bytes(&self) -> usize {
         let data_bytes = self.data.est_bytes();
-        let mask_bytes = self.null_mask.as_ref().map_or(0, |m| m.est_bytes());
+        let mask_bytes = self.null_mask.est_bytes();
         data_bytes + mask_bytes
     }
 
     #[inline]
     fn logical_bytes(&self) -> usize {
-        self.data.logical_bytes() + self.null_mask.as_ref().map_or(0, |m| m.logical_bytes())
+        self.data.logical_bytes() + self.null_mask.logical_bytes()
     }
 }
 
@@ -468,7 +468,7 @@ impl ByteSize for Table {
 // View Type Implementations
 
 #[cfg(feature = "views")]
-use crate::{ArrayV, TableV};
+use crate::{ArrayV, MaskedArray, TableV};
 
 /// ByteSize for ArrayV - proportional estimate from underlying array
 #[cfg(feature = "views")]
@@ -497,61 +497,61 @@ impl ByteSize for ArrayV {
                 #[cfg(feature = "extended_numeric_types")]
                 NumericArray::Int8(arr) => {
                     len * size_of::<i8>()
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 #[cfg(feature = "extended_numeric_types")]
                 NumericArray::Int16(arr) => {
                     len * size_of::<i16>()
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 NumericArray::Int32(arr) => {
                     len * size_of::<i32>()
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 NumericArray::Int64(arr) => {
                     len * size_of::<i64>()
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 #[cfg(feature = "extended_numeric_types")]
                 NumericArray::UInt8(arr) => {
                     len * size_of::<u8>()
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 #[cfg(feature = "extended_numeric_types")]
                 NumericArray::UInt16(arr) => {
                     len * size_of::<u16>()
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 NumericArray::UInt32(arr) => {
                     len * size_of::<u32>()
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 NumericArray::UInt64(arr) => {
                     len * size_of::<u64>()
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 NumericArray::Float32(arr) => {
                     len * size_of::<f32>()
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 NumericArray::Float64(arr) => {
                     len * size_of::<f64>()
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 #[cfg(feature = "decimal")]
                 NumericArray::Decimal32(arr) => {
                     len * size_of::<i32>()
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 #[cfg(feature = "decimal")]
                 NumericArray::Decimal64(arr) => {
                     len * size_of::<i64>()
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 #[cfg(feature = "decimal")]
                 NumericArray::Decimal128(arr) => {
                     len * size_of::<i128>()
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 NumericArray::Null => 0,
             },
@@ -561,7 +561,7 @@ impl ByteSize for ArrayV {
                         - arr.offsets[offset] as usize;
                     (len + 1) * size_of::<u32>()
                         + payload
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 #[cfg(feature = "large_string")]
                 TextArray::String64(arr) => {
@@ -569,7 +569,7 @@ impl ByteSize for ArrayV {
                         - arr.offsets[offset] as usize;
                     (len + 1) * size_of::<u64>()
                         + payload
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 #[cfg(feature = "default_categorical_8")]
                 TextArray::Categorical8(arr) => {
@@ -608,16 +608,16 @@ impl ByteSize for ArrayV {
             Array::TemporalArray(inner) => match inner {
                 TemporalArray::Datetime32(arr) => {
                     len * size_of::<i32>()
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 TemporalArray::Datetime64(arr) => {
                     len * size_of::<i64>()
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 TemporalArray::Null => 0,
             },
             Array::BooleanArray(arr) => {
-                (len + 7) / 8 + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                (len + 7) / 8 + arr.null_mask().map_or(0, |_| (len + 7) / 8)
             }
             Array::Null => 0,
         }
@@ -945,7 +945,7 @@ mod tests {
     fn integer_array_counts_data_and_mask() {
         let mut arr = IntegerArray::<i64>::from_slice(&[1, 2, 3, 4, 5]);
         assert_eq!(arr.logical_bytes(), 40);
-        arr.null_mask = Some(Bitmask::new_set_all(5, true));
+        arr.set_null_mask(Some(Bitmask::new_set_all(5, true)));
         assert_eq!(arr.logical_bytes(), 41);
     }
 

@@ -89,25 +89,15 @@ mod polars_roundtrip {
         )) as Arc<minarrow::CategoricalArray<u32>>;
 
         #[cfg(feature = "datetime")]
-        let arr_datetime32 = Arc::new(minarrow::DatetimeArray::<i32> {
-            data: minarrow::Buffer::<i32>::from_slice(&[
-                1_600_000_000 / 86_400,
-                1_600_000_001 / 86_400,
-                1_600_000_002 / 86_400,
-            ]),
-            null_mask: None,
-            dtype: Dt::Date32,
-        });
+        let arr_datetime32 = Arc::new(minarrow::DatetimeArray::<i32>::from_slice(
+            &[1_600_000_000 / 86_400, 1_600_000_001 / 86_400, 1_600_000_002 / 86_400],
+            Dt::Date32,
+        ));
         #[cfg(feature = "datetime")]
-        let arr_datetime64 = Arc::new(minarrow::DatetimeArray::<i64> {
-            data: minarrow::Buffer::<i64>::from_slice(&[
-                1_600_000_000_000,
-                1_600_000_000_001,
-                1_600_000_000_002,
-            ]),
-            null_mask: None,
-            dtype: Dt::Date64,
-        }) as Arc<_>;
+        let arr_datetime64 = Arc::new(minarrow::DatetimeArray::<i64>::from_slice(
+            &[1_600_000_000_000, 1_600_000_000_001, 1_600_000_000_002],
+            Dt::Date64,
+        )) as Arc<_>;
 
         // Wrap in Array enums
         #[cfg(feature = "extended_numeric_types")]
@@ -286,7 +276,7 @@ mod polars_roundtrip {
                 let a = a.as_ref();
                 let b = b.as_ref();
                 a.len() == b.len()
-                    && a.null_mask == b.null_mask
+                    && a.null_mask() == b.null_mask()
                     && (0..a.len()).all(|i| a.get(i) == b.get(i))
             }
             _ => false,

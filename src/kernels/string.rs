@@ -85,8 +85,8 @@ pub fn concat_str_str<T: Integer>(lhs: StringAVT<T>, rhs: StringAVT<T>) -> Strin
     let (rarr, roff, rlen) = rhs;
     let len = llen.min(rlen);
 
-    let lmask = larr.null_mask.as_ref();
-    let rmask = rarr.null_mask.as_ref();
+    let lmask = larr.null_mask();
+    let rmask = rarr.null_mask();
     let mut out_mask = Bitmask::new_set_all(len, false);
     let _ = confirm_mask_capacity(larr.len(), lmask);
     let _ = confirm_mask_capacity(rarr.len(), rmask);
@@ -138,11 +138,7 @@ pub fn concat_str_str<T: Integer>(lhs: StringAVT<T>, rhs: StringAVT<T>) -> Strin
         offsets[i + 1] = T::from_usize(cur);
     }
 
-    StringArray {
-        offsets: offsets.into(),
-        data: values.into(),
-        null_mask: Some(out_mask),
-    }
+    StringArray::from_parts(offsets, values, Some(out_mask))
 }
 
 /// Concatenates corresponding string pairs from two categorical arrays element-wise.
@@ -264,7 +260,7 @@ pub fn concat_str_dict<T: Integer, U: Integer>(
     let (rarr, roff, rlen) = rhs;
     let len = llen.min(rlen);
 
-    let lmask = larr.null_mask.as_ref();
+    let lmask = larr.null_mask();
     let rmask = rarr.null_mask.as_ref();
     let mut out_mask = Bitmask::new_set_all(len, false);
     let _ = confirm_mask_capacity(larr.len(), lmask)?;
@@ -317,11 +313,7 @@ pub fn concat_str_dict<T: Integer, U: Integer>(
         offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
-    Ok(StringArray {
-        offsets: offsets.into(),
-        data: values.into(),
-        null_mask: Some(out_mask),
-    })
+    Ok(StringArray::from_parts(offsets, values, Some(out_mask)))
 }
 
 /// Concatenates dictionary values from a categorical array with strings from a string array.
@@ -412,8 +404,8 @@ macro_rules! str_predicate {
             let (rarr, roff, rlen) = rhs;
             let len = llen.min(rlen);
             // Grab raw pointers & slices once
-            let lmask = larr.null_mask.as_ref();
-            let rmask = rarr.null_mask.as_ref();
+            let lmask = larr.null_mask();
+            let rmask = rarr.null_mask();
             let mut out = Bitmask::new_set_all(len, false);
 
             for i in 0..len {
@@ -473,7 +465,7 @@ macro_rules! str_cat_predicate {
             let (rarr, roff, rlen) = rhs;
             let len = llen.min(rlen);
 
-            let lmask = larr.null_mask.as_ref();
+            let lmask = larr.null_mask();
             let rmask = rarr.null_mask.as_ref();
             let mut out_mask = Bitmask::new_set_all(len, false);
 
@@ -569,7 +561,7 @@ macro_rules! dict_str_predicate {
             let len = llen.min(rlen);
 
             let lmask = larr.null_mask.as_ref();
-            let rmask = rarr.null_mask.as_ref();
+            let rmask = rarr.null_mask();
             let mut out_mask = Bitmask::new_set_all(len, false);
             let _ = confirm_mask_capacity(larr.data.len(), lmask)?;
             let _ = confirm_mask_capacity(rarr.len(), rmask)?;
@@ -721,7 +713,7 @@ pub fn contains_str<T: Integer>(
             arr.len()
         )));
     }
-    let mask = arr.null_mask.as_ref();
+    let mask = arr.null_mask();
     confirm_mask_capacity(arr.len(), mask)?;
 
     if pattern.is_empty() {
@@ -967,8 +959,8 @@ pub fn regex_str_str<'a, T: Integer, U: Integer>(
     let (larr, loff, llen) = lhs;
     let (rarr, roff, rlen) = rhs;
     let len = llen.min(rlen);
-    let lmask = larr.null_mask.as_ref();
-    let rmask = rarr.null_mask.as_ref();
+    let lmask = larr.null_mask();
+    let rmask = rarr.null_mask();
     let mut out_mask = Bitmask::new_set_all(len, false);
 
     let data = regex_match_loop!(len, lmask, rmask, out_mask, larr, loff, rarr, roff);
@@ -1005,7 +997,7 @@ pub fn regex_dict_str<'a, U: Integer, T: Integer>(
     let (rarr, roff, rlen) = rhs;
     let len = llen.min(rlen);
     let lmask = larr.null_mask.as_ref();
-    let rmask = rarr.null_mask.as_ref();
+    let rmask = rarr.null_mask();
     let mut out_mask = Bitmask::new_set_all(len, false);
 
     let data = regex_match_loop!(len, lmask, rmask, out_mask, larr, loff, rarr, roff);
@@ -1041,7 +1033,7 @@ pub fn regex_str_dict<'a, T: Integer, U: Integer>(
     let (larr, loff, llen) = lhs;
     let (rarr, roff, rlen) = rhs;
     let len = llen.min(rlen);
-    let lmask = larr.null_mask.as_ref();
+    let lmask = larr.null_mask();
     let rmask = rarr.null_mask.as_ref();
     let mut out_mask = Bitmask::new_set_all(len, false);
 
@@ -1107,7 +1099,7 @@ pub fn len_str<'a, T: Integer + Copy>(
     let (array, offset, len) = input;
     debug_assert!(offset + len <= array.offsets.len() - 1);
 
-    let mask_opt = array.null_mask.as_ref().map(|orig| {
+    let mask_opt = array.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -1133,10 +1125,7 @@ pub fn len_str<'a, T: Integer + Copy>(
         }
     }
 
-    Ok(IntegerArray {
-        data: data.into(),
-        null_mask: mask_opt,
-    })
+    Ok(IntegerArray::new(data, mask_opt))
 }
 
 /// Computes the character length of each string in a `CategoricalArray<T>` slice,
@@ -1185,10 +1174,7 @@ pub fn len_dict<'a, T: Integer>(
         };
     }
 
-    Ok(IntegerArray {
-        data: data.into(),
-        null_mask: mask_opt,
-    })
+    Ok(IntegerArray::new(data, mask_opt))
 }
 
 /// Finds the lexicographically minimum string in a string array window.
@@ -1207,8 +1193,7 @@ pub fn min_string_array<T: Integer>(window: StringAVT<T>) -> Option<String> {
     let mut min_str: Option<&str> = None;
     for i in offset..offset + len {
         if arr
-            .null_mask
-            .as_ref()
+            .null_mask()
             .map_or(true, |b| unsafe { b.get_unchecked(i) })
         {
             let s = unsafe { arr.get_str_unchecked(i) };
@@ -1236,8 +1221,7 @@ pub fn max_string_array<T: Integer>(window: StringAVT<T>) -> Option<String> {
     let mut max_str: Option<&str> = None;
     for i in offset..offset + len {
         if arr
-            .null_mask
-            .as_ref()
+            .null_mask()
             .map_or(true, |b| unsafe { b.get_unchecked(i) })
         {
             let s = unsafe { arr.get_str_unchecked(i) };
@@ -1335,7 +1319,7 @@ pub fn count_distinct_string<T: Integer>(window: StringAVT<T>) -> usize {
     let mut set = AHashSet::with_capacity(len);
     #[cfg(not(feature = "fast_hash"))]
     let mut set = HashSet::with_capacity(len);
-    let null_mask = arr.null_mask.as_ref();
+    let null_mask = arr.null_mask();
 
     for i in offset..offset + len {
         let valid = null_mask.map_or(true, |b| unsafe { b.get_unchecked(i) });
@@ -1366,7 +1350,7 @@ macro_rules! unary_str_transform {
                 )));
             }
 
-            let mask_opt = arr.null_mask.as_ref().map(|orig| {
+            let mask_opt = arr.null_mask().map(|orig| {
                 let mut m = Bitmask::new_set_all(len, true);
                 for i in 0..len {
                     unsafe {
@@ -1400,11 +1384,7 @@ macro_rules! unary_str_transform {
                 offsets[i + 1] = T::try_from_usize(cur)?;
             }
 
-            Ok(StringArray {
-                offsets: offsets.into(),
-                data: data.into(),
-                null_mask: mask_opt,
-            })
+            Ok(StringArray::from_parts(offsets, data, mask_opt))
         }
     };
 }
@@ -1561,7 +1541,7 @@ pub fn byte_length_str<T: Integer + Copy>(
 ) -> Result<IntegerArray<T>, KernelError> {
     let (array, offset, len) = input;
 
-    let mask_opt = array.null_mask.as_ref().map(|orig| {
+    let mask_opt = array.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -1588,10 +1568,7 @@ pub fn byte_length_str<T: Integer + Copy>(
         }
     }
 
-    Ok(IntegerArray {
-        data: data.into(),
-        null_mask: mask_opt,
-    })
+    Ok(IntegerArray::new(data, mask_opt))
 }
 
 /// Computes the byte length of each string in a CategoricalArray slice.
@@ -1625,10 +1602,7 @@ pub fn byte_length_dict<T: Integer>(
         };
     }
 
-    Ok(IntegerArray {
-        data: data.into(),
-        null_mask: mask_opt,
-    })
+    Ok(IntegerArray::new(data, mask_opt))
 }
 
 // Find and count
@@ -1646,7 +1620,7 @@ pub fn find_str<T: Integer>(
         )));
     }
 
-    let mask_opt = arr.null_mask.as_ref().map(|orig| {
+    let mask_opt = arr.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -1672,10 +1646,7 @@ pub fn find_str<T: Integer>(
         };
     }
 
-    Ok(IntegerArray {
-        data: data.into(),
-        null_mask: mask_opt,
-    })
+    Ok(IntegerArray::new(data, mask_opt))
 }
 
 /// Finds the first byte index of `needle` in each categorical string element. Returns -1 if not found.
@@ -1717,10 +1688,7 @@ pub fn find_dict<T: Integer>(
         };
     }
 
-    Ok(IntegerArray {
-        data: data.into(),
-        null_mask: mask_opt,
-    })
+    Ok(IntegerArray::new(data, mask_opt))
 }
 
 /// Counts non-overlapping occurrences of `needle` in each string element.
@@ -1736,7 +1704,7 @@ pub fn count_match_str<T: Integer>(
         )));
     }
 
-    let mask_opt = arr.null_mask.as_ref().map(|orig| {
+    let mask_opt = arr.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -1762,10 +1730,7 @@ pub fn count_match_str<T: Integer>(
         };
     }
 
-    Ok(IntegerArray {
-        data: data.into(),
-        null_mask: mask_opt,
-    })
+    Ok(IntegerArray::new(data, mask_opt))
 }
 
 /// Counts non-overlapping occurrences of `needle` in each categorical string element.
@@ -1807,10 +1772,7 @@ pub fn count_match_dict<T: Integer>(
         };
     }
 
-    Ok(IntegerArray {
-        data: data.into(),
-        null_mask: mask_opt,
-    })
+    Ok(IntegerArray::new(data, mask_opt))
 }
 
 // Substring
@@ -1829,7 +1791,7 @@ pub fn substring_str<T: Integer>(
             offset, len, arr.len()
         )));
     }
-    let mask_opt = arr.null_mask.as_ref().map(|orig| {
+    let mask_opt = arr.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -1866,11 +1828,7 @@ pub fn substring_str<T: Integer>(
         offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
-    Ok(StringArray {
-        offsets: offsets.into(),
-        data: data.into(),
-        null_mask: mask_opt,
-    })
+    Ok(StringArray::from_parts(offsets, data, mask_opt))
 }
 
 /// Extracts a character-based substring from each categorical string element.
@@ -1963,7 +1921,7 @@ pub fn replace_str<T: Integer>(
             offset, len, arr.len()
         )));
     }
-    let mask_opt = arr.null_mask.as_ref().map(|orig| {
+    let mask_opt = arr.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -1996,11 +1954,7 @@ pub fn replace_str<T: Integer>(
         offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
-    Ok(StringArray {
-        offsets: offsets.into(),
-        data: data.into(),
-        null_mask: mask_opt,
-    })
+    Ok(StringArray::from_parts(offsets, data, mask_opt))
 }
 
 /// Replaces all occurrences of `from` with `to` in each categorical string element.
@@ -2088,7 +2042,7 @@ pub fn repeat_str<T: Integer>(
             offset, len, arr.len()
         )));
     }
-    let mask_opt = arr.null_mask.as_ref().map(|orig| {
+    let mask_opt = arr.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -2123,11 +2077,7 @@ pub fn repeat_str<T: Integer>(
         offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
-    Ok(StringArray {
-        offsets: offsets.into(),
-        data: data.into(),
-        null_mask: mask_opt,
-    })
+    Ok(StringArray::from_parts(offsets, data, mask_opt))
 }
 
 /// Repeats each categorical string element `n` times.
@@ -2199,7 +2149,7 @@ pub fn pad_str<T: Integer>(
             offset, len, arr.len()
         )));
     }
-    let mask_opt = arr.null_mask.as_ref().map(|orig| {
+    let mask_opt = arr.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -2265,11 +2215,7 @@ pub fn pad_str<T: Integer>(
         offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
-    Ok(StringArray {
-        offsets: offsets.into(),
-        data: data.into(),
-        null_mask: mask_opt,
-    })
+    Ok(StringArray::from_parts(offsets, data, mask_opt))
 }
 
 /// Pads each categorical string element to `width` characters using `fill_char`.
@@ -2380,8 +2326,7 @@ pub fn join_str<T: Integer>(input: StringAVT<T>, delimiter: &str) -> Option<Stri
     let mut parts: Vec<&str> = Vec::with_capacity(len);
     for i in offset..offset + len {
         let valid = arr
-            .null_mask
-            .as_ref()
+            .null_mask()
             .map_or(true, |b| unsafe { b.get_unchecked(i) });
         if valid {
             parts.push(unsafe { arr.get_str_unchecked(i) });
@@ -2438,7 +2383,7 @@ pub fn regex_replace_str<T: Integer>(
             offset, len, arr.len()
         )));
     }
-    let mask_opt = arr.null_mask.as_ref().map(|orig| {
+    let mask_opt = arr.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -2471,11 +2416,7 @@ pub fn regex_replace_str<T: Integer>(
         offsets[i + 1] = T::try_from_usize(cur)?;
     }
 
-    Ok(StringArray {
-        offsets: offsets.into(),
-        data: data.into(),
-        null_mask: mask_opt,
-    })
+    Ok(StringArray::from_parts(offsets, data, mask_opt))
 }
 
 /// Replaces all regex matches in each categorical string element with `replacement`.
@@ -2694,7 +2635,7 @@ mod tests {
         assert_eq!(out.get(0), Some("foobaz"));
         assert_eq!(out.get(1), Some("barqux"));
         assert_eq!(out.get(2), Some("quux"));
-        assert!(out.null_mask.as_ref().unwrap().all_set());
+        assert!(out.null_mask().unwrap().all_set());
     }
 
     #[test]
@@ -2706,7 +2647,7 @@ mod tests {
         assert_eq!(out.get(0), Some("foobaz"));
         assert_eq!(out.get(1), Some("barqux"));
         assert_eq!(out.get(2), Some("quux"));
-        assert!(out.null_mask.as_ref().unwrap().all_set());
+        assert!(out.null_mask().unwrap().all_set());
     }
 
     #[test]
@@ -2741,7 +2682,7 @@ mod tests {
         assert_eq!(out.get(0), Some("abxy"));
         assert_eq!(out.get(1), Some("cdzq"));
         assert_eq!(out.get(2), Some(""));
-        assert!(out.null_mask.as_ref().unwrap().all_set());
+        assert!(out.null_mask().unwrap().all_set());
     }
 
     #[test]
@@ -2752,7 +2693,7 @@ mod tests {
         assert_eq!(out.get(0), Some("abxy"));
         assert_eq!(out.get(1), Some("cdzq"));
         assert_eq!(out.get(2), Some(""));
-        assert!(out.null_mask.as_ref().unwrap().all_set());
+        assert!(out.null_mask().unwrap().all_set());
     }
 
     #[test]
@@ -2762,7 +2703,7 @@ mod tests {
         let out = concat_dict_str((&a, 0, a.len()), (&b, 0, b.len())).unwrap();
         assert_eq!(out.get(0), Some("yohi"));
         assert_eq!(out.get(1), Some("noho"));
-        assert!(out.null_mask.as_ref().unwrap().all_set());
+        assert!(out.null_mask().unwrap().all_set());
     }
 
     #[test]
@@ -2772,7 +2713,7 @@ mod tests {
         let out = concat_dict_str((&a, 1, 2), (&b, 1, 2)).unwrap();
         assert_eq!(out.get(0), Some("yohi"));
         assert_eq!(out.get(1), Some("noho"));
-        assert!(out.null_mask.as_ref().unwrap().all_set());
+        assert!(out.null_mask().unwrap().all_set());
     }
 
     // --- String predicates
@@ -3011,7 +2952,7 @@ mod tests {
         // always false
         assert_eq!(out.get(0), Some(false));
         assert_eq!(out.get(1), Some(false));
-        assert!(out.null_mask.as_ref().is_none());
+        assert!(out.null_mask().is_none());
     }
 
     #[test]
@@ -3021,15 +2962,15 @@ mod tests {
         let out = contains_str_str((&s, 1, 2), (&p, 1, 2));
         assert_eq!(out.get(0), Some(false));
         assert_eq!(out.get(1), Some(false));
-        assert!(out.null_mask.as_ref().is_none());
+        assert!(out.null_mask().is_none());
     }
 
     #[test]
     fn test_contains_str_str_nulls_on_pattern() {
         let mut s = str_array::<u32>(&["abc", "def"]);
-        s.null_mask = Some(bm(&[true, true]));
+        s.set_null_mask(Some(bm(&[true, true])));
         let mut p = str_array::<u32>(&["b", "e"]);
-        p.null_mask = Some(bm(&[true, false])); // second pattern is null
+        p.set_null_mask(Some(bm(&[true, false]))); // second pattern is null
         let out = contains_str_str((&s, 0, s.len()), (&p, 0, p.len()));
         assert_eq!(out.get(0), Some(true));
         assert_eq!(out.get(1), Some(false));
@@ -3038,9 +2979,9 @@ mod tests {
     #[test]
     fn test_contains_str_str_nulls_on_pattern_chunk() {
         let mut s = str_array::<u32>(&["X", "abc", "def"]);
-        s.null_mask = Some(bm(&[true, true, true]));
+        s.set_null_mask(Some(bm(&[true, true, true])));
         let mut p = str_array::<u32>(&["X", "b", "e"]);
-        p.null_mask = Some(bm(&[true, true, false])); // last pattern is null
+        p.set_null_mask(Some(bm(&[true, true, false]))); // last pattern is null
         let out = contains_str_str((&s, 1, 2), (&p, 1, 2));
         assert_eq!(out.get(0), Some(true));
         assert_eq!(out.get(1), Some(false));
@@ -3078,7 +3019,7 @@ mod tests {
         let out = regex_str_str((&s, 0, s.len()), (&p, 0, p.len())).unwrap();
         assert_eq!(out.get(0), Some(false));
         assert_eq!(out.get(1), Some(false));
-        assert!(out.null_mask.unwrap().all_set());
+        assert!(out.null_mask().unwrap().all_set());
     }
 
     #[cfg(feature = "regex")]
@@ -3089,17 +3030,17 @@ mod tests {
         let out = regex_str_str((&s, 1, 2), (&p, 1, 2)).unwrap();
         assert_eq!(out.get(0), Some(false));
         assert_eq!(out.get(1), Some(false));
-        assert!(out.null_mask.unwrap().all_set());
+        assert!(out.null_mask().unwrap().all_set());
     }
 
     #[test]
     fn test_len_str_with_nulls() {
         let mut arr = str_array::<u32>(&["foo", "", "bar"]);
-        arr.null_mask = Some(bm(&[true, false, true]));
+        arr.set_null_mask(Some(bm(&[true, false, true])));
         let len_arr = len_str((&arr, 0, arr.len())).unwrap();
         assert_eq!(len_arr.data.as_slice(), &[3, 0, 3]);
         assert_eq!(
-            len_arr.null_mask.unwrap().as_slice(),
+            len_arr.null_mask().unwrap().as_slice(),
             bm(&[true, false, true]).as_slice()
         );
     }
@@ -3107,11 +3048,11 @@ mod tests {
     #[test]
     fn test_len_str_with_nulls_chunk() {
         let mut arr = str_array::<u32>(&["x", "foo", "", "bar"]);
-        arr.null_mask = Some(bm(&[true, true, false, true]));
+        arr.set_null_mask(Some(bm(&[true, true, false, true])));
         let len_arr = len_str((&arr, 1, 3)).unwrap();
         assert_eq!(len_arr.data.as_slice(), &[3, 0, 3]);
         assert_eq!(
-            len_arr.null_mask.unwrap().as_slice(),
+            len_arr.null_mask().unwrap().as_slice(),
             bm(&[true, false, true]).as_slice()
         );
     }
@@ -3123,7 +3064,7 @@ mod tests {
         let len_arr = len_dict((&arr, 0, arr.len())).unwrap();
         assert_eq!(len_arr.data.as_slice(), &[0, 2, 3]);
         assert_eq!(
-            len_arr.null_mask.unwrap().as_slice(),
+            len_arr.null_mask().unwrap().as_slice(),
             bm(&[false, true, true]).as_slice()
         );
     }
@@ -3135,7 +3076,7 @@ mod tests {
         let len_arr = len_dict((&arr, 1, 3)).unwrap();
         assert_eq!(len_arr.data.as_slice(), &[0, 2, 3]);
         assert_eq!(
-            len_arr.null_mask.unwrap().as_slice(),
+            len_arr.null_mask().unwrap().as_slice(),
             bm(&[false, true, true]).as_slice()
         );
     }
@@ -3159,7 +3100,7 @@ mod tests {
     #[test]
     fn test_min_string_array_with_nulls() {
         let mut arr = StringArray::<u32>::from_slice(&["zulu", "alpha", "echo", "bravo"]);
-        arr.null_mask = Some(bitmask_from_vec(&[false, true, true, true]));
+        arr.set_null_mask(Some(bitmask_from_vec(&[false, true, true, true])));
         let view = (&arr, 0, arr.len());
         let result = min_string_array::<u32>(view);
         assert_eq!(result, Some("alpha".to_string()));
@@ -3167,15 +3108,12 @@ mod tests {
 
     #[test]
     fn test_min_string_array_all_null() {
-        let arr = StringArray::<u32>::from_slice(&["zulu", "alpha", "echo", "bravo"]);
+        let mut arr = StringArray::<u32>::from_slice(&["zulu", "alpha", "echo", "bravo"]);
         let mut null_mask = Bitmask::with_capacity(arr.len());
         for i in 0..arr.len() {
             null_mask.set(i, false);
         }
-        let arr = StringArray::<u32> {
-            null_mask: Some(null_mask),
-            ..arr
-        };
+        arr.set_null_mask(Some(null_mask));
         let view = (&arr, 0, arr.len());
         let result = min_string_array::<u32>(view);
         assert_eq!(result, None);
@@ -3192,7 +3130,7 @@ mod tests {
     #[test]
     fn test_max_string_array_with_nulls() {
         let mut arr = StringArray::<u32>::from_slice(&["zulu", "alpha", "echo", "bravo"]);
-        arr.null_mask = Some(bitmask_from_vec(&[true, false, true, false]));
+        arr.set_null_mask(Some(bitmask_from_vec(&[true, false, true, false])));
         let view = (&arr, 0, arr.len());
         let result = max_string_array::<u32>(view);
         assert_eq!(result, Some("zulu".to_string()));
@@ -3200,15 +3138,12 @@ mod tests {
 
     #[test]
     fn test_max_string_array_all_null() {
-        let arr = StringArray::<u32>::from_slice(&["zulu", "alpha", "echo", "bravo"]);
+        let mut arr = StringArray::<u32>::from_slice(&["zulu", "alpha", "echo", "bravo"]);
         let mut null_mask = Bitmask::with_capacity(arr.len());
         for i in 0..arr.len() {
             null_mask.set(i, false);
         }
-        let arr = StringArray::<u32> {
-            null_mask: Some(null_mask),
-            ..arr
-        };
+        arr.set_null_mask(Some(null_mask));
         let view = (&arr, 0, arr.len());
         let result = max_string_array::<u32>(view);
         assert_eq!(result, None);
@@ -3564,27 +3499,27 @@ mod tests {
     #[test]
     fn test_to_uppercase_str_with_nulls() {
         let mut a = str_array::<u32>(&["hello", "skip", "world"]);
-        a.null_mask = Some(bm(&[true, false, true]));
+        a.set_null_mask(Some(bm(&[true, false, true])));
         let out = to_uppercase_str((&a, 0, a.len())).unwrap();
         assert_eq!(out.get(0), Some("HELLO"));
-        assert!(!out.null_mask.as_ref().unwrap().get(1));
+        assert!(!out.null_mask().unwrap().get(1));
         assert_eq!(out.get(2), Some("WORLD"));
     }
 
     #[test]
     fn test_find_str_with_nulls() {
         let mut a = str_array::<u32>(&["hello", "skip"]);
-        a.null_mask = Some(bm(&[true, false]));
+        a.set_null_mask(Some(bm(&[true, false])));
         let out = find_str((&a, 0, a.len()), "ello").unwrap();
         assert_eq!(out.data[0], 1);
         assert_eq!(out.data[1], 0);
-        assert!(!out.null_mask.as_ref().unwrap().get(1));
+        assert!(!out.null_mask().unwrap().get(1));
     }
 
     #[test]
     fn test_join_str_with_nulls() {
         let mut a = str_array::<u32>(&["a", "SKIP", "b"]);
-        a.null_mask = Some(bm(&[true, false, true]));
+        a.set_null_mask(Some(bm(&[true, false, true])));
         assert_eq!(join_str((&a, 0, a.len()), ","), Some("a,b".to_owned()));
     }
 
@@ -3683,7 +3618,7 @@ mod tests {
         let text = arr_str32!("a", "b", "c").str().str32();
         let dict = arr_cat32!("a", "b", "c").str().cat32();
         let (mut short_text, mut short_dict) = ((*text).clone(), (*dict).clone());
-        short_text.null_mask = Some(bm(&[true, true]));
+        short_text.set_null_mask(Some(bm(&[true, true])));
         short_dict.null_mask = Some(bm(&[true, true]));
 
         for (offset, len) in [(0, 3), (1, 2)] {
@@ -3784,16 +3719,16 @@ mod tests {
         let out = contains_str((&a, 1, 4), "203", false).unwrap();
         assert_eq!(out.len(), 4);
         assert_eq!(bools(&out), vec![true, true, false, true]);
-        assert!(out.null_mask.is_none());
+        assert!(out.null_mask().is_none());
     }
 
     #[test]
     fn test_contains_str_null_rows() {
         let mut a = str_array::<u32>(&["abc", "abc", "xbc", "abc"]);
-        a.null_mask = Some(bm(&[true, false, true, false]));
+        a.set_null_mask(Some(bm(&[true, false, true, false])));
         let out = contains_str((&a, 0, a.len()), "ab", false).unwrap();
         assert_eq!(bools(&out), vec![true, false, false, false]);
-        assert!(out.null_mask.is_none());
+        assert!(out.null_mask().is_none());
 
         let out = contains_str((&a, 1, 3), "bc", true).unwrap();
         assert_eq!(bools(&out), vec![false, true, false]);
@@ -3805,10 +3740,10 @@ mod tests {
         let out = contains_str((&a, 0, a.len()), "", false).unwrap();
         assert_eq!(bools(&out), vec![true, true, true, true]);
 
-        a.null_mask = Some(bm(&[true, true, false, true]));
+        a.set_null_mask(Some(bm(&[true, true, false, true])));
         let out = contains_str((&a, 1, 3), "", true).unwrap();
         assert_eq!(bools(&out), vec![true, false, true]);
-        assert!(out.null_mask.is_none());
+        assert!(out.null_mask().is_none());
     }
 
     #[test]
@@ -3879,7 +3814,7 @@ mod tests {
         let refs: Vec<&str> = rows.iter().map(|s| s.as_str()).collect();
         let mut a = str_array::<u32>(&refs);
         let nulls: Vec<bool> = (0..refs.len()).map(|i| i % 7 != 3).collect();
-        a.null_mask = Some(bm(&nulls));
+        a.set_null_mask(Some(bm(&nulls)));
         let (offset, len) = (13, refs.len() - 29);
         for pattern in ["a", "b2", "20", "203", "éb", "Éa", "ß", "a B", "bbb"] {
             for case_insensitive in [false, true] {
@@ -3914,7 +3849,7 @@ mod tests {
         let refs: Vec<&str> = rows.iter().map(|s| s.as_str()).collect();
         let mut a = str_array::<u32>(&refs);
         let nulls: Vec<bool> = (0..refs.len()).map(|i| i % 11 != 4).collect();
-        a.null_mask = Some(bm(&nulls));
+        a.set_null_mask(Some(bm(&nulls)));
         let (offset, len) = (5, refs.len() - 9);
         for pattern in ["ITEM-203", "south item-1", "h I", "east"] {
             let out = contains_str((&a, offset, len), pattern, true).unwrap();
@@ -3930,7 +3865,7 @@ mod tests {
     #[test]
     fn test_contains_str_string64() {
         let mut a = str_array::<u64>(&["skip", "203", "x2034", "ab", "Ab203"]);
-        a.null_mask = Some(bm(&[true, true, true, true, false]));
+        a.set_null_mask(Some(bm(&[true, true, true, true, false])));
         let out = contains_str((&a, 1, 4), "203", false).unwrap();
         assert_eq!(bools(&out), vec![true, true, false, false]);
         let out = contains_str((&a, 1, 4), "AB", true).unwrap();
@@ -3942,7 +3877,7 @@ mod tests {
         let a = dict_array::<u32>(&["203", "x", "12034", "x", "203", "Y203"]);
         let out = contains_dict((&a, 0, a.len()), "203", false).unwrap();
         assert_eq!(bools(&out), vec![true, false, true, false, true, true]);
-        assert!(out.null_mask.is_none());
+        assert!(out.null_mask().is_none());
     }
 
     #[test]
@@ -3958,7 +3893,7 @@ mod tests {
         a.null_mask = Some(bm(&[true, false, true, false]));
         let out = contains_dict((&a, 0, a.len()), "app", false).unwrap();
         assert_eq!(bools(&out), vec![true, false, false, false]);
-        assert!(out.null_mask.is_none());
+        assert!(out.null_mask().is_none());
     }
 
     #[test]

@@ -57,6 +57,8 @@ use crate::structs::variants::integer::IntegerArray;
 use crate::utils::confirm_equal_len;
 #[cfg(feature = "simd")]
 use crate::utils::is_simd_aligned;
+#[cfg(feature = "datetime")]
+use crate::MaskedArray;
 use crate::{Bitmask, Vec64};
 // Kernels
 
@@ -92,17 +94,11 @@ macro_rules! impl_apply_int {
                         Some(mask) => {
                             let mut out_mask = crate::Bitmask::new_set_all(len, true);
                             int_masked_body_simd::<$ty, $lanes>(op, lhs, rhs, mask, &mut out, &mut out_mask);
-                            return Ok(IntegerArray {
-                                data: out.into(),
-                                null_mask: Some(out_mask),
-                            });
+                            return Ok(IntegerArray::new(out, Some(out_mask)));
                         }
                         None => {
                             int_dense_body_simd::<$ty, $lanes>(op, lhs, rhs, &mut out);
-                            return Ok(IntegerArray {
-                                data: out.into(),
-                                null_mask: None,
-                            });
+                            return Ok(IntegerArray::new(out, None));
                         }
                     }
                 }
@@ -116,17 +112,11 @@ macro_rules! impl_apply_int {
                 Some(mask) => {
                     let mut out_mask = crate::Bitmask::new_set_all(len, true);
                     int_masked_body_std::<$ty>(op, lhs, rhs, mask, &mut out, &mut out_mask);
-                    Ok(IntegerArray {
-                        data: out.into(),
-                        null_mask: Some(out_mask),
-                    })
+                    Ok(IntegerArray::new(out, Some(out_mask)))
                 }
                 None => {
                     int_dense_body_std::<$ty>(op, lhs, rhs, &mut out);
-                    Ok(IntegerArray {
-                        data: out.into(),
-                        null_mask: None,
-                    })
+                    Ok(IntegerArray::new(out, None))
                 }
             }
         }
@@ -226,17 +216,11 @@ macro_rules! impl_apply_float {
                         Some(mask) => {
                             let mut out_mask = crate::Bitmask::new_set_all(len, true);
                             $masked_body_simd::<$lanes>(op, lhs, rhs, mask, &mut out, &mut out_mask);
-                            return Ok(FloatArray {
-                                data: out.into(),
-                                null_mask: Some(out_mask),
-                            });
+                            return Ok(FloatArray::new(out, Some(out_mask)));
                         }
                         None => {
                             $dense_body_simd::<$lanes>(op, lhs, rhs, &mut out);
-                            return Ok(FloatArray {
-                                data: out.into(),
-                                null_mask: None,
-                            });
+                            return Ok(FloatArray::new(out, None));
                         }
                     }
                 }
@@ -250,17 +234,11 @@ macro_rules! impl_apply_float {
                 Some(mask) => {
                     let mut out_mask = crate::Bitmask::new_set_all(len, true);
                     float_masked_body_std::<$ty>(op, lhs, rhs, mask, &mut out, &mut out_mask);
-                    Ok(FloatArray {
-                        data: out.into(),
-                        null_mask: Some(out_mask),
-                    })
+                    Ok(FloatArray::new(out, Some(out_mask)))
                 }
                 None => {
                     float_dense_body_std::<$ty>(op, lhs, rhs, &mut out);
-                    Ok(FloatArray {
-                        data: out.into(),
-                        null_mask: None,
-                    })
+                    Ok(FloatArray::new(out, None))
                 }
             }
         }
@@ -363,17 +341,11 @@ macro_rules! impl_apply_fma_float {
                     match mask {
                         Some(mask) => {
                             $masked_simd::<$lanes>(lhs, rhs, acc, mask, &mut out, &mut out_mask);
-                            return Ok(FloatArray {
-                                data: out.into(),
-                                null_mask: Some(out_mask),
-                            });
+                            return Ok(FloatArray::new(out, Some(out_mask)));
                         }
                         None => {
                             $dense_simd::<$lanes>(lhs, rhs, acc, &mut out);
-                            return Ok(FloatArray {
-                                data: out.into(),
-                                null_mask: None,
-                            });
+                            return Ok(FloatArray::new(out, None));
                         }
                     }
                 }
@@ -403,20 +375,14 @@ macro_rules! impl_apply_fma_float {
                             }
                         }
                     }
-                    Ok(FloatArray {
-                        data: out.into(),
-                        null_mask: Some(out_mask),
-                    })
+                    Ok(FloatArray::new(out, Some(out_mask)))
                 }
                 None => {
                     // Dense FMA: a * b + acc
                     for i in 0..len {
                         out[i] = lhs[i] * rhs[i] + acc[i];
                     }
-                    Ok(FloatArray {
-                        data: out.into(),
-                        null_mask: None,
-                    })
+                    Ok(FloatArray::new(out, None))
                 }
             }
         }
@@ -454,8 +420,8 @@ macro_rules! impl_apply_datetime {
             confirm_equal_len("apply_datetime: length mismatch", llen, rlen)?;
 
             let out_mask = merge_bitmasks_to_new(
-                larr.null_mask.as_ref().map(|m| (m, loff, llen)),
-                rarr.null_mask.as_ref().map(|m| (m, roff, rlen)),
+                larr.null_mask().map(|m| (m, loff, llen)),
+                rarr.null_mask().map(|m| (m, roff, rlen)),
             );
             let ldata = &larr.data[loff..loff + llen];
             let rdata = &rarr.data[roff..roff + rlen];

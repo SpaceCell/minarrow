@@ -865,7 +865,7 @@ mod tests {
         );
         let mut mask = Bitmask::new_set_all(4, true);
         mask.set(2, false);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
 
         let temporal = TemporalArray::Datetime64(Arc::new(arr));
         let view = TemporalArrayV::new(temporal, 0, 4);
@@ -921,7 +921,7 @@ mod tests {
         );
         let mut mask = Bitmask::new_set_all(3, true);
         mask.set(0, false);
-        arr.null_mask = Some(mask);
+        arr.set_null_mask(Some(mask));
 
         let temporal = TemporalArray::Datetime64(Arc::new(arr));
         let view = TemporalArrayV::new(temporal, 1, 2);

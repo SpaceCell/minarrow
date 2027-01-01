@@ -160,7 +160,7 @@ pub fn int_to_text_array<T: Display + Integer>(arr: &Arc<IntegerArray<T>>) -> Te
         }
     }
     let refs: Vec<&str> = strings.iter().map(String::as_str).collect();
-    let string_array = StringArray::<u32>::from_vec(refs, arr.null_mask.clone());
+    let string_array = StringArray::<u32>::from_vec(refs, arr.null_mask().cloned());
     TextArray::String32(Arc::new(string_array))
 }
 
@@ -175,7 +175,7 @@ pub fn float_to_text_array<T: Display + Float>(arr: &Arc<FloatArray<T>>) -> Text
         }
     }
     let refs: Vec<&str> = strings.iter().map(String::as_str).collect();
-    let string_array = StringArray::<u32>::from_vec(refs, arr.null_mask.clone());
+    let string_array = StringArray::<u32>::from_vec(refs, arr.null_mask().cloned());
     TextArray::String32(Arc::new(string_array))
 }
 

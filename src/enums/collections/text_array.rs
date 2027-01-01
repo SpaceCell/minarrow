@@ -154,9 +154,9 @@ impl TextArray {
     #[inline]
     pub fn null_mask(&self) -> Option<&Bitmask> {
         match self {
-            TextArray::String32(arr) => arr.null_mask.as_ref(),
+            TextArray::String32(arr) => arr.null_mask(),
             #[cfg(feature = "large_string")]
-            TextArray::String64(arr) => arr.null_mask.as_ref(),
+            TextArray::String64(arr) => arr.null_mask(),
             #[cfg(feature = "default_categorical_8")]
             TextArray::Categorical8(arr) => arr.null_mask.as_ref(),
             #[cfg(feature = "extended_categorical")]

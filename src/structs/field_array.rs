@@ -2390,14 +2390,14 @@ mod fa_macro_tests {
 
 #[cfg(test)]
 mod fa_macro_extensions_tests {
-    use crate::{Array, Bitmask, NumericArray, Vec64, vec64};
+    use crate::{Array, Bitmask, MaskedArray, NumericArray, Vec64, vec64};
     #[cfg(feature = "datetime")]
     use crate::{Dt, TemporalArray, ffi::arrow_dtype::ArrowType};
 
     fn f64_values_and_mask(fa: &crate::FieldArray) -> (Vec<f64>, Option<Bitmask>) {
         match &fa.array {
             Array::NumericArray(NumericArray::Float64(a)) => {
-                (a.data.as_slice().to_vec(), a.null_mask.clone())
+                (a.data.as_slice().to_vec(), a.null_mask().cloned())
             }
             _ => panic!("expected Float64 FieldArray"),
         }
@@ -2479,8 +2479,8 @@ mod fa_macro_extensions_tests {
             Array::TemporalArray(TemporalArray::Datetime32(a)) => {
                 assert_eq!(&a.dtype, dtype);
                 assert_eq!(a.data.as_slice(), values);
-                assert_eq!(a.null_mask.is_some(), valid.is_some());
-                if let (Some(mask), Some(valid)) = (&a.null_mask, valid) {
+                assert_eq!(a.null_mask().is_some(), valid.is_some());
+                if let (Some(mask), Some(valid)) = (a.null_mask(), valid) {
                     assert_eq!(mask.len(), valid.len());
                     let bits: Vec<bool> = (0..mask.len()).map(|i| mask.get(i)).collect();
                     assert_eq!(bits, valid);
@@ -2571,8 +2571,8 @@ mod fa_macro_extensions_tests {
             Array::TemporalArray(TemporalArray::Datetime64(a)) => {
                 assert_eq!(&a.dtype, dtype);
                 assert_eq!(a.data.as_slice(), values);
-                assert_eq!(a.null_mask.is_some(), valid.is_some());
-                if let (Some(mask), Some(valid)) = (&a.null_mask, valid) {
+                assert_eq!(a.null_mask().is_some(), valid.is_some());
+                if let (Some(mask), Some(valid)) = (a.null_mask(), valid) {
                     assert_eq!(mask.len(), valid.len());
                     let bits: Vec<bool> = (0..mask.len()).map(|i| mask.get(i)).collect();
                     assert_eq!(bits, valid);

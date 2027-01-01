@@ -86,9 +86,9 @@ fn reference_string_to_cat<O: Integer, I: Integer + FromPrimitive>(
     }
 
     let null_mask = if offset == 0 && len == n_rows {
-        src.null_mask.clone()
+        src.null_mask().cloned()
     } else {
-        src.null_mask.as_ref().map(|mask| mask.slice_clone(offset, len))
+        src.null_mask().map(|mask| mask.slice_clone(offset, len))
     };
 
     Ok(CategoricalArray::from_parts(codes, uniq, null_mask))
@@ -296,58 +296,34 @@ where
     let cases: Vec<(&str, StringArray<O>)> = vec![
         (
             "invalid byte in the middle row",
-            StringArray {
-                offsets: offsets::<O>(&[0, 2, 3, 5]).into(),
-                data: Vec64::from_slice(b"ab\xFFcd").into(),
-                null_mask: None,
-            },
+            StringArray::from_parts(offsets::<O>(&[0, 2, 3, 5]), Vec64::from_slice(b"ab\xFFcd"), None),
         ),
         (
             "invalid byte in the last row",
-            StringArray {
-                offsets: offsets::<O>(&[0, 2, 3, 4]).into(),
-                data: Vec64::from_slice(b"abc\xC3").into(),
-                null_mask: None,
-            },
+            StringArray::from_parts(offsets::<O>(&[0, 2, 3, 4]), Vec64::from_slice(b"abc\xC3"), None),
         ),
         (
             "two-byte character split across rows",
-            StringArray {
-                offsets: offsets::<O>(&[0, 2, 3, 4]).into(),
-                data: Vec64::from_slice("xéy".as_bytes()).into(),
-                null_mask: None,
-            },
+            StringArray::from_parts(offsets::<O>(&[0, 2, 3, 4]), Vec64::from_slice("xéy".as_bytes()), None),
         ),
         (
             "four-byte character split across rows",
-            StringArray {
-                offsets: offsets::<O>(&[0, 1, 3, 4]).into(),
-                data: Vec64::from_slice("😀".as_bytes()).into(),
-                null_mask: None,
-            },
+            StringArray::from_parts(offsets::<O>(&[0, 1, 3, 4]), Vec64::from_slice("😀".as_bytes()), None),
         ),
         (
             "decreasing offsets",
-            StringArray {
-                offsets: offsets::<O>(&[0, 3, 1, 4]).into(),
-                data: Vec64::from_slice(b"abcd").into(),
-                null_mask: None,
-            },
+            StringArray::from_parts(offsets::<O>(&[0, 3, 1, 4]), Vec64::from_slice(b"abcd"), None),
         ),
         (
             "offset past the data",
-            StringArray {
-                offsets: offsets::<O>(&[0, 10, 4]).into(),
-                data: Vec64::from_slice(b"abcd").into(),
-                null_mask: None,
-            },
+            StringArray::from_parts(offsets::<O>(&[0, 10, 4]), Vec64::from_slice(b"abcd"), None),
         ),
         (
             "final offset past the data",
-            StringArray {
-                offsets: offsets::<O>(&[0, 2, 9]).into(),
-                data: Vec64::from_slice(b"abcd").into(),
-                null_mask: None,
+            {
+                let mut strings = StringArray::from_slice(&["ab", "cd"]);
+                strings.offsets = offsets::<O>(&[0, 2, 9]).into();
+                strings
             },
         ),
         (
@@ -356,11 +332,11 @@ where
         ),
         (
             "invalid bytes under a null row",
-            StringArray {
-                data: Vec64::from_slice(b"a\xFFb").into(),
-                null_mask: Some(Bitmask::from_bools(&[true, false, true])),
-                offsets: offsets::<O>(&[0, 1, 2, 3]).into(),
-            },
+            StringArray::from_parts(
+                offsets::<O>(&[0, 1, 2, 3]),
+                Vec64::from_slice(b"a\xFFb"),
+                Some(Bitmask::from_bools(&[true, false, true])),
+            ),
         ),
         ("empty array", StringArray::new(Vec64::<u8>::new(), None, offsets::<O>(&[0]))),
         ("default array", StringArray::<O>::default()),

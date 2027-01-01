@@ -48,7 +48,7 @@ use memchr::memmem::Finder;
 
 use crate::structs::variants::string::StringArray;
 use crate::traits::type_unions::Integer;
-use crate::{Bitmask, Vec64};
+use crate::{Bitmask, MaskedArray, Vec64};
 #[cfg(feature = "str_arithmetic")]
 use num_traits::ToPrimitive;
 
@@ -59,7 +59,7 @@ use crate::utils::{
 };
 use crate::{CategoricalAVT, StringAVTExt};
 #[cfg(feature = "str_arithmetic")]
-use crate::{MaskedArray, StringAVT};
+use crate::StringAVT;
 
 #[cfg(feature = "str_arithmetic")]
 use ryu::Float;
@@ -108,7 +108,7 @@ where
     }
 
     // Preallocate offsets and estimate capacity
-    let lhs_mask = array.null_mask.as_ref();
+    let lhs_mask = array.null_mask();
     let mut out_mask = lhs_mask.map(|_| crate::Bitmask::new_set_all(logical_len, true));
 
     let mut offsets = Vec64::<O>::with_capacity(logical_len + 1);
@@ -147,11 +147,7 @@ where
         offsets.push(new_offset);
     }
 
-    Ok(StringArray {
-        offsets: offsets.into(),
-        data: data.into(),
-        null_mask: out_mask,
-    })
+    Ok(StringArray::from_parts(offsets, data, out_mask))
 }
 
 /// Applies an element-wise binary operation between a `StringArray<T>` and a slice of floating-point values,
@@ -212,8 +208,8 @@ where
             rhs.len(),
         )));
     }
-    let lhs_mask = &array.null_mask;
-    let _ = confirm_mask_capacity(array.len(), lhs_mask.as_ref())?;
+    let lhs_mask = array.null_mask();
+    let _ = confirm_mask_capacity(array.len(), lhs_mask)?;
 
     // 1st pass: size accounting
     let mut total_bytes = 0usize;
@@ -360,11 +356,7 @@ where
 
     // build & return
 
-    Ok(StringArray {
-        offsets: offsets.into(),
-        data: data.into(),
-        null_mask: out_mask,
-    })
+    Ok(StringArray::from_parts(offsets, data, out_mask))
 }
 
 /// String interning helper for categorical array generation with fast hashing.
@@ -671,7 +663,7 @@ where
     }
 
     // slice the incoming masks down to [offset .. offset+llen)
-    let lmask_slice = larr.null_mask.as_ref().map(|m| {
+    let lmask_slice = larr.null_mask().map(|m| {
         let mut m2 = Bitmask::new_set_all(llen, true);
         for i in 0..llen {
             unsafe {
@@ -680,7 +672,7 @@ where
         }
         m2
     });
-    let rmask_slice = rarr.null_mask.as_ref().map(|m| {
+    let rmask_slice = rarr.null_mask().map(|m| {
         let mut m2 = Bitmask::new_set_all(llen, true);
         for i in 0..llen {
             unsafe {
@@ -793,11 +785,7 @@ where
         offsets.push(T::try_from_usize(data.len())?);
     }
 
-    Ok(StringArray {
-        offsets: offsets.into(),
-        data: data.into(),
-        null_mask: Some(out_mask),
-    })
+    Ok(StringArray::from_parts(offsets, data, Some(out_mask)))
 }
 
 /// Generates a public dict-dict arithmetic function for a specific index type.
@@ -858,7 +846,7 @@ where
     // --- Low-cardinality: interned path ---
     let out_mask = merge_bitmasks_to_new(
         larr.null_mask.as_ref().map(|m| (m, loff, llen)),
-        rarr.null_mask.as_ref().map(|m| (m, roff, rlen)),
+        rarr.null_mask().map(|m| (m, roff, rlen)),
     );
 
     // First pass: Pre-count total number of output rows
@@ -1038,7 +1026,7 @@ where
     }
 
     let out_mask = merge_bitmasks_to_new(
-        larr.null_mask.as_ref().map(|m| (m, loff, llen)),
+        larr.null_mask().map(|m| (m, loff, llen)),
         rarr.null_mask.as_ref().map(|m| (m, roff, rlen)),
     );
 
@@ -1170,11 +1158,7 @@ where
 
     debug_assert_eq!(offset_idx, total_rows + 1);
 
-    Ok(StringArray {
-        offsets: offsets.into(),
-        data: data.into(),
-        null_mask: piece_mask.or(out_mask),
-    })
+    Ok(StringArray::from_parts(offsets, data, piece_mask.or(out_mask)))
 }
 
 /// Applies element-wise binary arithmetic op between `CategoricalArray<u32>`s
@@ -1323,7 +1307,7 @@ mod tests {
         for (i, exp) in expect.iter().enumerate() {
             assert_eq!(unsafe { arr.get_str_unchecked(i) }, *exp);
         }
-        match (valid, &arr.null_mask) {
+        match (valid, arr.null_mask()) {
             (None, None) => {}
             (Some(expected), Some(mask)) => {
                 for (i, bit) in expected.iter().enumerate() {
@@ -1585,7 +1569,7 @@ mod tests {
             let len = 3 - offset;
             let out = apply_str_dict32((lhs, offset, len), (rhs, offset, len), op).unwrap();
             assert_eq!(out.iter_str_opt().collect::<Vec<_>>(), expected);
-            assert_eq!(out.null_mask.unwrap().len(), expected.len());
+            assert_eq!(out.null_mask().unwrap().len(), expected.len());
         }
     }
 

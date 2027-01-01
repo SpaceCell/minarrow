@@ -323,7 +323,7 @@ impl Array {
                     };
                     out.push(v);
                 }
-                let null_mask = arr.null_mask.clone();
+                let null_mask = arr.null_mask().cloned();
                 NumericArray::Int32(Arc::new(IntegerArray::<i32>::from_vec64(out, null_mask)))
             }
 
@@ -331,12 +331,12 @@ impl Array {
             Array::TemporalArray(arr) => match arr {
                 TemporalArray::Datetime32(dt) => {
                     let data = Vec64::from_slice(&dt.data);
-                    let null_mask = dt.null_mask.clone();
+                    let null_mask = dt.null_mask().cloned();
                     NumericArray::Int32(Arc::new(IntegerArray::<i32>::from_vec64(data, null_mask)))
                 }
                 TemporalArray::Datetime64(dt) => {
                     let data = Vec64::from_slice(&dt.data);
-                    let null_mask = dt.null_mask.clone();
+                    let null_mask = dt.null_mask().cloned();
                     NumericArray::Int64(Arc::new(IntegerArray::<i64>::from_vec64(data, null_mask)))
                 }
                 TemporalArray::Null => NumericArray::Null,
@@ -629,7 +629,7 @@ impl Array {
                 macro_rules! to_bool {
                     ($a:expr, $t:ty) => {{
                         let len = $a.len();
-                        let bm = match $a.null_mask.as_ref() {
+                        let bm = match $a.null_mask() {
                             None => Bitmask::new_set_all(len, true),
                             Some(m) => {
                                 if m.len() >= len {
@@ -756,42 +756,42 @@ impl Array {
                 NumericArray::Int32(a) => {
                     TemporalArray::Datetime64(Arc::new(DatetimeArray::<i64>::from_vec64(
                         a.data.iter().map(|v| *v as i64).collect(),
-                        a.null_mask.clone(),
+                        a.null_mask().cloned(),
                         Dt::Date64,
                     )))
                 }
                 NumericArray::Int64(a) => {
                     TemporalArray::Datetime64(Arc::new(DatetimeArray::<i64>::from_vec64(
                         a.data.iter().copied().collect(),
-                        a.null_mask.clone(),
+                        a.null_mask().cloned(),
                         Dt::Date64,
                     )))
                 }
                 NumericArray::UInt32(a) => {
                     TemporalArray::Datetime64(Arc::new(DatetimeArray::<i64>::from_vec64(
                         a.data.iter().map(|v| *v as i64).collect(),
-                        a.null_mask.clone(),
+                        a.null_mask().cloned(),
                         Dt::Date64,
                     )))
                 }
                 NumericArray::UInt64(a) => {
                     TemporalArray::Datetime64(Arc::new(DatetimeArray::<i64>::from_vec64(
                         a.data.iter().map(|v| *v as i64).collect(),
-                        a.null_mask.clone(),
+                        a.null_mask().cloned(),
                         Dt::Date64,
                     )))
                 }
                 NumericArray::Float32(a) => {
                     TemporalArray::Datetime64(Arc::new(DatetimeArray::<i64>::from_vec64(
                         a.data.iter().map(|v| *v as i64).collect(),
-                        a.null_mask.clone(),
+                        a.null_mask().cloned(),
                         Dt::Date64,
                     )))
                 }
                 NumericArray::Float64(a) => {
                     TemporalArray::Datetime64(Arc::new(DatetimeArray::<i64>::from_vec64(
                         a.data.iter().map(|v| *v as i64).collect(),
-                        a.null_mask.clone(),
+                        a.null_mask().cloned(),
                         Dt::Date64,
                     )))
                 }
@@ -1218,7 +1218,7 @@ impl Array {
                     let v = value.try_i8().ok_or_else(unsupported)?;
                     let arr = Arc::make_mut(a);
                     arr.data.as_mut_slice()[range.clone()].fill(v);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1227,7 +1227,7 @@ impl Array {
                     let v = value.try_i16().ok_or_else(unsupported)?;
                     let arr = Arc::make_mut(a);
                     arr.data.as_mut_slice()[range.clone()].fill(v);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1235,7 +1235,7 @@ impl Array {
                     let v = value.try_i32().ok_or_else(unsupported)?;
                     let arr = Arc::make_mut(a);
                     arr.data.as_mut_slice()[range.clone()].fill(v);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1243,7 +1243,7 @@ impl Array {
                     let v = value.try_i64().ok_or_else(unsupported)?;
                     let arr = Arc::make_mut(a);
                     arr.data.as_mut_slice()[range.clone()].fill(v);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1252,7 +1252,7 @@ impl Array {
                     let v = value.try_u8().ok_or_else(unsupported)?;
                     let arr = Arc::make_mut(a);
                     arr.data.as_mut_slice()[range.clone()].fill(v);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1261,7 +1261,7 @@ impl Array {
                     let v = value.try_u16().ok_or_else(unsupported)?;
                     let arr = Arc::make_mut(a);
                     arr.data.as_mut_slice()[range.clone()].fill(v);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1269,7 +1269,7 @@ impl Array {
                     let v = value.try_u32().ok_or_else(unsupported)?;
                     let arr = Arc::make_mut(a);
                     arr.data.as_mut_slice()[range.clone()].fill(v);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1277,7 +1277,7 @@ impl Array {
                     let v = value.try_u64().ok_or_else(unsupported)?;
                     let arr = Arc::make_mut(a);
                     arr.data.as_mut_slice()[range.clone()].fill(v);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1285,7 +1285,7 @@ impl Array {
                     let v = value.try_f32().ok_or_else(unsupported)?;
                     let arr = Arc::make_mut(a);
                     arr.data.as_mut_slice()[range.clone()].fill(v);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1293,7 +1293,7 @@ impl Array {
                     let v = value.try_f64().ok_or_else(unsupported)?;
                     let arr = Arc::make_mut(a);
                     arr.data.as_mut_slice()[range.clone()].fill(v);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1302,7 +1302,7 @@ impl Array {
                     let v = value.try_i32().ok_or_else(unsupported)?;
                     let arr = Arc::make_mut(a);
                     arr.data.as_mut_slice()[range.clone()].fill(v);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1311,7 +1311,7 @@ impl Array {
                     let v = value.try_i64().ok_or_else(unsupported)?;
                     let arr = Arc::make_mut(a);
                     arr.data.as_mut_slice()[range.clone()].fill(v);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1320,7 +1320,7 @@ impl Array {
                     let v = value.try_i64().ok_or_else(unsupported)? as i128;
                     let arr = Arc::make_mut(a);
                     arr.data.as_mut_slice()[range.clone()].fill(v);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1330,7 +1330,7 @@ impl Array {
                 let v = value.try_bool().ok_or_else(unsupported)?;
                 let arr = Arc::make_mut(a);
                 arr.data.set_range(range.start, range.end, v);
-                if let Some(mask) = &mut arr.null_mask {
+                if let Some(mask) = arr.null_mask_mut() {
                     mask.set_range(range.start, range.end, true);
                 }
             }
@@ -1403,7 +1403,7 @@ impl Array {
                     let v = value.try_i32().ok_or_else(unsupported)?;
                     let arr = Arc::make_mut(a);
                     arr.data.as_mut_slice()[range.clone()].fill(v);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1411,7 +1411,7 @@ impl Array {
                     let v = value.try_i64().ok_or_else(unsupported)?;
                     let arr = Arc::make_mut(a);
                     arr.data.as_mut_slice()[range.clone()].fill(v);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1526,10 +1526,13 @@ impl Array {
         // Writes the null bit of each scattered element. A source without a
         // mask marks every written position valid.
         macro_rules! scatter_mask {
-            ($dst_mask:expr, $src_mask:expr) => {{
+            ($dst:expr, $src_mask:expr) => {{
                 match $src_mask {
                     Some(sm) => {
-                        let mask = $dst_mask.get_or_insert_with(|| Bitmask::new_set_all(dst_len, true));
+                        if $dst.null_mask().is_none() {
+                            $dst.set_null_mask(Some(Bitmask::new_set_all(dst_len, true)));
+                        }
+                        let Some(mask) = $dst.null_mask_mut() else { return Ok(()) };
                         mask.ensure_capacity(dst_len);
                         for (&d, &s) in dst_idx.iter().zip(src_idx) {
                             // Safety: 
@@ -1541,7 +1544,7 @@ impl Array {
                         }
                     }
                     None => {
-                        if let Some(mask) = $dst_mask.as_mut() {
+                        if let Some(mask) = $dst.null_mask_mut() {
                             mask.ensure_capacity(dst_len);
                             for &d in dst_idx {
                                 // Safety: 
@@ -1565,7 +1568,7 @@ impl Array {
                 for (&d, &s) in dst_idx.iter().zip(src_idx) {
                     data[d] = src_data[s];
                 }
-                scatter_mask!(dst.null_mask, $src.null_mask.as_ref());
+                scatter_mask!(dst, $src.null_mask());
             }};
         }
 
@@ -1641,7 +1644,7 @@ impl Array {
                         }
                     }
                 }
-                scatter_mask!(dst.null_mask, $src.null_mask.as_ref());
+                scatter_mask!(dst, $src.null_mask());
             }};
         }
 
@@ -1708,7 +1711,7 @@ impl Array {
                     // - `ensure_capacity` sizes the value bits to the array.
                     unsafe { dst.data.set_unchecked(di, s.data.get_unchecked(offset + si)) };
                 }
-                scatter_mask!(dst.null_mask, s.null_mask.as_ref());
+                scatter_mask!(dst, s.null_mask());
             }
             #[cfg(feature = "datetime")]
             (Array::TemporalArray(dst), Array::TemporalArray(src_temp)) => match (dst, src_temp) {
@@ -2660,32 +2663,32 @@ impl Array {
         match self {
             Array::NumericArray(inner) => match inner {
                 #[cfg(feature = "extended_numeric_types")]
-                NumericArray::Int8(arr) => arr.null_mask.as_ref(),
+                NumericArray::Int8(arr) => arr.null_mask(),
                 #[cfg(feature = "extended_numeric_types")]
-                NumericArray::Int16(arr) => arr.null_mask.as_ref(),
-                NumericArray::Int32(arr) => arr.null_mask.as_ref(),
-                NumericArray::Int64(arr) => arr.null_mask.as_ref(),
+                NumericArray::Int16(arr) => arr.null_mask(),
+                NumericArray::Int32(arr) => arr.null_mask(),
+                NumericArray::Int64(arr) => arr.null_mask(),
                 #[cfg(feature = "extended_numeric_types")]
-                NumericArray::UInt8(arr) => arr.null_mask.as_ref(),
+                NumericArray::UInt8(arr) => arr.null_mask(),
                 #[cfg(feature = "extended_numeric_types")]
-                NumericArray::UInt16(arr) => arr.null_mask.as_ref(),
-                NumericArray::UInt32(arr) => arr.null_mask.as_ref(),
-                NumericArray::UInt64(arr) => arr.null_mask.as_ref(),
-                NumericArray::Float32(arr) => arr.null_mask.as_ref(),
-                NumericArray::Float64(arr) => arr.null_mask.as_ref(),
+                NumericArray::UInt16(arr) => arr.null_mask(),
+                NumericArray::UInt32(arr) => arr.null_mask(),
+                NumericArray::UInt64(arr) => arr.null_mask(),
+                NumericArray::Float32(arr) => arr.null_mask(),
+                NumericArray::Float64(arr) => arr.null_mask(),
                 #[cfg(feature = "decimal")]
-                NumericArray::Decimal32(arr) => arr.null_mask.as_ref(),
+                NumericArray::Decimal32(arr) => arr.null_mask(),
                 #[cfg(feature = "decimal")]
-                NumericArray::Decimal64(arr) => arr.null_mask.as_ref(),
+                NumericArray::Decimal64(arr) => arr.null_mask(),
                 #[cfg(feature = "decimal")]
-                NumericArray::Decimal128(arr) => arr.null_mask.as_ref(),
+                NumericArray::Decimal128(arr) => arr.null_mask(),
                 NumericArray::Null => None,
             },
-            Array::BooleanArray(arr) => arr.null_mask.as_ref(),
+            Array::BooleanArray(arr) => arr.null_mask(),
             Array::TextArray(inner) => match inner {
-                TextArray::String32(arr) => arr.null_mask.as_ref(),
+                TextArray::String32(arr) => arr.null_mask(),
                 #[cfg(feature = "large_string")]
-                TextArray::String64(arr) => arr.null_mask.as_ref(),
+                TextArray::String64(arr) => arr.null_mask(),
                 #[cfg(feature = "default_categorical_8")]
                 TextArray::Categorical8(arr) => arr.null_mask.as_ref(),
                 #[cfg(feature = "extended_categorical")]
@@ -2697,8 +2700,8 @@ impl Array {
             },
             #[cfg(feature = "datetime")]
             Array::TemporalArray(inner) => match inner {
-                TemporalArray::Datetime32(arr) => arr.null_mask.as_ref(),
-                TemporalArray::Datetime64(arr) => arr.null_mask.as_ref(),
+                TemporalArray::Datetime32(arr) => arr.null_mask(),
+                TemporalArray::Datetime64(arr) => arr.null_mask(),
                 TemporalArray::Null => None,
             },
             Array::Null => None,
@@ -2950,14 +2953,14 @@ impl Array {
             ArrowType::String => {
                 let strs: Vec<&str> = vec![""; n_rows];
                 let mut arr = StringArray::<u32>::from_slice(&strs);
-                arr.null_mask = Some(mask);
+                arr.set_null_mask(Some(mask));
                 Array::from_string32(arr)
             }
             #[cfg(feature = "large_string")]
             ArrowType::LargeString => {
                 let strs: Vec<&str> = vec![""; n_rows];
                 let mut arr = StringArray::<u64>::from_slice(&strs);
-                arr.null_mask = Some(mask);
+                arr.set_null_mask(Some(mask));
                 Array::TextArray(TextArray::String64(Arc::new(arr)))
             }
             ArrowType::Dictionary(cat_idx) => {
@@ -3007,7 +3010,7 @@ impl Array {
             ArrowType::Utf8View => {
                 let strs: Vec<&str> = vec![""; n_rows];
                 let mut arr = StringArray::<u32>::from_slice(&strs);
-                arr.null_mask = Some(mask);
+                arr.set_null_mask(Some(mask));
                 Array::from_string32(arr)
             }
             #[cfg(feature = "decimal")]
@@ -3400,7 +3403,7 @@ impl Array {
                 let mut arr = StringArray::<u32>::from_slice(&refs);
                 let has_nulls = mask.count_zeros() > 0;
                 if has_nulls {
-                    arr.null_mask = Some(mask);
+                    arr.set_null_mask(Some(mask));
                 }
                 Array::from_string32(arr)
             }
@@ -3424,7 +3427,7 @@ impl Array {
                 let mut arr = StringArray::<u64>::from_slice(&refs);
                 let has_nulls = mask.count_zeros() > 0;
                 if has_nulls {
-                    arr.null_mask = Some(mask);
+                    arr.set_null_mask(Some(mask));
                 }
                 Array::TextArray(TextArray::String64(Arc::new(arr)))
             }
@@ -4128,42 +4131,42 @@ impl Array {
         match self {
             Array::NumericArray(inner) => match inner {
                 #[cfg(feature = "extended_numeric_types")]
-                NumericArray::Int8(a) => a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity())),
+                NumericArray::Int8(a) => a.null_mask().map(|m| (m.as_ptr(), m.capacity())),
                 #[cfg(feature = "extended_numeric_types")]
-                NumericArray::Int16(a) => a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity())),
-                NumericArray::Int32(a) => a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity())),
-                NumericArray::Int64(a) => a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity())),
+                NumericArray::Int16(a) => a.null_mask().map(|m| (m.as_ptr(), m.capacity())),
+                NumericArray::Int32(a) => a.null_mask().map(|m| (m.as_ptr(), m.capacity())),
+                NumericArray::Int64(a) => a.null_mask().map(|m| (m.as_ptr(), m.capacity())),
                 #[cfg(feature = "extended_numeric_types")]
-                NumericArray::UInt8(a) => a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity())),
+                NumericArray::UInt8(a) => a.null_mask().map(|m| (m.as_ptr(), m.capacity())),
                 #[cfg(feature = "extended_numeric_types")]
-                NumericArray::UInt16(a) => a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity())),
-                NumericArray::UInt32(a) => a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity())),
-                NumericArray::UInt64(a) => a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity())),
+                NumericArray::UInt16(a) => a.null_mask().map(|m| (m.as_ptr(), m.capacity())),
+                NumericArray::UInt32(a) => a.null_mask().map(|m| (m.as_ptr(), m.capacity())),
+                NumericArray::UInt64(a) => a.null_mask().map(|m| (m.as_ptr(), m.capacity())),
                 NumericArray::Float32(a) => {
-                    a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity()))
+                    a.null_mask().map(|m| (m.as_ptr(), m.capacity()))
                 }
                 NumericArray::Float64(a) => {
-                    a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity()))
+                    a.null_mask().map(|m| (m.as_ptr(), m.capacity()))
                 }
                 #[cfg(feature = "decimal")]
                 NumericArray::Decimal32(a) => {
-                    a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity()))
+                    a.null_mask().map(|m| (m.as_ptr(), m.capacity()))
                 }
                 #[cfg(feature = "decimal")]
                 NumericArray::Decimal64(a) => {
-                    a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity()))
+                    a.null_mask().map(|m| (m.as_ptr(), m.capacity()))
                 }
                 #[cfg(feature = "decimal")]
                 NumericArray::Decimal128(a) => {
-                    a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity()))
+                    a.null_mask().map(|m| (m.as_ptr(), m.capacity()))
                 }
                 NumericArray::Null => None,
             },
-            Array::BooleanArray(a) => a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity())),
+            Array::BooleanArray(a) => a.null_mask().map(|m| (m.as_ptr(), m.capacity())),
             Array::TextArray(inner) => match inner {
-                TextArray::String32(a) => a.null_mask.as_ref().map(|m| (m.as_ptr(), m.len())),
+                TextArray::String32(a) => a.null_mask().map(|m| (m.as_ptr(), m.len())),
                 #[cfg(feature = "large_string")]
-                TextArray::String64(a) => a.null_mask.as_ref().map(|m| (m.as_ptr(), m.len())),
+                TextArray::String64(a) => a.null_mask().map(|m| (m.as_ptr(), m.len())),
                 #[cfg(feature = "default_categorical_8")]
                 TextArray::Categorical8(a) => {
                     a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity()))
@@ -4184,10 +4187,10 @@ impl Array {
             #[cfg(feature = "datetime")]
             Array::TemporalArray(inner) => match inner {
                 TemporalArray::Datetime32(a) => {
-                    a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity()))
+                    a.null_mask().map(|m| (m.as_ptr(), m.capacity()))
                 }
                 TemporalArray::Datetime64(a) => {
-                    a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity()))
+                    a.null_mask().map(|m| (m.as_ptr(), m.capacity()))
                 }
                 TemporalArray::Null => None,
             },
@@ -6191,7 +6194,7 @@ mod tests {
         arr.set_range(1..4, crate::Scalar::Int64(9)).unwrap();
         if let Array::NumericArray(NumericArray::Int64(a)) = &arr {
             assert_eq!(a.data.as_slice(), &[1, 9, 9, 9, 5]);
-            assert!(a.null_mask.is_none(), "a value write must not create a mask");
+            assert!(a.null_mask().is_none(), "a value write must not create a mask");
         } else {
             panic!("wrong variant");
         }
@@ -6237,14 +6240,14 @@ mod tests {
         source.resize(1, 0b0000_0001u8);
         let shared = SharedBuffer::from_vec64(source);
         let mut inner = IntegerArray::<i64>::from_slice(&[1, 2, 3, 4]);
-        inner.null_mask = Some(Bitmask::new(Buffer::from_shared(shared.clone()), 4));
+        inner.set_null_mask(Some(Bitmask::new(Buffer::from_shared(shared.clone()), 4)));
         let mut arr = Array::from_int64(inner);
 
         arr.set_range(1..3, crate::Scalar::Int64(9)).unwrap();
 
         if let Array::NumericArray(NumericArray::Int64(a)) = &arr {
             assert_eq!(a.data.as_slice(), &[1, 9, 9, 4]);
-            let mask = a.null_mask.as_ref().expect("the mask survives the write");
+            let mask = a.null_mask().expect("the mask survives the write");
             assert!(mask.get(0));
             assert!(mask.get(1), "the written entries become valid");
             assert!(mask.get(2), "the written entries become valid");
@@ -6270,7 +6273,7 @@ mod tests {
             assert_eq!(a.get(1), Some("zz"));
             assert_eq!(a.get(2), Some("zz"));
             assert_eq!(a.get(3), Some("d"));
-            assert!(a.null_mask.is_none(), "a value write must not create a mask");
+            assert!(a.null_mask().is_none(), "a value write must not create a mask");
         } else {
             panic!("wrong variant");
         }
@@ -6490,7 +6493,7 @@ mod tests {
             NumericArray::Int32(ref a) => {
                 // "123" parses, "xyz" and "" are invalid, thus 0 and marked null.
                 assert_eq!(&a.data[..], &[123, 0, 0]);
-                let mask = a.null_mask.as_ref().expect("Should have a null mask");
+                let mask = a.null_mask().expect("Should have a null mask");
                 assert_eq!(mask.get(0), true);
                 assert_eq!(mask.get(1), false);
                 assert_eq!(mask.get(2), false);
@@ -6523,7 +6526,7 @@ mod tests {
                 // a.data contains, for each code, expected_vals[code]
                 for (ix, &cat_idx) in cat.data.iter().enumerate() {
                     assert_eq!(a.data[ix], expected_vals[cat_idx as usize]);
-                    let mask = a.null_mask.as_ref().unwrap();
+                    let mask = a.null_mask().unwrap();
                     assert_eq!(mask.get(ix), expected_mask[cat_idx as usize]);
                 }
             }
@@ -6640,7 +6643,7 @@ mod tests {
         match out {
             TemporalArray::Datetime64(ref dt) => {
                 assert_eq!(dt.len(), 3);
-                let valid = dt.null_mask.as_ref().unwrap();
+                let valid = dt.null_mask().unwrap();
                 assert!(valid.get(0), "First date should be valid");
                 assert!(!valid.get(1), "Second date ('foo') should be invalid/null");
                 assert!(valid.get(2), "Third date should be valid");
@@ -7012,11 +7015,11 @@ mod macro_tests {
     use crate::{Array, Bitmask, MaskedArray, NumericArray, TextArray, Vec64, vec64};
 
     // helper for checking null masks
-    fn assert_mask(mask: &Option<Bitmask>, expected: &[bool]) {
+    fn assert_mask(mask: Option<&Bitmask>, expected: &[bool]) {
         if expected.iter().all(|&b| b) {
             assert!(mask.is_none(), "Expected no null mask");
         } else {
-            let m = mask.as_ref().expect("Expected Some(null_mask)");
+            let m = mask.expect("Expected Some(null_mask)");
             for (i, &val) in expected.iter().enumerate() {
                 assert_eq!(m.get(i), val, "Mask mismatch at position {}", i);
             }
@@ -7031,7 +7034,7 @@ mod macro_tests {
         let arr = arr_i32!(v);
         if let Array::NumericArray(NumericArray::Int32(a)) = arr {
             assert_eq!(a.data.as_slice(), &[1, 2, 3]);
-            assert_mask(&a.null_mask, &[true, true, true]);
+            assert_mask(a.null_mask(), &[true, true, true]);
         } else {
             panic!("arr_i32!(Vec64) wrong variant");
         }
@@ -7043,7 +7046,7 @@ mod macro_tests {
         let arr = arr_i32_opt!(v);
         if let Array::NumericArray(NumericArray::Int32(a)) = arr {
             assert_eq!(a.data.as_slice(), &[1, 0, 3]);
-            assert_mask(&a.null_mask, &[true, false, true]);
+            assert_mask(a.null_mask(), &[true, false, true]);
         } else {
             panic!("arr_i32_opt!(Vec64<Option>) wrong variant");
         }
@@ -7055,7 +7058,7 @@ mod macro_tests {
         let arr = arr_f64!(v);
         if let Array::NumericArray(NumericArray::Float64(a)) = arr {
             assert_eq!(a.data.as_slice(), &[1.1, 2.2, 3.3]);
-            assert_mask(&a.null_mask, &[true, true, true]);
+            assert_mask(a.null_mask(), &[true, true, true]);
         } else {
             panic!("arr_f64!(Vec64) wrong variant");
         }
@@ -7067,7 +7070,7 @@ mod macro_tests {
         let arr = arr_f64_opt!(v);
         if let Array::NumericArray(NumericArray::Float64(a)) = arr {
             assert_eq!(a.data.as_slice(), &[1.5, 0.0, -2.5]);
-            assert_mask(&a.null_mask, &[true, false, true]);
+            assert_mask(a.null_mask(), &[true, false, true]);
         } else {
             panic!("arr_f64_opt!(Vec64<Option>) wrong variant");
         }
@@ -7083,7 +7086,7 @@ mod macro_tests {
             assert_eq!(a.get(0), Some(true));
             assert_eq!(a.get(1), Some(false));
             assert_eq!(a.get(2), Some(true));
-            assert_mask(&a.null_mask, &[true, true, true]);
+            assert_mask(a.null_mask(), &[true, true, true]);
         } else {
             panic!("arr_bool!(Vec64) wrong variant");
         }
@@ -7097,7 +7100,7 @@ mod macro_tests {
             assert_eq!(a.get(0), Some(true));
             assert_eq!(a.get(1), None);
             assert_eq!(a.get(2), Some(false));
-            assert_mask(&a.null_mask, &[true, false, true]);
+            assert_mask(a.null_mask(), &[true, false, true]);
         } else {
             panic!("arr_bool_opt!(Vec64<Option>) wrong variant");
         }
@@ -7113,7 +7116,7 @@ mod macro_tests {
             assert_eq!(a.get_str(0), Some("a"));
             assert_eq!(a.get_str(1), Some("b"));
             assert_eq!(a.get_str(2), Some("c"));
-            assert_mask(&a.null_mask, &[true, true, true]);
+            assert_mask(a.null_mask(), &[true, true, true]);
         } else {
             panic!("arr_str32!(Vec64) wrong variant");
         }
@@ -7127,7 +7130,7 @@ mod macro_tests {
             assert_eq!(a.get_str(0), Some("x"));
             assert_eq!(a.get_str(1), None);
             assert_eq!(a.get_str(2), Some("y"));
-            assert_mask(&a.null_mask, &[true, false, true]);
+            assert_mask(a.null_mask(), &[true, false, true]);
         } else {
             panic!("arr_str32_opt!(Vec64<Option>) wrong variant");
         }
@@ -7143,7 +7146,7 @@ mod macro_tests {
             assert_eq!(a.get_str(0), Some("red"));
             assert_eq!(a.get_str(1), Some("green"));
             assert_eq!(a.get_str(2), Some("red"));
-            assert_mask(&a.null_mask, &[true, true, true]);
+            assert_mask(a.null_mask(), &[true, true, true]);
         } else {
             panic!("arr_cat32!(Vec64) wrong variant");
         }
@@ -7157,7 +7160,7 @@ mod macro_tests {
             assert_eq!(a.get_str(0), Some("red"));
             assert_eq!(a.get_str(1), None);
             assert_eq!(a.get_str(2), Some("blue"));
-            assert_mask(&a.null_mask, &[true, false, true]);
+            assert_mask(a.null_mask(), &[true, false, true]);
         } else {
             panic!("arr_cat32_opt!(Vec64<Option>) wrong variant");
         }
@@ -7179,7 +7182,7 @@ mod macro_tests {
         let arr = arr_i8_opt!(Some(1i8), None::<i8>, Some(3));
         if let Array::NumericArray(NumericArray::Int8(a)) = arr {
             assert_eq!(a.data.as_slice(), &[1, 0, 3]);
-            assert_mask(&a.null_mask, &[true, false, true]);
+            assert_mask(a.null_mask(), &[true, false, true]);
         } else {
             panic!("Wrong variant");
         }
@@ -7221,7 +7224,7 @@ mod macro_tests {
 
         let arr = arr_i32_opt!(vec64![Some(1i32), None::<i32>, Some(3)]);
         if let Array::NumericArray(NumericArray::Int32(a)) = arr {
-            assert_mask(&a.null_mask, &[true, false, true]);
+            assert_mask(a.null_mask(), &[true, false, true]);
         } else {
             panic!("Wrong variant");
         }
@@ -7263,7 +7266,7 @@ mod macro_tests {
 
         let arr = arr_f32_opt!(vec64![Some(1.5f32), None::<f32>, Some(-2.5)]);
         if let Array::NumericArray(NumericArray::Float32(a)) = arr {
-            assert_mask(&a.null_mask, &[true, false, true]);
+            assert_mask(a.null_mask(), &[true, false, true]);
         } else {
             panic!("Wrong variant");
         }
@@ -7290,7 +7293,7 @@ mod macro_tests {
 
         let arr = arr_bool_opt!(vec64![Some(true), None::<bool>, Some(false)]);
         if let Array::BooleanArray(a) = arr {
-            assert_mask(&a.null_mask, &[true, false, true]);
+            assert_mask(a.null_mask(), &[true, false, true]);
         } else {
             panic!("Wrong variant");
         }
@@ -7312,7 +7315,7 @@ mod macro_tests {
             assert_eq!(a.get_str(0), Some("x"));
             assert_eq!(a.get_str(1), None);
             assert_eq!(a.get_str(2), Some("y"));
-            assert_mask(&a.null_mask, &[true, false, true]);
+            assert_mask(a.null_mask(), &[true, false, true]);
         } else {
             panic!("Wrong variant");
         }
@@ -7345,7 +7348,7 @@ mod macro_tests {
                 assert_eq!(a.get_str(0), Some("red"));
                 assert_eq!(a.get_str(1), None);
                 assert_eq!(a.get_str(2), Some("blue"));
-                assert_mask(&a.null_mask, &[true, false, true]);
+                assert_mask(a.null_mask(), &[true, false, true]);
             } else {
                 panic!("Wrong variant");
             }
@@ -7398,7 +7401,7 @@ mod macro_tests {
         let arr = arr_i32_opt!(vec64![None::<i32>, None::<i32>, None::<i32>]);
         if let Array::NumericArray(NumericArray::Int32(a)) = arr {
             assert_eq!(a.null_count(), 3);
-            assert_mask(&a.null_mask, &[false, false, false]);
+            assert_mask(a.null_mask(), &[false, false, false]);
         } else {
             panic!("Wrong variant");
         }
@@ -7417,7 +7420,7 @@ mod macro_tests {
         let arr = arr_i32![1, 2, 3, 4];
         if let Array::NumericArray(NumericArray::Int32(a)) = arr {
             assert_eq!(a.data.as_slice(), &[1, 2, 3, 4]);
-            assert!(a.null_mask.is_none());
+            assert!(a.null_mask().is_none());
         } else {
             panic!("Wrong variant");
         }
@@ -7425,7 +7428,7 @@ mod macro_tests {
         let arr = arr_f64![0.5, 1.5, 2.5];
         if let Array::NumericArray(NumericArray::Float64(a)) = arr {
             assert_eq!(a.data.as_slice(), &[0.5, 1.5, 2.5]);
-            assert!(a.null_mask.is_none());
+            assert!(a.null_mask().is_none());
         } else {
             panic!("Wrong variant");
         }
@@ -7436,7 +7439,7 @@ mod macro_tests {
             assert_eq!(a.get(0), Some(true));
             assert_eq!(a.get(1), Some(false));
             assert_eq!(a.get(2), Some(true));
-            assert!(a.null_mask.is_none());
+            assert!(a.null_mask().is_none());
         } else {
             panic!("Wrong variant");
         }
@@ -7447,7 +7450,7 @@ mod macro_tests {
             assert_eq!(a.get_str(0), Some("a"));
             assert_eq!(a.get_str(1), Some("b"));
             assert_eq!(a.get_str(2), Some("c"));
-            assert!(a.null_mask.is_none());
+            assert!(a.null_mask().is_none());
         } else {
             panic!("Wrong variant");
         }
@@ -7473,7 +7476,7 @@ mod macro_tests {
         let arr = arr_i32_opt![Some(1), None::<i32>, Some(3)];
         if let Array::NumericArray(NumericArray::Int32(a)) = arr {
             assert_eq!(a.data.as_slice(), &[1, 0, 3]);
-            assert!(a.null_mask.is_some());
+            assert!(a.null_mask().is_some());
             assert_eq!(a.get(0), Some(1));
             assert_eq!(a.get(1), None);
             assert_eq!(a.get(2), Some(3));
@@ -7486,7 +7489,7 @@ mod macro_tests {
             assert_eq!(a.get_str(0), Some("hello"));
             assert_eq!(a.get_str(1), None);
             assert_eq!(a.get_str(2), Some("world"));
-            assert!(a.null_mask.is_some());
+            assert!(a.null_mask().is_some());
         } else {
             panic!("Wrong variant");
         }
@@ -7496,7 +7499,7 @@ mod macro_tests {
             assert_eq!(a.get(0), Some(true));
             assert_eq!(a.get(1), None);
             assert_eq!(a.get(2), Some(false));
-            assert!(a.null_mask.is_some());
+            assert!(a.null_mask().is_some());
         } else {
             panic!("Wrong variant");
         }
@@ -7520,7 +7523,7 @@ mod macro_tests {
         let arr = arr_i32![vec64![42]];
         if let Array::NumericArray(NumericArray::Int32(a)) = arr {
             assert_eq!(a.data.as_slice(), &[42]);
-            assert!(a.null_mask.is_none());
+            assert!(a.null_mask().is_none());
         } else {
             panic!("Wrong variant");
         }
@@ -7528,7 +7531,7 @@ mod macro_tests {
         let arr = arr_str32![vec64!["hello"]];
         if let Array::TextArray(TextArray::String32(a)) = arr {
             assert_eq!(a.get_str(0), Some("hello"));
-            assert!(a.null_mask.is_none());
+            assert!(a.null_mask().is_none());
         } else {
             panic!("Wrong variant");
         }
@@ -7738,7 +7741,7 @@ mod arr_macro_extensions_tests {
     fn expect_int32_mask(arr: Array) -> (Vec<i32>, Option<Bitmask>) {
         match arr {
             Array::NumericArray(NumericArray::Int32(a)) => {
-                (a.data.as_slice().to_vec(), a.null_mask.clone())
+                (a.data.as_slice().to_vec(), a.null_mask().cloned())
             }
             _ => panic!("expected Int32 Array"),
         }
@@ -7747,7 +7750,7 @@ mod arr_macro_extensions_tests {
     fn expect_f64_mask(arr: Array) -> (Vec<f64>, Option<Bitmask>) {
         match arr {
             Array::NumericArray(NumericArray::Float64(a)) => {
-                (a.data.as_slice().to_vec(), a.null_mask.clone())
+                (a.data.as_slice().to_vec(), a.null_mask().cloned())
             }
             _ => panic!("expected Float64 Array"),
         }
@@ -7757,7 +7760,7 @@ mod arr_macro_extensions_tests {
         match arr {
             Array::BooleanArray(a) => {
                 let data = (0..a.data.len()).map(|i| a.data.get(i)).collect();
-                (data, a.null_mask.clone())
+                (data, a.null_mask().cloned())
             }
             _ => panic!("expected Boolean Array"),
         }
@@ -7858,7 +7861,7 @@ mod arr_macro_extensions_tests {
             Array::TextArray(TextArray::String32(a)) => {
                 assert_eq!(a.get_str(0), Some("alpha"));
                 assert_eq!(a.get_str(2), Some("gamma"));
-                let mask = a.null_mask.as_ref().expect("expected mask");
+                let mask = a.null_mask().expect("expected mask");
                 assert_eq!(mask.get(1), false);
             }
             _ => panic!("expected String32 Array"),
@@ -8124,8 +8127,8 @@ mod arr_macro_extensions_tests {
             Array::TemporalArray(TemporalArray::Datetime32(a)) => {
                 assert_eq!(&a.dtype, dtype);
                 assert_eq!(a.data.as_slice(), values);
-                assert_eq!(a.null_mask.is_some(), valid.is_some());
-                if let (Some(mask), Some(valid)) = (&a.null_mask, valid) {
+                assert_eq!(a.null_mask().is_some(), valid.is_some());
+                if let (Some(mask), Some(valid)) = (a.null_mask(), valid) {
                     assert_eq!(mask.len(), valid.len());
                     let bits: Vec<bool> = (0..mask.len()).map(|i| mask.get(i)).collect();
                     assert_eq!(bits, valid);
@@ -8205,8 +8208,8 @@ mod arr_macro_extensions_tests {
             Array::TemporalArray(TemporalArray::Datetime64(a)) => {
                 assert_eq!(&a.dtype, dtype);
                 assert_eq!(a.data.as_slice(), values);
-                assert_eq!(a.null_mask.is_some(), valid.is_some());
-                if let (Some(mask), Some(valid)) = (&a.null_mask, valid) {
+                assert_eq!(a.null_mask().is_some(), valid.is_some());
+                if let (Some(mask), Some(valid)) = (a.null_mask(), valid) {
                     assert_eq!(mask.len(), valid.len());
                     let bits: Vec<bool> = (0..mask.len()).map(|i| mask.get(i)).collect();
                     assert_eq!(bits, valid);
@@ -8563,36 +8566,30 @@ mod bool_word_level_tests {
         for mask in masks(rng, len) {
             for zero_pct in [0, 50, 100] {
                 let v = ints(rng, len, zero_pct);
-                out.push(Array::NumericArray(NumericArray::Int64(Arc::new(IntegerArray {
-                    data: Vec64::from_slice(&v).into(),
-                    null_mask: mask.clone(),
-                }))));
+                out.push(Array::NumericArray(NumericArray::Int64(Arc::new(
+                    IntegerArray::from_vec64(Vec64::from_slice(&v), mask.clone()),
+                ))));
                 let v32: Vec<i32> = v.iter().map(|x| *x as i32).collect();
-                out.push(Array::NumericArray(NumericArray::Int32(Arc::new(IntegerArray {
-                    data: Vec64::from_slice(&v32).into(),
-                    null_mask: mask.clone(),
-                }))));
+                out.push(Array::NumericArray(NumericArray::Int32(Arc::new(
+                    IntegerArray::from_vec64(Vec64::from_slice(&v32), mask.clone()),
+                ))));
                 let vu32: Vec<u32> = v.iter().map(|x| *x as u32).collect();
-                out.push(Array::NumericArray(NumericArray::UInt32(Arc::new(IntegerArray {
-                    data: Vec64::from_slice(&vu32).into(),
-                    null_mask: mask.clone(),
-                }))));
+                out.push(Array::NumericArray(NumericArray::UInt32(Arc::new(
+                    IntegerArray::from_vec64(Vec64::from_slice(&vu32), mask.clone()),
+                ))));
                 let vu64: Vec<u64> = v.iter().map(|x| *x as u64).collect();
-                out.push(Array::NumericArray(NumericArray::UInt64(Arc::new(IntegerArray {
-                    data: Vec64::from_slice(&vu64).into(),
-                    null_mask: mask.clone(),
-                }))));
+                out.push(Array::NumericArray(NumericArray::UInt64(Arc::new(
+                    IntegerArray::from_vec64(Vec64::from_slice(&vu64), mask.clone()),
+                ))));
             }
             let f = floats(rng, len);
-            out.push(Array::NumericArray(NumericArray::Float64(Arc::new(FloatArray {
-                data: Vec64::from_slice(&f).into(),
-                null_mask: mask.clone(),
-            }))));
+            out.push(Array::NumericArray(NumericArray::Float64(Arc::new(
+                FloatArray::from_vec64(Vec64::from_slice(&f), mask.clone()),
+            ))));
             let f32s: Vec<f32> = f.iter().map(|x| *x as f32).collect();
-            out.push(Array::NumericArray(NumericArray::Float32(Arc::new(FloatArray {
-                data: Vec64::from_slice(&f32s).into(),
-                null_mask: mask.clone(),
-            }))));
+            out.push(Array::NumericArray(NumericArray::Float32(Arc::new(
+                FloatArray::from_vec64(Vec64::from_slice(&f32s), mask.clone()),
+            ))));
         }
         out
     }
@@ -8601,8 +8598,8 @@ mod bool_word_level_tests {
         assert_eq!(new, old, "{context}");
         assert_eq!(new.data.bits.as_slice(), old.data.bits.as_slice(), "data bytes: {context}");
         assert_eq!(
-            new.null_mask.as_ref().map(|m| m.bits.as_slice().to_vec()),
-            old.null_mask.as_ref().map(|m| m.bits.as_slice().to_vec()),
+            new.null_mask().map(|m| m.bits.as_slice().to_vec()),
+            old.null_mask().map(|m| m.bits.as_slice().to_vec()),
             "mask bytes: {context}"
         );
     }
@@ -8630,10 +8627,9 @@ mod bool_word_level_tests {
             let v = ints(&mut rng, len, 30);
             let full = random_mask(&mut rng, len, 60);
             let mask = Bitmask::new(full.bits.clone(), len - 5);
-            let array = Array::NumericArray(NumericArray::Int64(Arc::new(IntegerArray {
-                data: Vec64::from_slice(&v).into(),
-                null_mask: Some(mask),
-            })));
+            let array = Array::NumericArray(NumericArray::Int64(Arc::new(
+                IntegerArray::from_vec64(Vec64::from_slice(&v), Some(mask)),
+            )));
             assert_identical(&array.bool(), &bool_reference(&array), &format!("len={len}"));
         }
     }
@@ -8643,10 +8639,9 @@ mod bool_word_level_tests {
         let len = if cfg!(miri) { 1usize << 12 } else { 1usize << 25 };
         let mut mask = Bitmask::new_set_all(len, true);
         mask.set(7, false);
-        let array = Array::NumericArray(NumericArray::Int64(Arc::new(IntegerArray {
-            data: Vec64::from_slice(&vec![3i64; len]).into(),
-            null_mask: Some(mask),
-        })));
+        let array = Array::NumericArray(NumericArray::Int64(Arc::new(
+            IntegerArray::from_vec64(Vec64::from_slice(&vec![3i64; len]), Some(mask)),
+        )));
         let start = Instant::now();
         let out = array.bool();
         assert_eq!(out.len(), len);
