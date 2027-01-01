@@ -296,7 +296,7 @@ mod polars_roundtrip {
     pub(crate) fn run_example() {
         let minarrow_table = build_minarrow_table();
         for col in &minarrow_table.cols {
-            let field_name = &col.field.name;
+            let field_name = col.field.name();
 
             let (arrow2_array, _) = minarrow_col_to_arrow2(&col.array, &col.field);
             let s = series_from_arrow(field_name, arrow2_array);

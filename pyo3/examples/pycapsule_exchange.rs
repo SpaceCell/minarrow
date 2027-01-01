@@ -270,7 +270,7 @@ fn example_4_import_from_pyarrow_table(py: Python<'_>) -> PyResult<()> {
                     println!(
                         "    Column {} '{}': {} rows, type={:?}",
                         col_idx,
-                        field.name,
+                        field.name(),
                         array.len(),
                         field.dtype
                     );

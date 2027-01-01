@@ -95,12 +95,7 @@ fn build_table(n_cols: usize, seed: usize) -> Table {
         })
         .collect();
 
-    Table {
-        cols,
-        n_rows: ROWS_PER_TABLE,
-        name: "batch".into(),
-        ..Default::default()
-    }
+    Table::new("batch", Some(cols))
 }
 
 fn build_super_table(n_cols: usize) -> SuperTable {
@@ -134,12 +129,7 @@ fn consolidate_concat(st: SuperTable) -> Table {
         });
     }
 
-    Table {
-        cols,
-        n_rows: st.n_rows,
-        name: st.name,
-        ..Default::default()
-    }
+    Table::new(st.name, Some(cols))
 }
 
 fn bench_consolidate(c: &mut Criterion) {

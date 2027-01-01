@@ -121,11 +121,11 @@ pub enum RechunkStrategy {
 ///     vec![arr1, arr2],
 ///     Field::new("col", ArrowType::Int32, false, None)
 /// );
-/// assert_eq!(sa.field().unwrap().name, "col");
+/// assert_eq!(sa.field().unwrap().name(), "col");
 ///
 /// // From FieldArrays (extracts field from first)
 /// let sa = SuperArray::from_field_array_chunks(vec![fa1, fa2]);
-/// assert_eq!(sa.field().unwrap().name, fa1.field.name);
+/// assert_eq!(sa.field().unwrap().name(), fa1.field.name());
 /// ```
 #[derive(Clone, Debug)]
 pub struct SuperArray {
@@ -349,13 +349,13 @@ impl SuperArray {
                     message: Some(format!("Chunk {i} nullability mismatch")),
                 });
             }
-            if fa.field.name != field.name {
+            if fa.field.name() != field.name() {
                 return Err(MinarrowError::IncompatibleTypeError {
                     from: "FieldArray",
                     to: "SuperArray",
                     message: Some(format!(
                         "Chunk {i} field name mismatch (expected '{}', got '{}')",
-                        field.name, fa.field.name
+                        field.name(), fa.field.name()
                     )),
                 });
             }
@@ -690,7 +690,7 @@ impl SuperArray {
                     message: Some("Chunk nullability mismatch".to_string()),
                 });
             }
-            if chunk.field.name != field.name {
+            if chunk.field.name() != field.name() {
                 return Err(MinarrowError::IncompatibleTypeError {
                     from: "FieldArray",
                     to: "SuperArray",
@@ -1524,20 +1524,20 @@ impl SuperArray {
 
         if self.chunks.is_empty() {
             // Build an empty Series with the right dtype via an empty chunk.
-            return crate::ffi::polars::export(Arc::new(Array::Null), &field.name, schema);
+            return crate::ffi::polars::export(Arc::new(Array::Null), field.name(), schema);
         }
 
         // Build a Series per chunk, then concatenate via polars to preserve chunks.
         let mut iter = self.chunks.iter();
         let first = crate::ffi::polars::export(
             Arc::new(iter.next().unwrap().clone()),
-            &field.name,
+            field.name(),
             schema.clone(),
         )?;
         let mut acc = first;
         for chunk in iter {
             let s =
-                crate::ffi::polars::export(Arc::new(chunk.clone()), &field.name, schema.clone())?;
+                crate::ffi::polars::export(Arc::new(chunk.clone()), field.name(), schema.clone())?;
             acc.append(&s)?;
         }
         Ok(acc)
@@ -1631,7 +1631,7 @@ impl Display for SuperArray {
         let name = self
             .field
             .as_ref()
-            .map(|f| f.name.as_str())
+            .map(|f| f.name())
             .unwrap_or("<unnamed>");
         let dtype = if let Some(chunk) = self.chunks.first() {
             format!("{}", chunk.arrow_type())
@@ -1700,12 +1700,7 @@ mod tests {
 
     #[allow(dead_code)]
     fn field(name: &str, dtype: ArrowType, nullable: bool) -> Field {
-        Field {
-            name: name.to_string(),
-            dtype,
-            nullable,
-            metadata: Default::default(),
-        }
+        Field::new(name, dtype, nullable, None)
     }
 
     fn int_array(data: &[i32]) -> Array {
@@ -1943,7 +1938,7 @@ mod tests {
         let ca = SuperArray::from_field_array_chunks(vec![c1.clone(), c2.clone()]);
         assert_eq!(ca.n_chunks(), 2);
         assert_eq!(ca.len(), 4);
-        assert_eq!(ca.field().unwrap().name, "a");
+        assert_eq!(ca.field().unwrap().name(), "a");
     }
 
     #[test]
@@ -2008,7 +2003,7 @@ mod tests {
         let ca = SuperArray::from_chunks(vec![fa_i32!("z", 1, 2, 3, 4)]);
         assert_eq!(ca.arrow_type(), ArrowType::Int32);
         assert!(!ca.is_nullable());
-        assert_eq!(ca.field().unwrap().name, "z");
+        assert_eq!(ca.field().unwrap().name(), "z");
         assert_eq!(ca.chunks().len(), 1);
     }
 

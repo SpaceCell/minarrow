@@ -929,7 +929,7 @@ impl NdArray<f64> {
                             to: "Float64 NdArray column",
                             message: Some(format!(
                                 "to_table: field {} ('{}') has dtype {:?}, expected Float64",
-                                index, field.name, field.dtype
+                                index, field.name(), field.dtype
                             )),
                         });
                     }
@@ -937,7 +937,7 @@ impl NdArray<f64> {
                         return Err(MinarrowError::NullError {
                             message: Some(format!(
                                 "to_table: field {} ('{}') is nullable, but NdArray columns are non-nullable",
-                                index, field.name
+                                index, field.name()
                             )),
                         });
                     }
@@ -2043,8 +2043,8 @@ impl TryFrom<&Table> for NdArray<f64> {
         }
 
         let mut array = NdArray { data: Arc::new(Buffer::from_vec64(buf)), dims, name: None };
-        if !table.name.is_empty() {
-            array.set_name(&table.name);
+        if !table.name().is_empty() {
+            array.set_name(table.name());
         }
         Ok(array)
     }

@@ -1330,7 +1330,7 @@ impl TryFrom<Table> for XArray<f64> {
 
     fn try_from(table: Table) -> Result<Self, Self::Error> {
         let col_names: Vec<String> = table.col_names().iter().map(|s| s.to_string()).collect();
-        let table_name = table.name.clone();
+        let table_name = table.name().to_string();
         let data = NdArray::try_from(&table)?;
 
         let obs_axis = Axis::named(

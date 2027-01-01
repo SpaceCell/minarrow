@@ -67,7 +67,7 @@ impl PyChunkedArray {
     fn name(&self) -> Option<String> {
         self.0
             .field()
-            .map(|field| field.name.clone())
+            .map(|field| field.name().to_string())
             .filter(|name| !name.is_empty())
     }
 

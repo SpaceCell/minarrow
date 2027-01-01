@@ -65,10 +65,10 @@ impl Combine for Table {
             }
         }
         #[allow(unused_mut)]
-        let mut table = Table::build(elements, n_rows, self.name.clone());
+        let mut table = Table::build(elements, n_rows, self.name().to_string());
         #[cfg(feature = "table_metadata")]
         {
-            table.metadata = self.metadata.clone();
+            *table.metadata_mut() = self.metadata().clone();
         }
         Ok(table)
     }

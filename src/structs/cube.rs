@@ -145,7 +145,7 @@ impl Cube {
     pub fn from_tables(tables: Vec<Table>, name: String, index_by: Option<Vec<String>>) -> Self {
         let mut resolver = HashMap::new();
         for (i, t) in tables.iter().enumerate() {
-            resolver.insert(t.name.clone(), i);
+            resolver.insert(t.name().to_string(), i);
         }
         Self {
             tables: tables.into_iter().map(Arc::new).collect(),
@@ -233,26 +233,26 @@ impl Cube {
             let existing_fields: HashMap<String, ArrowType> = self.tables[0]
                 .cols()
                 .iter()
-                .map(|col| (col.field.name.clone(), col.field.dtype.clone()))
+                .map(|col| (col.field.name().to_string(), col.field.dtype.clone()))
                 .collect();
 
             for col in table.cols() {
                 let field = &col.field;
-                match existing_fields.get(&field.name) {
+                match existing_fields.get(field.name()) {
                     Some(existing_dtype) => assert_eq!(
                         existing_dtype, &field.dtype,
                         "Error: Schema mismatch between existing and new tables for Cube."
                     ),
                     None => panic!(
                         "New table has field '{}' with datatype '{}' not present in existing tables.",
-                        field.name, field.dtype
+                        field.name(), field.dtype
                     ),
                 }
             }
         }
 
         let idx = self.tables.len();
-        self.resolver.insert(table.name.clone(), idx);
+        self.resolver.insert(table.name().to_string(), idx);
         self.tables.push(Arc::new(table));
     }
 
@@ -301,12 +301,12 @@ impl Cube {
 
     /// Returns the names of all tables in the cube.
     pub fn table_names(&self) -> Vec<&str> {
-        self.tables.iter().map(|t| t.name.as_str()).collect()
+        self.tables.iter().map(|t| t.name()).collect()
     }
 
     /// Returns the index of a table by name.
     pub fn table_index(&self, name: &str) -> Option<usize> {
-        self.tables.iter().position(|t| t.name == name)
+        self.tables.iter().position(|t| t.name() == name)
     }
 
     /// Checks if a table with the given name exists.
@@ -318,7 +318,7 @@ impl Cube {
     pub fn remove_table_at(&mut self, idx: usize) -> bool {
         if idx < self.tables.len() {
             let removed = self.tables.remove(idx);
-            self.resolver.remove(&removed.name);
+            self.resolver.remove(removed.name());
             // Rebuild resolver indices for entries after the removed position
             for (_, pos) in self.resolver.iter_mut() {
                 if *pos > idx {
@@ -464,7 +464,7 @@ impl Cube {
     pub fn rebuild_resolver(&mut self) {
         self.resolver.clear();
         for (i, t) in self.tables.iter().enumerate() {
-            self.resolver.insert(t.name.clone(), i);
+            self.resolver.insert(t.name().to_string(), i);
         }
     }
 
@@ -619,7 +619,7 @@ impl Display for Cube {
             self.name, self.n_tables(), self.n_cols(), index
         )?;
         for (i, table) in self.tables.iter().enumerate() {
-            writeln!(f, "  ├─ Table {i}: \"{}\" [{} rows]", table.name, table.n_rows)?;
+            writeln!(f, "  ├─ Table {i}: \"{}\" [{} rows]", table.name(), table.n_rows)?;
             let indent = "    │ ";
             for line in nested_text(f, table).lines() {
                 writeln!(f, "{indent}{line}")?;
@@ -666,13 +666,13 @@ impl Concatenate for Cube {
         let self_schema: HashMap<String, ArrowType> = self.tables[0]
             .cols()
             .iter()
-            .map(|col| (col.field.name.clone(), col.field.dtype.clone()))
+            .map(|col| (col.field.name().to_string(), col.field.dtype.clone()))
             .collect();
 
         let other_schema: HashMap<String, ArrowType> = other.tables[0]
             .cols()
             .iter()
-            .map(|col| (col.field.name.clone(), col.field.dtype.clone()))
+            .map(|col| (col.field.name().to_string(), col.field.dtype.clone()))
             .collect();
 
         // Check column count
@@ -720,7 +720,7 @@ impl Concatenate for Cube {
         result_tables.extend(other.tables);
         let mut resolver = HashMap::new();
         for (i, t) in result_tables.iter().enumerate() {
-            resolver.insert(t.name.clone(), i);
+            resolver.insert(t.name().to_string(), i);
         }
 
         Ok(Cube {
@@ -775,7 +775,7 @@ impl crate::traits::selection::ColumnSelection for Cube {
                     .iter()
                     .filter_map(|&i| t.cols().get(i).cloned())
                     .collect();
-                Table::new(t.name.clone(), Some(cols))
+                Table::new(t.name().to_string(), Some(cols))
             })
             .collect();
 
@@ -836,7 +836,7 @@ impl From<Table> for Cube {
     ///
     /// The table name is also used as the cube name and resolver key.
     fn from(table: Table) -> Self {
-        let name = table.name.clone();
+        let name = table.name().to_string();
         Cube::from_tables(vec![table], name, None)
     }
 }
@@ -1011,8 +1011,8 @@ mod tests {
         assert!(c.has_table("t1"));
         assert!(!c.has_table("notthere"));
         assert_eq!(c.table_index("t2"), Some(1));
-        assert_eq!(c.table(0).unwrap().name, "t1");
-        assert_eq!(c.table(1).unwrap().name, "t2");
+        assert_eq!(c.table(0).unwrap().name(), "t1");
+        assert_eq!(c.table(1).unwrap().name(), "t2");
 
         // Column access across tables
         assert_eq!(c.n_cols(), 2);
@@ -1022,12 +1022,12 @@ mod tests {
 
         let cols_by_idx = c.col_ix(0).unwrap();
         assert_eq!(cols_by_idx.len(), 2);
-        assert_eq!(cols_by_idx[0].field.name, "ints");
-        assert_eq!(cols_by_idx[1].field.name, "ints");
+        assert_eq!(cols_by_idx[0].field.name(), "ints");
+        assert_eq!(cols_by_idx[1].field.name(), "ints");
 
         let cols_by_name = c.col_by_name("bools").unwrap();
         assert_eq!(cols_by_name.len(), 2);
-        assert_eq!(cols_by_name[0].field.name, "bools");
+        assert_eq!(cols_by_name[0].field.name(), "bools");
 
         // Iterating columns across tables
         let mut seen: Vec<i32> = Vec::new();
@@ -1119,10 +1119,10 @@ mod tests {
         c.add_table(t1.clone());
         c.add_table(t2.clone());
 
-        let names: Vec<_> = c.iter_tables().map(|t| t.name.as_str()).collect();
+        let names: Vec<_> = c.iter_tables().map(|t| t.name()).collect();
         assert_eq!(names, ["t1", "t2"]);
 
-        let names2: Vec<_> = (&c).into_iter().map(|t| t.name.as_str()).collect();
+        let names2: Vec<_> = (&c).into_iter().map(|t| t.name()).collect();
         assert_eq!(names2, ["t1", "t2"]);
     }
 
@@ -1139,8 +1139,8 @@ mod tests {
         assert_eq!(cols[0].len(), 2); // Each has two columns
 
         let schema = c.schema();
-        assert_eq!(schema[0].name, "ints");
-        assert_eq!(schema[1].name, "bools");
+        assert_eq!(schema[0].name(), "ints");
+        assert_eq!(schema[1].name(), "bools");
     }
 
     #[test]
@@ -1248,7 +1248,7 @@ mod tests {
         cube.add_table(t1);
         cube.add_table(t2);
 
-        let mut names: Vec<&str> = cube.par_iter_tables().map(|t| t.name.as_str()).collect();
+        let mut names: Vec<&str> = cube.par_iter_tables().map(|t| t.name()).collect();
         names.sort_unstable();
         assert_eq!(names, vec!["a", "b"]);
     }

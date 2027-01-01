@@ -897,10 +897,10 @@ impl TryFrom<&Table> for Matrix {
     type Error = MinarrowError;
 
     fn try_from(table: &Table) -> Result<Self, Self::Error> {
-        let name = if table.name.is_empty() {
+        let name = if table.name().is_empty() {
             None
         } else {
-            Some(table.name.clone())
+            Some(table.name().to_string())
         };
         let n_cols = table.n_cols();
         let n_rows = table.n_rows;

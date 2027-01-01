@@ -51,7 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * The text in `Scalar::String32` and `Scalar::String64` now has a C-ABI compatible layout, and `Scalar::Decimal128` includes an `I128`, which caps the enum memory. `Scalar::String32("abc".into())` works as before. A `String` or an `i128` now needs `.into()`, and `get()` reads the `i128` back.
 * The names of `Matrix`, `NdArray`, `SuperNdArray` and `Axis` are now read through `name()` and changed through `set_name()`, in place of the public `name` field. The coordinates of an `Axis` are read through `coords()`.
 * The `simd` feature requires nightly, and given the crate now runs on stable `features = ["simd"]` is no longer enabled by default.
-
+* C-ABI compatible layout for `Table`, `Field`, `FieldArray` and `Schema`.
+  
 ## 0.20.0 - 2026-12-20
 
 This release predominantly consists of hardening and improvements from continued use of the library.

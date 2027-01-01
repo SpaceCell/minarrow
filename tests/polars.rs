@@ -45,11 +45,11 @@ fn round_trip_array_polars(a: Array, name: &str) {
 /// promoted dtype + data equality explicitly so the remap is documented.
 #[track_caller]
 fn round_trip_field_array_polars(fa: FieldArray) {
-    let name = fa.field.name.clone();
+    let name = fa.field.name().to_string();
     let dtype = fa.field.dtype.clone();
     let s = fa.to_polars();
     let back = FieldArray::from_polars(&s);
-    assert_eq!(back.field.name, name, "name lost");
+    assert_eq!(back.field.name(), name, "name lost");
     assert_eq!(back.field.dtype, dtype, "dtype lost");
     assert_eq!(back.array, fa.array, "data mismatch for '{}'", name);
 }
@@ -222,7 +222,7 @@ fn test_field_array_from_polars_round_trip_preserves_name() {
     let s = fa.to_polars();
     let back = FieldArray::from_polars(&s);
 
-    assert_eq!(back.field.name, "score");
+    assert_eq!(back.field.name(), "score");
     assert_eq!(back.field.dtype, ArrowType::Int32);
     assert_eq!(back.len(), 3);
     assert_eq!(back.array, fa.array);
@@ -234,7 +234,7 @@ fn test_field_array_from_polars_via_into() {
     let fa = minarrow::fa_u32!("u", 5, 6, 7);
     let s = fa.to_polars();
     let back: FieldArray = (&s).into();
-    assert_eq!(back.field.name, "u");
+    assert_eq!(back.field.name(), "u");
     assert_eq!(back.len(), 3);
 }
 
@@ -260,7 +260,7 @@ fn test_table_from_polars_via_into() {
     let df = original.to_polars();
     let back: Table = (&df).into();
     assert_eq!(back.n_rows(), 2);
-    assert_eq!(back.cols[0].field.name, "a");
+    assert_eq!(back.cols[0].field.name(), "a");
 }
 
 #[test]
@@ -285,7 +285,7 @@ fn test_super_array_from_polars_chunked() {
 
     let back = SuperArray::from_polars(&s);
     assert_eq!(back.len(), 5);
-    assert_eq!(back.field_ref().name, "a");
+    assert_eq!(back.field_ref().name(), "a");
 }
 
 #[cfg(feature = "chunked")]
@@ -572,7 +572,7 @@ fn rt_polars_date64_promotes_to_timestamp_ms() {
     let s = fa.to_polars();
     let back = FieldArray::from_polars(&s);
 
-    assert_eq!(back.field.name, "d64", "name lost");
+    assert_eq!(back.field.name(), "d64", "name lost");
     assert_eq!(
         back.field.dtype,
         ArrowType::DateTime(Dt::Timestamp(TimeUnit::Milliseconds, None)),
@@ -828,7 +828,7 @@ fn rt_polars_field_array_from_multi_chunk_series() {
     assert_eq!(s.len(), 10);
 
     let fa = FieldArray::from_polars(&s);
-    assert_eq!(fa.field.name, "col");
+    assert_eq!(fa.field.name(), "col");
     assert_eq!(fa.field.dtype, ArrowType::Int32);
     assert_eq!(fa.len(), 10, "all chunks must survive the import");
 
@@ -920,7 +920,7 @@ fn rt_polars_table_from_multi_chunk_dataframe() {
 fn assert_time_promotes_to_ns_i64(fa: FieldArray, name: &str, expected_ns: &[i64]) {
     let s = fa.to_polars();
     let back = FieldArray::from_polars(&s);
-    assert_eq!(back.field.name, name, "name lost");
+    assert_eq!(back.field.name(), name, "name lost");
     assert_eq!(
         back.field.dtype,
         ArrowType::DateTime(Dt::Time64(TimeUnit::Nanoseconds)),
@@ -1269,7 +1269,7 @@ fn rt_polars_decimal128() {
 
     // Polars maps decimal to its Decimal dtype, which round-trips as Decimal128
     // with the same precision and scale.
-    assert_eq!(back.field.name, "dec128");
+    assert_eq!(back.field.name(), "dec128");
     assert_eq!(back.field.dtype, ArrowType::Decimal128(10, 2));
     assert_eq!(back.array, Array::from_decimal128(arr));
 }
@@ -1290,7 +1290,7 @@ fn rt_polars_decimal128_with_nulls() {
     let s = fa.to_polars();
     let back = FieldArray::from_polars(&s);
 
-    assert_eq!(back.field.name, "dec128_n");
+    assert_eq!(back.field.name(), "dec128_n");
     assert_eq!(back.field.dtype, ArrowType::Decimal128(10, 2));
     assert_eq!(back.array, Array::from_decimal128(arr));
 }

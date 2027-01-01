@@ -62,6 +62,8 @@ use crate::traits::concatenate::Concatenate;
 use crate::traits::consolidate::Consolidate;
 use crate::traits::print::nested_text;
 use crate::traits::shape::Shape;
+#[cfg(feature = "table_metadata")]
+use crate::CTMap;
 #[cfg(feature = "views")]
 use crate::{SuperTableV, TableV};
 
@@ -134,7 +136,7 @@ impl SuperTable {
             return Self::new("Unnamed".into());
         }
 
-        let name = name_override.unwrap_or_else(|| batches[0].name.clone());
+        let name = name_override.unwrap_or_else(|| batches[0].name().to_string());
         let mut st = Self::new(name);
         st.schema.extend(batches[0].cols.iter().map(|fa| fa.field.clone()));
         let n_cols = st.schema.len();
@@ -323,13 +325,13 @@ impl SuperTable {
             for (col_idx, (self_field, other_field)) in
                 self.schema.iter().zip(other.schema.iter()).enumerate()
             {
-                if self_field.name != other_field.name {
+                if self_field.name() != other_field.name() {
                     return Err(MinarrowError::IncompatibleTypeError {
                         from: "SuperTable",
                         to: "SuperTable",
                         message: Some(format!(
                             "Column {} name mismatch: '{}' vs '{}'",
-                            col_idx, self_field.name, other_field.name
+                            col_idx, self_field.name(), other_field.name()
                         )),
                     });
                 }
@@ -340,7 +342,7 @@ impl SuperTable {
                         to: "SuperTable",
                         message: Some(format!(
                             "Column '{}' type mismatch: {:?} vs {:?}",
-                            self_field.name, self_field.dtype, other_field.dtype
+                            self_field.name(), self_field.dtype, other_field.dtype
                         )),
                     });
                 }
@@ -351,7 +353,7 @@ impl SuperTable {
                         to: "SuperTable",
                         message: Some(format!(
                             "Column '{}' nullable mismatch: {} vs {}",
-                            self_field.name, self_field.nullable, other_field.nullable
+                            self_field.name(), self_field.nullable, other_field.nullable
                         )),
                     });
                 }
@@ -478,9 +480,8 @@ impl SuperTable {
     /// Returns the schema-level metadata from the first batch, or an empty map
     /// if there are no batches.
     #[cfg(feature = "table_metadata")]
-    pub fn metadata(&self) -> &std::collections::BTreeMap<String, String> {
-        static EMPTY: std::sync::LazyLock<std::collections::BTreeMap<String, String>> =
-            std::sync::LazyLock::new(std::collections::BTreeMap::new);
+    pub fn metadata(&self) -> &CTMap {
+        static EMPTY: std::sync::LazyLock<CTMap> = std::sync::LazyLock::new(CTMap::new);
         self.batches.first().map(|b| b.metadata()).unwrap_or(&EMPTY)
     }
 
@@ -844,7 +845,7 @@ impl SuperTable {
         let mut table = Table::build(unified_cols, self.n_rows, self.name);
         #[cfg(feature = "table_metadata")]
         {
-            table.metadata = self.batches[0].metadata.clone();
+            *table.metadata_mut() = self.batches[0].metadata().clone();
         }
         table
     }
@@ -859,7 +860,7 @@ impl SuperTable {
         if self.batches.len() == 1 {
             let batch = self.batches.into_iter().next().unwrap();
             let mut table = Arc::try_unwrap(batch).unwrap_or_else(|arc| (*arc).clone());
-            table.name = self.name;
+            table.set_name(self.name);
             return table;
         }
 
@@ -914,13 +915,13 @@ impl Concatenate for SuperTable {
         for (col_idx, (self_field, other_field)) in
             self.schema.iter().zip(other.schema.iter()).enumerate()
         {
-            if self_field.name != other_field.name {
+            if self_field.name() != other_field.name() {
                 return Err(MinarrowError::IncompatibleTypeError {
                     from: "SuperTable",
                     to: "SuperTable",
                     message: Some(format!(
                         "Column {} name mismatch: '{}' vs '{}'",
-                        col_idx, self_field.name, other_field.name
+                        col_idx, self_field.name(), other_field.name()
                     )),
                 });
             }
@@ -931,7 +932,7 @@ impl Concatenate for SuperTable {
                     to: "SuperTable",
                     message: Some(format!(
                         "Column '{}' type mismatch: {:?} vs {:?}",
-                        self_field.name, self_field.dtype, other_field.dtype
+                        self_field.name(), self_field.dtype, other_field.dtype
                     )),
                 });
             }
@@ -942,7 +943,7 @@ impl Concatenate for SuperTable {
                     to: "SuperTable",
                     message: Some(format!(
                         "Column '{}' nullable mismatch: {} vs {}",
-                        self_field.name, self_field.nullable, other_field.nullable
+                        self_field.name(), self_field.nullable, other_field.nullable
                     )),
                 });
             }
@@ -991,7 +992,7 @@ impl Display for SuperTable {
                 writeln!(
                     f,
                     "{indent}Col {col_idx}: \"{}\" (dtype: {}, nulls: {})",
-                    col.field.name, col.field.dtype, col.null_count
+                    col.field.name(), col.field.dtype, col.null_count
                 )?;
                 for line in nested_text(f, &col.array).lines() {
                     writeln!(f, "{indent}  {line}")?;
@@ -1316,8 +1317,8 @@ mod tests {
         assert_eq!(t.n_cols(), 2);
         assert_eq!(t.n_batches(), 2);
         assert_eq!(t.len(), 5);
-        assert_eq!(t.schema()[0].name, "a");
-        assert_eq!(t.schema()[1].name, "b");
+        assert_eq!(t.schema()[0].name(), "a");
+        assert_eq!(t.schema()[1].name(), "b");
         assert_eq!(t.batches()[0].cols[0], col1);
         assert_eq!(t.batches()[1].cols[1], col4);
     }
@@ -1355,10 +1356,10 @@ mod tests {
         assert_eq!(t.len(), 3);
         let tab = t.consolidate();
         // consolidate() uses self.name; default SuperTable name is "Unnamed"
-        assert_eq!(tab.name, "Unnamed");
+        assert_eq!(tab.name(), "Unnamed");
         assert_eq!(tab.n_rows, 3);
-        assert_eq!(tab.cols[0].field.name, "x");
-        assert_eq!(tab.cols[1].field.name, "y");
+        assert_eq!(tab.cols[0].field.name(), "x");
+        assert_eq!(tab.cols[1].field.name(), "y");
     }
 
     #[test]
@@ -1385,10 +1386,10 @@ mod tests {
         assert_eq!(slice.slices.len(), 2);
 
         let owned = slice.consolidate();
-        assert_eq!(owned.name, "part");
+        assert_eq!(owned.name(), "part");
         assert_eq!(owned.n_rows, 3);
-        assert_eq!(owned.cols[0].field.name, "q");
-        assert_eq!(owned.cols[1].field.name, "w");
+        assert_eq!(owned.cols[0].field.name(), "q");
+        assert_eq!(owned.cols[1].field.name(), "w");
 
         let arr = &owned.cols[0].array;
         if let Array::NumericArray(NumericArray::Int32(ints)) = arr {
@@ -1409,7 +1410,7 @@ mod tests {
     fn test_schema_and_batch_access() {
         let t = SuperTable::from_batches(vec![Arc::new(table(vec![fa_i32!("alpha", 1, 2)]))], None);
         assert_eq!(t.n_cols(), 1);
-        assert_eq!(t.schema()[0].name, "alpha");
+        assert_eq!(t.schema()[0].name(), "alpha");
         assert!(t.batch(0).is_some());
         assert!(t.batch(5).is_none());
         assert_eq!(t.batches().len(), 1);
@@ -1439,7 +1440,7 @@ mod tests {
 
         // Schema should match
         for (left, right) in rebuilt.schema().iter().zip(t.schema()) {
-            assert_eq!(left.name, right.name);
+            assert_eq!(left.name(), right.name());
             assert_eq!(left.dtype, right.dtype);
         }
 
@@ -2050,7 +2051,7 @@ mod tests {
         let mut st = SuperTable::from_batches(vec![b1, b2], None);
         st.name = "my_table".to_string();
         let result = st.consolidate();
-        assert_eq!(result.name, "my_table");
+        assert_eq!(result.name(), "my_table");
     }
 
     #[cfg(feature = "datetime")]
