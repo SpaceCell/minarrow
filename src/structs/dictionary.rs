@@ -64,7 +64,6 @@
 //! `lookup` or `add_cat` rebuilds it.
 
 mod futex;
-mod hash;
 mod mutex;
 mod sharded_index;
 mod slots;

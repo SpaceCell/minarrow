@@ -94,6 +94,9 @@ While some of these improvements introduce breaking changes, making them at this
 - Migrated categorical dictionary storage to C ABI-compatible strings, preserving existing read access through `CategoricalArray::unique_values()` and `Dictionary::values()` as `&str`, and owned conversion through `to_vec()` as `Vec<String>`.
 - Mutable iteration through `CategoricalArray::values_iter_mut` and `Dictionary::try_values_iter_mut` continues to expose `String` values, and now requires a mutable binding, for example `for mut value in array.values_iter_mut()`.
 - With `shared_dict`, `CategoricalArray::dictionary` is now an `Arc<Dictionary<T>>`, and `Dictionary` no longer implements `Clone`. Share it with `Arc::clone`.
+- Migrated `Cube` to a C ABI-compatible layout, with dedicated accessors for its name (`name()`, `set_name()`) and third-dimension index (`third_dim_index()`, `set_third_dim_index()`). The index accessor returns `Vec<&str>`.
+- Consolidated cube construction around `Cube::new` and `Cube::try_new`, which now accept tables rather than columns, superseding `Cube::from_tables`. Column-based construction remains supported via `Cube::new(name, vec![Table::new(name, Some(cols))], None)`. External index columns can be configured through `set_third_dim_index()`. Unnamed cubes receive a sequentially generated name.
+- Tables that are renamed or reordered by hand now resolve to the correct position.
 
 ## 0.20.0 - 2026-12-20
 

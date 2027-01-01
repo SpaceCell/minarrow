@@ -1290,7 +1290,7 @@ mod tests {
         #[test]
         fn test_cube() {
             use crate::Cube;
-            let c = Cube::from_tables(vec![table()], "c".into(), None);
+            let c = Cube::new("c", vec![table()], None);
             assert_head_tail(&format!("{c}"));
             assert_full(&format!("{c:#}"));
         }

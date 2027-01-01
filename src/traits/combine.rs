@@ -109,10 +109,10 @@ impl Combine for Cube {
                 ),
             });
         }
-        Ok(Cube::from_tables(
-            elements,
-            self.name.clone(),
-            self.third_dim_index.clone(),
-        ))
+        let mut cube = Cube::new(self.name(), elements, None);
+        if let Some(cols) = self.third_dim_index() {
+            cube.set_third_dim_index(cols);
+        }
+        Ok(cube)
     }
 }

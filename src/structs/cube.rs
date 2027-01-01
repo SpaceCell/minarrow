@@ -36,8 +36,9 @@
 //! Feature-gated and **WIP/unstable**. APIs may evolve.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fmt::{self, Display, Formatter};
+use std::fmt::{self, Debug, Display, Formatter};
 use std::hash::Hash;
+use std::mem::{offset_of, replace};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -45,6 +46,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use rayon::iter::{IntoParallelRefIterator, IntoParallelRefMutIterator};
 
 use super::field_array::FieldArray;
+use super::hash::RandomState;
+use super::utf8::Utf8;
 use ::vec64::CVec;
 #[cfg(feature = "views")]
 use crate::TableV;
@@ -72,35 +75,62 @@ static UNNAMED_COUNTER: AtomicUsize = AtomicUsize::new(1);
 /// **This is an optional extra enabled by the `cube` feature,
 /// and is not part of the *`Apache Arrow`* framework**.
 ///
-/// ### Under Development
-/// ⚠️ **Unstable API and WIP: expect future development. Breaking changes will be minimised,
-/// but avoid using this in production unless you are ready to wear API adjustments**.
+/// ### Unstable API
+/// ⚠️ **Unstable API**: expect future development. Breaking changes will be minimised,
+/// but please avoid using this in production unless ready to expect API adjustments.
+///
+/// The memory layout may also change in any release, including its C-ABI compatible layout.
+/// Programs that share a `Cube` must be built with the same version of Minarrow and the Rust compiler.
 #[repr(C, align(64))]
-#[derive(Default, PartialEq, Clone, Debug)]
+#[derive(Default, Clone)]
 pub struct Cube {
     /// Table entries forming the cube (rectangular prism)
     pub tables: CVec<Arc<Table>>,
 
     /// Cube name
-    pub name: String,
+    name: Utf8,
     // Third-dimensional index column names
     // It's a vec, as there are cases where one will
     // want to compound the index using time.
-    pub third_dim_index: Option<Vec<String>>,
+    third_dim_index: Option<CVec<Utf8>>,
     // O(1) lookup from group key to position in the tables vec.
     // Maintained alongside tables for fast group resolution across batches.
-    pub resolver: HashMap<String, usize>,
+    //
+    // Entries combine two numbers:
+    // - Upper 32 bits: upper half of the table name's hash
+    // - Lower 32 bits: table position plus one
+    //
+    // Unused entries are zero, and collisions are resolved by using the next free entry.
+    index: CVec<u64>,
 }
 
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    assert!(offset_of!(Cube, tables) == 0);
+    assert!(offset_of!(Cube, name) == 3 * size_of::<usize>());
+    assert!(offset_of!(Cube, third_dim_index) == 6 * size_of::<usize>());
+    assert!(offset_of!(Cube, index) == 9 * size_of::<usize>());
+    // `None` is stored as a zero pointer, which leaves the size unchanged.
+    assert!(size_of::<Option<CVec<Utf8>>>() == size_of::<CVec<Utf8>>());
+    assert!(size_of::<Cube>() == (12 * size_of::<usize>()).next_multiple_of(64));
+    assert!(align_of::<Cube>() == 64);
+};
+
 impl Cube {
-    /// Constructs a new Cube with a specified name and optional set of columns.
-    /// If `cols` is provided, the columns are used to create the first table.
-    /// The number of rows will be inferred from the first column.
+    /// Constructs a new Cube with a specified name and its tables. Builds the index
+    /// automatically from table names.
     /// If the name is empty or whitespace, a unique default name is assigned.
-    /// If no columns are provided, the Cube will be empty.
+    /// If no tables are provided, the Cube will be empty.
+    ///
+    /// `third_dim_index` specifies which column names form the third-dimension index.
+    ///
+    /// # Panics
+    /// Panics if a table does not contain every column in `third_dim_index`. For index
+    /// columns that are not in the tables, consider
+    /// [`set_third_dim_index`](Self::set_third_dim_index).
     pub fn new(
         name: impl Into<String>,
-        cols: Option<Vec<FieldArray>>,
+        tables: Vec<Table>,
         third_dim_index: Option<Vec<String>>,
     ) -> Self {
         let name = name.into();
@@ -111,8 +141,13 @@ impl Cube {
             name
         };
 
-        let table = cols.map(|cols| Table::new(name.clone(), Some(cols)));
-        let cube = Self::from_tables(table.into_iter().collect(), name, third_dim_index);
+        let mut cube = Self::default();
+        cube.set_name(name);
+        cube.tables = tables.into_iter().map(Arc::new).collect();
+        if let Some(cols) = third_dim_index {
+            cube.set_third_dim_index(cols);
+        }
+        cube.rebuild_index();
         cube.validate_third_dim_index();
         cube
     }
@@ -121,38 +156,23 @@ impl Cube {
     /// index column is missing.
     ///
     /// # Errors
-    /// Returns `MinarrowError::ShapeError` if `cols` is provided and does not contain every
-    /// column in `third_dim_index`.
+    /// Returns `MinarrowError::ShapeError` if a table does not contain every column in
+    /// `third_dim_index`.
     pub fn try_new(
         name: impl Into<String>,
-        cols: Option<Vec<FieldArray>>,
+        tables: Vec<Table>,
         third_dim_index: Option<Vec<String>>,
     ) -> Result<Self, MinarrowError> {
-        let mut cube = Self::new(name, cols, None);
+        let mut cube = Self::new(name, tables, None);
         if let Some(col) = third_dim_index.iter().flatten().find(|col| !cube.has_col(col)) {
             return Err(MinarrowError::ShapeError {
                 message: format!("index column '{col}' not found in cube '{}'", cube.name),
             });
         }
-        cube.third_dim_index = third_dim_index;
+        if let Some(cols) = third_dim_index {
+            cube.set_third_dim_index(cols);
+        }
         Ok(cube)
-    }
-
-    /// Constructs a Cube from a pre-built tables vec. Builds the resolver
-    /// automatically from table names.
-    ///
-    /// `index_by` specifies which column names form the third-dimension index,
-    pub fn from_tables(tables: Vec<Table>, name: String, index_by: Option<Vec<String>>) -> Self {
-        let mut resolver = HashMap::new();
-        for (i, t) in tables.iter().enumerate() {
-            resolver.insert(t.name().to_string(), i);
-        }
-        Self {
-            tables: tables.into_iter().map(Arc::new).collect(),
-            name,
-            third_dim_index: index_by,
-            resolver,
-        }
     }
 
     /// Splits a table into one table per distinct value of a column, which
@@ -212,19 +232,31 @@ impl Cube {
             tables.push(entry);
         }
 
-        Ok(Self::from_tables(tables, name.into(), Some(vec![col.to_string()])))
+        // Set the index column separately, as `new` requires it to be in the tables.
+        let mut cube = Self::new(name, tables, None);
+        cube.set_third_dim_index(vec![col]);
+        Ok(cube)
     }
 
     /// Constructs a new, empty Cube with a globally unique name.
     pub fn new_empty() -> Self {
         let id = UNNAMED_COUNTER.fetch_add(1, Ordering::Relaxed);
         let name = format!("UnnamedCube{}", id);
-        Self {
-            tables: Default::default(),
-            name,
-            third_dim_index: None,
-            resolver: HashMap::new(),
-        }
+        let mut cube = Self::default();
+        cube.set_name(name);
+        cube
+    }
+
+    /// Returns the name of the `Cube`.
+    #[inline]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Sets the name of the `Cube`.
+    #[inline]
+    pub fn set_name(&mut self, name: impl Into<String>) {
+        self.name = Utf8::from(name.into());
     }
 
     /// Adds a table to the cube, keyed by the table's name.
@@ -252,8 +284,8 @@ impl Cube {
         }
 
         let idx = self.tables.len();
-        self.resolver.insert(table.name().to_string(), idx);
         self.tables.push(Arc::new(table));
+        self.index_table(idx);
     }
 
     /// Gets the schemea from the first table as representative
@@ -317,13 +349,26 @@ impl Cube {
     /// Removes a table by index.
     pub fn remove_table_at(&mut self, idx: usize) -> bool {
         if idx < self.tables.len() {
-            let removed = self.tables.remove(idx);
-            self.resolver.remove(removed.name());
-            // Rebuild resolver indices for entries after the removed position
-            for (_, pos) in self.resolver.iter_mut() {
-                if *pos > idx {
-                    *pos -= 1;
+            let name = self.tables[idx].name();
+            let slot = self.find_slot(RandomState::FIXED.hash_one(name) >> 32, name);
+            if let Some(mut slot) = slot.filter(|&slot| self.index[slot] != 0) {
+                self.index[slot] = 0;
+                // Move later entries back into the gap, as searches stop at an empty slot.
+                let mask = self.index.len() - 1;
+                let mut next = (slot + 1) & mask;
+                while self.index[next] != 0 {
+                    let first = (self.index[next] >> 32) as usize;
+                    if slot.wrapping_sub(first) & mask < next.wrapping_sub(first) & mask {
+                        self.index.swap(slot, next);
+                        slot = next;
+                    }
+                    next = (next + 1) & mask;
                 }
+            }
+            self.tables.remove(idx);
+            // Rebuild resolver indices for entries after the removed position
+            for entry in self.index.iter_mut() {
+                *entry -= (*entry as u32 as usize > idx + 1) as u64;
             }
             true
         } else {
@@ -333,15 +378,8 @@ impl Cube {
 
     /// Removes a table by name.
     pub fn remove_table(&mut self, name: &str) -> bool {
-        if let Some(idx) = self.resolver.remove(name) {
-            self.tables.remove(idx);
-            // Rebuild resolver indices for entries after the removed position
-            for (_, pos) in self.resolver.iter_mut() {
-                if *pos > idx {
-                    *pos -= 1;
-                }
-            }
-            true
+        if let Some(idx) = self.resolve(name) {
+            self.remove_table_at(idx)
         } else {
             false
         }
@@ -350,7 +388,7 @@ impl Cube {
     /// Clears all tables.
     pub fn clear(&mut self) {
         self.tables.clear();
-        self.resolver.clear();
+        self.index.fill(0);
         self.third_dim_index = None;
     }
 
@@ -457,15 +495,64 @@ impl Cube {
 
     /// Resolve a group key to its table position.
     pub fn resolve(&self, key: &str) -> Option<usize> {
-        self.resolver.get(key).copied()
+        let slot = self.find_slot(RandomState::FIXED.hash_one(key) >> 32, key)?;
+        (self.index[slot] as u32 as usize).checked_sub(1)
     }
 
-    /// Rebuild the resolver from the current tables vec.
-    pub fn rebuild_resolver(&mut self) {
-        self.resolver.clear();
-        for (i, t) in self.tables.iter().enumerate() {
-            self.resolver.insert(t.name().to_string(), i);
+    /// Rebuild the index from the current tables vec.
+    ///
+    /// Required after changing the names or positions of tables through the `tables`
+    /// field, `tables_mut`, `iter_tables_mut` or `table_mut`.
+    pub fn rebuild_index(&mut self) {
+        self.index.fill(0);
+        for i in 0..self.tables.len() {
+            self.index_table(i);
         }
+    }
+
+    /// Returns the slots to search for a hash, in order.
+    #[inline]
+    fn slots(&self, hash: u64) -> impl Iterator<Item = usize> + use<> {
+        let n_slots = self.index.len();
+        (0..n_slots).map(move |i| (hash as usize).wrapping_add(i) & (n_slots - 1))
+    }
+
+    /// Finds the slot for a table name.
+    ///
+    /// Returns the first empty slot if the name is not in the index, or `None` if there are
+    /// no empty slots either.
+    #[inline]
+    fn find_slot(&self, hash: u64, name: &str) -> Option<usize> {
+        self.slots(hash).find(|&slot| {
+            let entry = self.index[slot];
+            entry == 0
+                || entry >> 32 == hash
+                    && self
+                        .tables
+                        .get(entry as u32 as usize - 1)
+                        .is_some_and(|t| t.name() == name)
+        })
+    }
+
+    /// Adds the table at `idx` to the index, replacing any earlier table with the same name.
+    fn index_table(&mut self, idx: usize) {
+        let position = u32::try_from(idx + 1).expect("too many tables for a Cube");
+        let name = self.tables[idx].name();
+        let hash = RandomState::FIXED.hash_one(name) >> 32;
+        let mut slot = self.find_slot(hash, name);
+        // Grow the index when it is more than 40% full, to keep searches short.
+        if slot.is_none() || 2 * self.index.len() < 5 * self.tables.len() {
+            let n_slots = (5 * self.tables.len()).div_ceil(2).max(self.index.len() + 1).max(8);
+            let index = vec![0; n_slots.next_power_of_two()].into();
+            for entry in replace(&mut self.index, index) {
+                if entry != 0 {
+                    let empty = self.slots(entry >> 32).find(|&slot| self.index[slot] == 0);
+                    self.index[empty.unwrap()] = entry;
+                }
+            }
+            slot = self.find_slot(hash, self.tables[idx].name());
+        }
+        self.index[slot.unwrap()] = hash << 32 | position as u64;
     }
 
     /// Returns an iterator over the specified column across all tables.
@@ -501,12 +588,12 @@ impl Cube {
 
     /// Sets the third dimensional index
     pub fn set_third_dim_index<S: Into<String>>(&mut self, cols: Vec<S>) {
-        self.third_dim_index = Some(cols.into_iter().map(|s| s.into()).collect());
+        self.third_dim_index = Some(cols.into_iter().map(|s| Utf8::from(s.into())).collect());
     }
 
     /// Retrieves the third dimensional index
-    pub fn third_dim_index(&self) -> Option<&[String]> {
-        self.third_dim_index.as_deref()
+    pub fn third_dim_index(&self) -> Option<Vec<&str>> {
+        self.third_dim_index.as_ref().map(|cols| cols.iter().map(Utf8::as_str).collect())
     }
 
     /// Confirms that the third dimension index exists in the schema
@@ -534,7 +621,9 @@ impl Cube {
         }
         let tables = self.tables.iter().map(|t| t.slice_clone(offset, len)).collect();
         let name = format!("{}[{}, {})", self.name, offset, offset + len);
-        Cube::from_tables(tables, name, self.third_dim_index.clone())
+        let mut cube = Cube::new(name, tables, None);
+        cube.third_dim_index = self.third_dim_index.clone();
+        cube
     }
 
     /// Returns a zero-copy view over rows `[offset, offset+len)` for all tables.
@@ -565,6 +654,46 @@ impl Cube {
     #[inline]
     pub fn par_iter_tables_mut(&mut self) -> rayon::slice::IterMut<'_, Arc<Table>> {
         self.tables.par_iter_mut()
+    }
+}
+
+impl PartialEq for Cube {
+    /// Equality compares the tables, name, third-dimension index and lookup index.
+    ///
+    /// The order of slots in the lookup index is ignored, as it depends on the order in
+    /// which tables were added and removed.
+    fn eq(&self, other: &Self) -> bool {
+        let n_entries = |cube: &Cube| cube.index.iter().filter(|&&entry| entry != 0).count();
+        self.tables == other.tables
+            && self.name == other.name
+            && self.third_dim_index == other.third_dim_index
+            && n_entries(self) == n_entries(other)
+            && self.index.iter().filter(|&&entry| entry != 0).all(|&entry| {
+                other
+                    .slots(entry >> 32)
+                    .map(|slot| other.index[slot])
+                    .take_while(|&found| found != 0)
+                    .any(|found| found == entry)
+            })
+    }
+}
+
+impl Debug for Cube {
+    /// Formats the index as `resolver`, a map from table name to position.
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let resolver: BTreeMap<&str, usize> = self
+            .tables
+            .iter()
+            .enumerate()
+            .filter(|(i, t)| self.resolve(t.name()) == Some(*i))
+            .map(|(i, t)| (t.name(), i))
+            .collect();
+        f.debug_struct("Cube")
+            .field("tables", &self.tables)
+            .field("name", &self.name)
+            .field("third_dim_index", &self.third_dim_index)
+            .field("resolver", &resolver)
+            .finish()
     }
 }
 
@@ -645,7 +774,7 @@ impl Concatenate for Cube {
         if self.tables.is_empty() && other.tables.is_empty() {
             return Ok(Cube::new(
                 format!("{}+{}", self.name, other.name),
-                None,
+                Vec::new(),
                 None,
             ));
         }
@@ -653,12 +782,12 @@ impl Concatenate for Cube {
         // If one is empty, return the other
         if self.tables.is_empty() {
             let mut result = other;
-            result.name = format!("{}+{}", self.name, result.name);
+            result.set_name(format!("{}+{}", self.name, result.name));
             return Ok(result);
         }
         if other.tables.is_empty() {
             let mut result = self;
-            result.name = format!("{}+{}", result.name, other.name);
+            result.set_name(format!("{}+{}", result.name, other.name));
             return Ok(result);
         }
 
@@ -718,17 +847,15 @@ impl Concatenate for Cube {
         // Concatenate tables
         let mut result_tables = self.tables;
         result_tables.extend(other.tables);
-        let mut resolver = HashMap::new();
-        for (i, t) in result_tables.iter().enumerate() {
-            resolver.insert(t.name().to_string(), i);
-        }
-
-        Ok(Cube {
+        let mut result = Cube {
             tables: result_tables,
-            name: format!("{}+{}", self.name, other.name),
             third_dim_index: self.third_dim_index.clone(),
-            resolver,
-        })
+            ..Default::default()
+        };
+        result.set_name(format!("{}+{}", self.name, other.name));
+        result.rebuild_index();
+
+        Ok(result)
     }
 }
 
@@ -775,16 +902,23 @@ impl crate::traits::selection::ColumnSelection for Cube {
                     .iter()
                     .filter_map(|&i| t.cols().get(i).cloned())
                     .collect();
-                Table::new(t.name().to_string(), Some(cols))
+                Arc::new(Table::new(t.name().to_string(), Some(cols)))
             })
             .collect();
 
-        Cube::from_tables(tables, self.name.clone(), self.third_dim_index.clone())
+        let mut cube = Cube {
+            tables,
+            third_dim_index: self.third_dim_index.clone(),
+            ..Default::default()
+        };
+        cube.set_name(self.name());
+        cube.rebuild_index();
+        cube
     }
 
     fn get(&self, field: &str) -> Option<Arc<Table>> {
-        let idx = self.resolver.get(field)?;
-        self.tables.get(*idx).cloned()
+        let idx = self.resolve(field)?;
+        self.tables.get(idx).cloned()
     }
 
     fn col_ix(&self, idx: usize) -> Option<Self::ColumnView> {
@@ -837,7 +971,7 @@ impl From<Table> for Cube {
     /// The table name is also used as the cube name and resolver key.
     fn from(table: Table) -> Self {
         let name = table.name().to_string();
-        Cube::from_tables(vec![table], name, None)
+        Cube::new(name, vec![table], None)
     }
 }
 
@@ -865,7 +999,7 @@ impl From<Vec<Table>> for Cube {
     /// generated name.
     fn from(tables: Vec<Table>) -> Self {
         let id = UNNAMED_COUNTER.fetch_add(1, Ordering::Relaxed);
-        Cube::from_tables(tables, format!("UnnamedCube{}", id), None)
+        Cube::new(format!("UnnamedCube{}", id), tables, None)
     }
 }
 
@@ -904,7 +1038,7 @@ impl From<crate::SuperTable> for Cube {
             .into_iter()
             .map(|t| Arc::try_unwrap(t).unwrap_or_else(|arc| (*arc).clone()))
             .collect();
-        Cube::from_tables(tables, name, None)
+        Cube::new(name, tables, None)
     }
 }
 
@@ -922,7 +1056,7 @@ impl<S: Into<String> + Ord> From<BTreeMap<S, Table>> for Cube {
             })
             .collect();
         let id = UNNAMED_COUNTER.fetch_add(1, Ordering::Relaxed);
-        Cube::from_tables(tables, format!("UnnamedCube{}", id), None)
+        Cube::new(format!("UnnamedCube{}", id), tables, None)
     }
 }
 
@@ -957,7 +1091,7 @@ impl From<Cube> for crate::SuperTable {
     /// Presents the cube's tables as the batches of a chunked table,
     /// keeping the cube's name.
     fn from(value: Cube) -> Self {
-        crate::SuperTable::from_batches(Vec::from(value.tables), Some(value.name))
+        crate::SuperTable::from_batches(Vec::from(value.tables), Some(value.name.into()))
     }
 }
 
@@ -967,7 +1101,7 @@ mod tests {
     use crate::structs::field_array::field_array;
     use crate::traits::masked_array::MaskedArray;
     use crate::traits::selection::ColumnSelection;
-    use crate::{Array, BooleanArray, IntegerArray, NumericArray};
+    use crate::{Array, BooleanArray, IntegerArray, NumericArray, fa_i64, tbl};
 
     fn build_test_table(name: &str, vals: &[i32], bools: &[bool]) -> Table {
         let mut int_arr = IntegerArray::<i32>::default();
@@ -1186,11 +1320,11 @@ mod tests {
             field_array("flag", Array::from_bool(bool_arr)),
         ];
         let table = Table::new("single".to_string(), Some(cols.clone()));
-        let index = Some(vec!["timestamp".to_string()]);
-        let cube = Cube::from_tables(vec![table], "test".to_string(), index);
+        let mut cube = Cube::new("test", vec![table], None);
+        cube.set_third_dim_index(vec!["timestamp"]);
         assert_eq!(cube.n_tables(), 1);
         assert_eq!(cube.n_cols(), 2);
-        assert_eq!(cube.name, "test");
+        assert_eq!(cube.name(), "test");
         assert_eq!(cube.third_dim_index().unwrap(), &["timestamp"]);
     }
 
@@ -1285,7 +1419,7 @@ mod tests {
         let cube = Cube::from(build_test_table("prices", &[1, 2], &[true, false]));
 
         assert_eq!(cube.n_tables(), 1);
-        assert_eq!(cube.name, "prices");
+        assert_eq!(cube.name(), "prices");
         assert_eq!(cube.resolve("prices"), Some(0));
     }
 
@@ -1321,47 +1455,226 @@ mod tests {
     #[cfg(feature = "chunked")]
     #[test]
     fn super_table_round_trips_through_cube() {
-        let original = Cube::from_tables(
+        let original = Cube::new(
+            "batches",
             vec![
                 build_test_table("a", &[1], &[true]),
                 build_test_table("b", &[2, 3], &[true, false]),
             ],
-            "batches".to_string(),
             None,
         );
 
         let round_tripped = Cube::from(crate::SuperTable::from(original.clone()));
 
-        assert_eq!(round_tripped.name, "batches");
+        assert_eq!(round_tripped.name(), "batches");
         assert_eq!(round_tripped.table_names(), original.table_names());
         assert_eq!(round_tripped.n_rows(), original.n_rows());
     }
 
     #[test]
     fn try_new_matches_new() {
-        use crate::{fa_i64, fa_str32};
+        use crate::fa_str32;
 
-        let cols = vec![fa_i64!("id", 1, 2), fa_str32!("name", "a", "b")];
+        let tables = vec![tbl!("t", fa_i64!("id", 1, 2), fa_str32!("name", "a", "b"))];
         let index = Some(vec!["id".to_string(), "name".to_string()]);
-        let cube = Cube::try_new("cube", Some(cols.clone()), index.clone()).unwrap();
-        assert_eq!(cube, Cube::new("cube", Some(cols), index.clone()));
+        let cube = Cube::try_new("cube", tables.clone(), index.clone()).unwrap();
+        assert_eq!(cube, Cube::new("cube", tables, index.clone()));
         // Index columns are not checked without tables
         assert_eq!(
-            Cube::try_new("cube", None, index.clone()).unwrap(),
-            Cube::new("cube", None, index)
+            Cube::try_new("cube", vec![], index.clone()).unwrap(),
+            Cube::new("cube", vec![], index)
         );
     }
 
     #[test]
     fn try_new_rejects_missing_index_columns() {
-        use crate::fa_i64;
-
         let index = Some(vec!["id".to_string(), "date".to_string()]);
         assert_eq!(
-            Cube::try_new("cube", Some(vec![fa_i64!("id", 1, 2)]), index).unwrap_err(),
+            Cube::try_new("cube", vec![tbl!("t", fa_i64!("id", 1, 2))], index).unwrap_err(),
             MinarrowError::ShapeError {
                 message: "index column 'date' not found in cube 'cube'".to_string(),
             }
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "Index column 'date' not found in all tables")]
+    fn new_rejects_missing_index_columns() {
+        Cube::new("cube", vec![tbl!("t", fa_i64!("id", 1))], Some(vec!["date".to_string()]));
+    }
+
+    #[test]
+    fn new_replaces_empty_names() {
+        for name in ["", "  "] {
+            let cube = Cube::new(name, vec![tbl!("t", fa_i64!("id", 1))], None);
+            assert!(cube.name().starts_with("UnnamedCube"), "{}", cube.name());
+        }
+    }
+
+    #[test]
+    fn resolve_finds_tables_by_name() {
+        let mut cube = Cube::new_empty();
+        assert_eq!(cube.resolve("table_0"), None);
+        for i in 0..1000 {
+            cube.add_table(tbl!(format!("table_{i}"), fa_i64!("id", i)));
+        }
+        for i in 0..1000 {
+            assert_eq!(cube.resolve(&format!("table_{i}")), Some(i as usize));
+        }
+        assert_eq!(cube.resolve("table_1000"), None);
+        assert_eq!(cube.resolve(""), None);
+        assert_eq!(cube.clone().resolve("table_500"), Some(500));
+    }
+
+    #[test]
+    fn resolve_returns_the_last_of_duplicate_names() {
+        let tables = ["a", "b", "a"].map(|name| tbl!(name, fa_i64!("id", 1)));
+        let mut cube = Cube::new("cube", tables.to_vec(), None);
+        assert_eq!(cube.resolve("a"), Some(2));
+        assert_eq!(cube.table_index("a"), Some(0));
+
+        cube.add_table(tbl!("b", fa_i64!("id", 2)));
+        assert_eq!(cube.resolve("b"), Some(3));
+
+        let joined = cube.clone().concat(cube).unwrap();
+        assert_eq!(joined.resolve("a"), Some(6));
+        assert_eq!(joined.resolve("b"), Some(7));
+    }
+
+    #[test]
+    fn remove_table_updates_later_positions() {
+        let mut cube = Cube::new_empty();
+        for i in 0..100 {
+            cube.add_table(tbl!(format!("table_{i}"), fa_i64!("id", i)));
+        }
+        let mut names: Vec<String> = (0..100).map(|i| format!("table_{i}")).collect();
+        for step in 0..100 {
+            let idx = step * 7 % names.len();
+            let name = names.remove(idx);
+            if step % 2 == 0 {
+                assert!(cube.remove_table(&name));
+            } else {
+                assert!(cube.remove_table_at(idx));
+            }
+            assert_eq!(cube.resolve(&name), None);
+            for (i, name) in names.iter().enumerate() {
+                assert_eq!(cube.resolve(name), Some(i));
+            }
+        }
+    }
+
+    // Removing a table also hides others with the same name until `rebuild_index`.
+    #[test]
+    fn remove_table_with_duplicate_names() {
+        let tables = ["a", "b", "a"].map(|name| tbl!(name, fa_i64!("id", 1)));
+        let mut by_name = Cube::new("cube", tables.to_vec(), None);
+        let mut by_position = by_name.clone();
+
+        assert!(by_name.remove_table("a"));
+        assert_eq!(by_name.table_names(), ["a", "b"]);
+        assert_eq!(by_name.resolve("a"), None);
+        assert_eq!(by_name.resolve("b"), Some(1));
+        assert!(!by_name.remove_table("a"));
+        for i in 0..50 {
+            by_name.add_table(tbl!(format!("table_{i}"), fa_i64!("id", i)));
+            assert_eq!(by_name.resolve("a"), None);
+        }
+        by_name.rebuild_index();
+        assert_eq!(by_name.resolve("a"), Some(0));
+
+        assert!(by_position.remove_table_at(0));
+        assert_eq!(by_position.table_names(), ["b", "a"]);
+        assert_eq!(by_position.resolve("a"), None);
+        assert_eq!(by_position.resolve("b"), Some(0));
+    }
+
+    #[test]
+    fn rebuild_index_after_changing_tables() {
+        let tables = ["a", "b"].map(|name| tbl!(name, fa_i64!("id", 1)));
+        let mut cube = Cube::new("cube", tables.to_vec(), None);
+
+        cube.tables.push(Arc::new(tbl!("c", fa_i64!("id", 2))));
+        assert_eq!(cube.resolve("c"), None);
+        cube.table_mut(0).unwrap().set_name("z");
+        assert_eq!(cube.resolve("z"), None);
+        cube.tables.swap(1, 2);
+
+        cube.rebuild_index();
+        assert_eq!(cube.resolve("a"), None);
+        assert_eq!(cube.resolve("z"), Some(0));
+        assert_eq!(cube.resolve("c"), Some(1));
+        assert_eq!(cube.resolve("b"), Some(2));
+    }
+
+    #[test]
+    fn add_table_after_clearing_the_tables() {
+        let mut cube = Cube::new_empty();
+        for round in 0..20 {
+            cube.tables.clear();
+            for i in 0..3 {
+                cube.add_table(tbl!(format!("{round}_{i}"), fa_i64!("id", i)));
+            }
+            for i in 0..3 {
+                assert_eq!(cube.resolve(&format!("{round}_{i}")), Some(i as usize));
+            }
+            assert_eq!(cube.resolve("missing"), None);
+        }
+
+        cube.clear();
+        assert_eq!(cube.resolve("19_0"), None);
+        cube.add_table(tbl!("a", fa_i64!("id", 1)));
+        assert_eq!(cube.resolve("a"), Some(0));
+    }
+
+    #[test]
+    fn equality_compares_the_index() {
+        let tables = ["a", "b", "c"].map(|name| tbl!(name, fa_i64!("id", 1)));
+        let cube = Cube::new("cube", tables.to_vec(), None);
+
+        // Same tables after the index has grown
+        let mut grown = cube.clone();
+        for i in 0..50 {
+            grown.add_table(tbl!(format!("table_{i}"), fa_i64!("id", i)));
+        }
+        assert_ne!(cube, grown);
+        while grown.n_tables() > 3 {
+            grown.remove_table_at(3);
+        }
+        assert_eq!(cube, grown);
+        assert_eq!(grown, cube);
+
+        // The index is out of date until it is rebuilt
+        let mut pushed = Cube::new("cube", tables[..2].to_vec(), None);
+        pushed.tables.push(Arc::new(tables[2].clone()));
+        assert_ne!(cube, pushed);
+        pushed.rebuild_index();
+        assert_eq!(cube, pushed);
+
+        pushed.set_name("renamed");
+        assert_eq!(pushed.name(), "renamed");
+        assert_ne!(cube, pushed);
+    }
+
+    #[test]
+    fn debug_includes_the_index() {
+        let mut cube = Cube::new("cube", vec![], None);
+        cube.set_third_dim_index(vec!["time"]);
+        assert_eq!(
+            format!("{cube:?}"),
+            r#"Cube { tables: [], name: "cube", third_dim_index: Some(["time"]), resolver: {} }"#
+        );
+        for name in ["a", "b", "a"] {
+            cube.add_table(tbl!(name, fa_i64!("id", 1)));
+        }
+        let debug = format!("{cube:?}");
+        assert!(debug.ends_with(r#"resolver: {"a": 2, "b": 1} }"#), "{debug}");
+    }
+
+    #[test]
+    fn set_third_dim_index_replaces_the_columns() {
+        let mut cube = Cube::new("cube", vec![tbl!("t", fa_i64!("id", 1))], None);
+        assert_eq!(cube.third_dim_index(), None);
+        cube.set_third_dim_index(vec!["id", "time"]);
+        assert_eq!(cube.third_dim_index().unwrap(), &["id", "time"]);
     }
 }
