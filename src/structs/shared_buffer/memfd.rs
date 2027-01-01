@@ -20,7 +20,7 @@
 //! When you need to share Arrow data between processes without copying:
 //! 1. Parent creates Table with memfd-backed buffers
 //! 2. Parent passes file descriptors to child processes
-//! 3. Children mmap the same fds - same physical memory, zero copy
+//! 3. Children mmap the same fds read-only - same physical memory, zero copy
 //!
 //! ## Usage
 //! ```rust,ignore
@@ -63,6 +63,11 @@ use std::os::unix::io::{AsRawFd, RawFd};
 /// - When dropped, the mmap is unmapped and fd is closed
 /// - If other processes have mmap'd the fd, their mappings remain valid
 ///   (kernel keeps the memfd alive until all references are gone)
+///
+/// # Mutability
+/// Buffers from `new()` are writable, and buffers from `reopen()` are read-only.
+/// Writes are visible to every process that maps the memory, and callers need to
+/// coordinate them with reads in the other processes.
 pub struct MemfdBuffer {
     /// Raw pointer to the aligned data region
     ptr: *mut u8,
@@ -75,6 +80,8 @@ pub struct MemfdBuffer {
     mmap_len: usize,
     /// File descriptor for the memfd (for sharing with other processes)
     fd: RawFd,
+    /// True for reopened buffers, which are mapped without write access
+    read_only: bool,
 }
 
 // SAFETY: The memfd memory is anonymous and can be safely shared between threads.
@@ -169,10 +176,11 @@ impl MemfdBuffer {
             len: size,
             mmap_len: total_size,
             fd,
+            read_only: false,
         })
     }
 
-    /// Reopen an existing memfd from another process.
+    /// Reopen an existing memfd from another process as a read-only buffer.
     ///
     /// Uses `/proc/{pid}/fd/{fd}` to access the memfd from the creator process.
     ///
@@ -182,7 +190,7 @@ impl MemfdBuffer {
     /// * `size` - Expected size of the usable buffer region
     ///
     /// # Returns
-    /// A MemfdBuffer backed by the same memory, or IO error
+    /// A read-only MemfdBuffer backed by the same memory, or IO error
     ///
     /// # Security
     /// Requires either:
@@ -197,7 +205,7 @@ impl MemfdBuffer {
 
         let path = format!("/proc/{}/fd/{}", creator_pid, fd);
 
-        let file = OpenOptions::new().read(true).write(true).open(&path)?;
+        let file = OpenOptions::new().read(true).open(&path)?;
 
         // Match what `new()` allocates: caller's requested size plus the
         // 64-byte alignment padding window. The producer-declared length is
@@ -226,7 +234,7 @@ impl MemfdBuffer {
             libc::mmap(
                 std::ptr::null_mut(),
                 total_size,
-                libc::PROT_READ | libc::PROT_WRITE,
+                libc::PROT_READ,
                 libc::MAP_SHARED,
                 our_fd,
                 0,
@@ -259,6 +267,7 @@ impl MemfdBuffer {
             len: size,
             mmap_len: total_size,
             fd: owned_fd,
+            read_only: true,
         })
     }
 
@@ -290,8 +299,12 @@ impl MemfdBuffer {
     }
 
     /// Get the data as a mutable slice.
+    ///
+    /// # Panics
+    /// Panics for buffers from `reopen()`, which are read-only.
     #[inline]
     pub fn as_mut_slice(&mut self) -> &mut [u8] {
+        assert!(!self.read_only, "MemfdBuffer: reopened buffers are read-only");
         unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
     }
 }
@@ -433,7 +446,11 @@ impl SharedBuffer {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use std::env;
     use std::fs::read_link;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::process::{self, Command};
+    use std::ptr;
 
     use super::*;
     use crate::Buffer;
@@ -482,6 +499,82 @@ mod tests {
 
         // Verify we see the same data
         assert_eq!(&reopened.as_slice()[..data.len()], data);
+    }
+
+    #[test]
+    #[should_panic(expected = "reopened buffers are read-only")]
+    fn test_reopened_buffer_rejects_mutable_access() {
+        let memfd = MemfdBuffer::new("reject_mut", 8).expect("Failed to create memfd");
+        let mut reopened = MemfdBuffer::reopen(process::id(), memfd.fd(), 8).unwrap();
+        reopened.as_mut_slice();
+    }
+
+    /// Environment variable with the creator's process ID and file descriptor.
+    const CREATOR_ENV: &str = "MINARROW_MEMFD_TEST_CREATOR";
+
+    #[test]
+    fn test_second_process_reads_and_cannot_write() {
+        // The second process runs this same test with `CREATOR_ENV` set.
+        if let Ok(creator) = env::var(CREATOR_ENV) {
+            let (pid, fd) = creator.split_once(':').unwrap();
+            check_from_second_process(pid.parse().unwrap(), fd.parse().unwrap());
+            return;
+        }
+
+        let mut memfd = MemfdBuffer::new("two_process", 16).expect("Failed to create memfd");
+        memfd.as_mut_slice().copy_from_slice(&[7; 16]);
+
+        // Test names leave out the crate name that `module_path!` starts with.
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let test = format!("{module}::test_second_process_reads_and_cannot_write");
+        let output = Command::new(env::current_exe().unwrap())
+            .args([test.as_str(), "--exact"])
+            .env(CREATOR_ENV, format!("{}:{}", process::id(), memfd.fd()))
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}{stderr}");
+        assert!(stdout.contains("1 passed"), "{stdout}{stderr}");
+        assert_eq!(memfd.as_slice(), &[7; 16]);
+    }
+
+    fn check_from_second_process(pid: u32, fd: RawFd) {
+        let mut reopened = MemfdBuffer::reopen(pid, fd, 16).expect("Failed to reopen memfd");
+        assert_eq!(reopened.as_slice(), &[7; 16]);
+        assert!(catch_unwind(AssertUnwindSafe(|| reopened.as_mut_slice()[0] = 1)).is_err());
+
+        // The kernel refuses write access to the existing mapping, as the file
+        // descriptor is read-only.
+        let result = unsafe {
+            libc::mprotect(
+                reopened.mmap_ptr.cast(),
+                reopened.mmap_len,
+                libc::PROT_READ | libc::PROT_WRITE,
+            )
+        };
+        assert_eq!(result, -1);
+        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::EACCES));
+
+        // New writable mappings of the file descriptor are refused as well.
+        let mapping = unsafe {
+            libc::mmap(
+                ptr::null_mut(),
+                16,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                reopened.fd(),
+                0,
+            )
+        };
+        assert_eq!(mapping, libc::MAP_FAILED);
+        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::EACCES));
+
+        // Typed buffers copy on write.
+        let mut buffer = Buffer::<u32>::from_memfd_remote(pid, fd, 4).unwrap();
+        buffer.push(1);
+        assert_eq!(buffer.len(), 5);
+        assert_eq!(reopened.as_slice(), &[7; 16]);
     }
 
     #[test]

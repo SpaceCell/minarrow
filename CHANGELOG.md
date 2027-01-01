@@ -73,6 +73,7 @@ While some of these improvements introduce breaking changes, making them at this
 - `all_ne` now returns `true` only when every corresponding bit differs, as documented.
 - `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` now accept multiple input collection types, consistent with the other array macros.
 - Removed `Duration32` to align with the Arrow specification. `Duration64` now supports all duration time units.
+- Buffers opened through `MemfdBuffer::reopen` and `Buffer::from_memfd_remote` are now read-only, and `MemfdBuffer::as_mut_slice` panics on them. `Buffer::from_memfd` and `Buffer::from_memfd_remote` accept numeric types only, through the `Numeric` trait.
 
 #### C ABI and type changes
 

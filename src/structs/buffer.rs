@@ -89,6 +89,8 @@ use crate::log::warn;
 use crate::Vec64;
 use crate::structs::shared_buffer::SharedBuffer;
 use crate::traits::print::{MAX_PREVIEW, preview_len};
+#[cfg(all(target_os = "linux", feature = "memfd"))]
+use crate::traits::type_unions::Numeric;
 
 /// # Buffer
 ///
@@ -460,8 +462,21 @@ impl<T> Buffer<T> {
     ///
     /// # Platform
     /// Linux only - `memfd_create` is a Linux-specific syscall
+    ///
+    /// # Element types
+    /// Limited to numbers through [`Numeric`], as they are valid for any bytes that
+    /// the memory contains.
+    ///
+    /// ```rust,compile_fail,E0277
+    /// use minarrow::Buffer;
+    ///
+    /// let buffer = Buffer::<&'static str>::from_memfd("my_data", 8);
+    /// ```
     #[cfg(all(target_os = "linux", feature = "memfd"))]
-    pub fn from_memfd(name: &str, len: usize) -> std::io::Result<Self> {
+    pub fn from_memfd(name: &str, len: usize) -> std::io::Result<Self>
+    where
+        T: Numeric,
+    {
         use std::io::{Error, ErrorKind};
 
         use crate::structs::shared_buffer::MemfdBuffer;
@@ -485,7 +500,8 @@ impl<T> Buffer<T> {
     /// Open a memfd-backed buffer from another process.
     ///
     /// Uses `/proc/{pid}/fd/{fd}` to access the memfd from the creator process.
-    /// The result shares the same physical memory as the original buffer.
+    /// The result shares the same physical memory as the original buffer, and is
+    /// read-only. Operations that modify it copy the data first.
     ///
     /// # Arguments
     /// * `creator_pid` - PID of the process that created the memfd
@@ -502,12 +518,25 @@ impl<T> Buffer<T> {
     ///
     /// # Platform
     /// Linux only
+    ///
+    /// # Element types
+    /// Limited to numbers through [`Numeric`], as they are valid for any bytes that
+    /// the memory contains.
+    ///
+    /// ```rust,compile_fail,E0277
+    /// use minarrow::Buffer;
+    ///
+    /// let buffer = Buffer::<bool>::from_memfd_remote(1, 3, 8);
+    /// ```
     #[cfg(all(target_os = "linux", feature = "memfd"))]
     pub fn from_memfd_remote(
         creator_pid: u32,
         fd: std::os::unix::io::RawFd,
         len: usize,
-    ) -> std::io::Result<Self> {
+    ) -> std::io::Result<Self>
+    where
+        T: Numeric,
+    {
         use std::io::{Error, ErrorKind};
 
         use crate::structs::shared_buffer::MemfdBuffer;
