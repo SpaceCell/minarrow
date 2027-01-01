@@ -2581,7 +2581,7 @@ mod tests {
                     FieldArray::from_arr(
                         $name,
                         Array::TextArray(TextArray::$variant(Arc::new(CategoricalArray {
-                            null_mask: Some(null_mask()),
+                            null_mask: null_mask(),
                             ..array
                         }))),
                     )

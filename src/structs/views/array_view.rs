@@ -2659,7 +2659,7 @@ mod tests {
         let categorical = CategoricalArray::<u32>::from_slices(&codes, &dictionary);
         let array = Array::from_categorical32(CategoricalArray {
             data: shared_buffer(&codes),
-            null_mask: Some(shared_bitmask(&nulls)),
+            null_mask: shared_bitmask(&nulls),
             ..categorical
         });
         let first = ArrayV::new(array.clone(), 0, 5).to_array();
@@ -2671,7 +2671,7 @@ mod tests {
         };
         assert!(a.data.is_shared());
         assert_eq!(a.data.as_slice(), &codes[..20]);
-        assert_eq!(mask_bits(a.null_mask.as_ref(), 20).unwrap(), nulls[..20]);
+        assert_eq!(mask_bits(a.null_mask(), 20).unwrap(), nulls[..20]);
     }
 
     #[cfg(feature = "decimal")]

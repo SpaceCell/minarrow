@@ -1146,7 +1146,7 @@ pub(crate) fn consolidate_array_arena(chunks: &[&Array], dtype: &ArrowType) -> A
                     .iter()
                     .map(|a| {
                         if let Array::TextArray(TextArray::Categorical32(c)) = a {
-                            (c.data.as_slice() as &[u32], c.null_mask.as_ref())
+                            (c.data.as_slice() as &[u32], c.null_mask())
                         } else {
                             unreachable!()
                         }
@@ -1170,7 +1170,7 @@ pub(crate) fn consolidate_array_arena(chunks: &[&Array], dtype: &ArrowType) -> A
                     .iter()
                     .map(|a| {
                         if let Array::TextArray(TextArray::Categorical8(c)) = a {
-                            (c.data.as_slice() as &[u8], c.null_mask.as_ref())
+                            (c.data.as_slice() as &[u8], c.null_mask())
                         } else {
                             unreachable!()
                         }
@@ -1194,7 +1194,7 @@ pub(crate) fn consolidate_array_arena(chunks: &[&Array], dtype: &ArrowType) -> A
                     .iter()
                     .map(|a| {
                         if let Array::TextArray(TextArray::Categorical16(c)) = a {
-                            (c.data.as_slice() as &[u16], c.null_mask.as_ref())
+                            (c.data.as_slice() as &[u16], c.null_mask())
                         } else {
                             unreachable!()
                         }
@@ -1218,7 +1218,7 @@ pub(crate) fn consolidate_array_arena(chunks: &[&Array], dtype: &ArrowType) -> A
                     .iter()
                     .map(|a| {
                         if let Array::TextArray(TextArray::Categorical64(c)) = a {
-                            (c.data.as_slice() as &[u64], c.null_mask.as_ref())
+                            (c.data.as_slice() as &[u64], c.null_mask())
                         } else {
                             unreachable!()
                         }

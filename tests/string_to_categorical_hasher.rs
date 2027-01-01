@@ -114,7 +114,7 @@ fn assert_same_outcome<I: Integer + Debug>(
         (Ok(Ok(new)), Ok(Ok(old))) => {
             assert_eq!(&new.data[..], &old.data[..], "codes differ: {context}");
             assert_eq!(new.unique_values(), old.unique_values(), "dictionary differs: {context}");
-            assert_eq!(new.null_mask, old.null_mask, "null mask differs: {context}");
+            assert_eq!(new.null_mask(), old.null_mask(), "null mask differs: {context}");
             assert_eq!(new, old, "arrays differ: {context}");
         }
         (Ok(Err(new)), Ok(Err(old))) => assert_eq!(new, old, "errors differ: {context}"),

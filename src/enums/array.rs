@@ -1359,7 +1359,7 @@ impl Array {
                     arr.set_str(range.start, &v);
                     let code = arr.data[range.start];
                     arr.data.as_mut_slice()[range.start + 1..range.end].fill(code);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1370,7 +1370,7 @@ impl Array {
                     arr.set_str(range.start, &v);
                     let code = arr.data[range.start];
                     arr.data.as_mut_slice()[range.start + 1..range.end].fill(code);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1380,7 +1380,7 @@ impl Array {
                     arr.set_str(range.start, &v);
                     let code = arr.data[range.start];
                     arr.data.as_mut_slice()[range.start + 1..range.end].fill(code);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1391,7 +1391,7 @@ impl Array {
                     arr.set_str(range.start, &v);
                     let code = arr.data[range.start];
                     arr.data.as_mut_slice()[range.start + 1..range.end].fill(code);
-                    if let Some(mask) = &mut arr.null_mask {
+                    if let Some(mask) = arr.null_mask_mut() {
                         mask.set_range(range.start, range.end, true);
                     }
                 }
@@ -1622,7 +1622,7 @@ impl Array {
                         data[d] = src_data[s];
                     }
                 } else {
-                    let src_mask = $src.null_mask.as_ref();
+                    let src_mask = $src.null_mask();
                     let src_values = $src.unique_values();
                     let mut remap = vec![None; src_values.len()];
                     for (&d, &s) in dst_idx.iter().zip(src_idx) {
@@ -2687,12 +2687,12 @@ impl Array {
                 #[cfg(feature = "large_string")]
                 TextArray::String64(arr) => arr.null_mask(),
                 #[cfg(feature = "default_categorical_8")]
-                TextArray::Categorical8(arr) => arr.null_mask.as_ref(),
+                TextArray::Categorical8(arr) => arr.null_mask(),
                 #[cfg(feature = "extended_categorical")]
-                TextArray::Categorical16(arr) => arr.null_mask.as_ref(),
-                TextArray::Categorical32(arr) => arr.null_mask.as_ref(),
+                TextArray::Categorical16(arr) => arr.null_mask(),
+                TextArray::Categorical32(arr) => arr.null_mask(),
                 #[cfg(feature = "extended_categorical")]
-                TextArray::Categorical64(arr) => arr.null_mask.as_ref(),
+                TextArray::Categorical64(arr) => arr.null_mask(),
                 TextArray::Null => None,
             },
             #[cfg(feature = "datetime")]
@@ -2966,12 +2966,12 @@ impl Array {
                     #[cfg(feature = "default_categorical_8")]
                     CategoricalIndexType::UInt8 => {
                         let mut arr = CategoricalArray::<u8>::from_vec(strs, None);
-                        arr.null_mask = Some(mask);
+                        arr.set_null_mask(Some(mask));
                         Array::TextArray(TextArray::Categorical8(Arc::new(arr)))
                     }
                     CategoricalIndexType::UInt32 => {
                         let mut arr = CategoricalArray::<u32>::from_vec(strs, None);
-                        arr.null_mask = Some(mask);
+                        arr.set_null_mask(Some(mask));
                         Array::TextArray(TextArray::Categorical32(Arc::new(arr)))
                     }
                     #[cfg(feature = "extended_categorical")]
@@ -4166,18 +4166,18 @@ impl Array {
                 TextArray::String64(a) => a.null_mask().map(|m| (m.as_ptr(), m.len())),
                 #[cfg(feature = "default_categorical_8")]
                 TextArray::Categorical8(a) => {
-                    a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity()))
+                    a.null_mask().map(|m| (m.as_ptr(), m.capacity()))
                 }
                 #[cfg(feature = "extended_categorical")]
                 TextArray::Categorical16(a) => {
-                    a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity()))
+                    a.null_mask().map(|m| (m.as_ptr(), m.capacity()))
                 }
                 TextArray::Categorical32(a) => {
-                    a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity()))
+                    a.null_mask().map(|m| (m.as_ptr(), m.capacity()))
                 }
                 #[cfg(feature = "extended_categorical")]
                 TextArray::Categorical64(a) => {
-                    a.null_mask.as_ref().map(|m| (m.as_ptr(), m.capacity()))
+                    a.null_mask().map(|m| (m.as_ptr(), m.capacity()))
                 }
                 TextArray::Null => None,
             },
@@ -7460,7 +7460,7 @@ mod macro_tests {
                 assert_eq!(a.get_str(1), Some("y"));
                 assert_eq!(a.get_str(2), Some("x"));
                 assert_eq!(a.get_str(3), Some("z"));
-                assert!(a.null_mask.is_none());
+                assert!(a.null_mask().is_none());
             } else {
                 panic!("Wrong variant");
             }
@@ -7507,7 +7507,7 @@ mod macro_tests {
                 assert_eq!(a.get_str(0), Some("red"));
                 assert_eq!(a.get_str(1), None);
                 assert_eq!(a.get_str(2), Some("blue"));
-                assert!(a.null_mask.is_some());
+                assert!(a.null_mask().is_some());
             } else {
                 panic!("Wrong variant");
             }
@@ -7909,7 +7909,7 @@ mod arr_macro_extensions_tests {
         match arr {
             Array::TextArray(TextArray::Categorical32(a)) => {
                 assert_eq!(a.get_str(0), Some("red"));
-                let mask = a.null_mask.as_ref().expect("expected mask");
+                let mask = a.null_mask().expect("expected mask");
                 assert_eq!(mask.get(1), false);
             }
             _ => panic!("expected Categorical32 Array"),

@@ -716,7 +716,7 @@ macro_rules! cat_to_string {
                     offsets.push(pos);
                 }
 
-                Ok(StringArray::from_parts(offsets, data, src.null_mask.clone()))
+                Ok(StringArray::from_parts(offsets, data, src.null_mask().cloned()))
             }
         }
     };
@@ -787,7 +787,7 @@ macro_rules! cat_to_cat_widen {
             fn from(src: &CategoricalArray<$src>) -> Self {
                 let data = src.data.iter().map(|&x| x as $dst).collect();
                 let values: Vec<String> = src.unique_values().to_vec();
-                CategoricalArray::from_parts(data, $crate::Vec64::from(values), src.null_mask.clone())
+                CategoricalArray::from_parts(data, $crate::Vec64::from(values), src.null_mask().cloned())
             }
         }
     };
@@ -804,7 +804,7 @@ macro_rules! cat_to_cat_narrow {
                     data.push(match <$dst>::try_from(v) {
                         Ok(code) => code,
                         // Null rows may contain codes that do not fit, which are replaced with 0.
-                        Err(_) if src.null_mask.as_ref().is_some_and(|mask| !mask.get(i)) => 0,
+                        Err(_) if src.null_mask().is_some_and(|mask| !mask.get(i)) => 0,
                         Err(_) => {
                             return Err(MinarrowError::Overflow {
                                 value: v.to_string(),
@@ -2037,7 +2037,7 @@ mod tests {
         let mut src = Arc::unwrap_or_clone(arr_cat32!("c", "d").str().cat32());
         let narrowed = CategoricalArray::<u8>::try_from(&src).unwrap();
         assert_eq!(narrowed.data.as_slice(), &[0, 1]);
-        assert!(narrowed.null_mask.is_none());
+        assert!(narrowed.null_mask().is_none());
 
         // The second row is null, with code 9999.
         src.set_null(1);

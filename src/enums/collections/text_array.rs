@@ -158,12 +158,12 @@ impl TextArray {
             #[cfg(feature = "large_string")]
             TextArray::String64(arr) => arr.null_mask(),
             #[cfg(feature = "default_categorical_8")]
-            TextArray::Categorical8(arr) => arr.null_mask.as_ref(),
+            TextArray::Categorical8(arr) => arr.null_mask(),
             #[cfg(feature = "extended_categorical")]
-            TextArray::Categorical16(arr) => arr.null_mask.as_ref(),
-            TextArray::Categorical32(arr) => arr.null_mask.as_ref(),
+            TextArray::Categorical16(arr) => arr.null_mask(),
+            TextArray::Categorical32(arr) => arr.null_mask(),
             #[cfg(feature = "extended_categorical")]
-            TextArray::Categorical64(arr) => arr.null_mask.as_ref(),
+            TextArray::Categorical64(arr) => arr.null_mask(),
             TextArray::Null => None,
         }
     }

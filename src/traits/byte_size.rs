@@ -213,7 +213,7 @@ impl<T: crate::traits::type_unions::Integer> ByteSize for CategoricalArray<T> {
         // sharing group owns the allocation.
         let struct_bytes = self.unique_values().len() * std::mem::size_of::<String>();
         let character_bytes: usize = self.unique_values().iter().map(|s| s.capacity()).sum();
-        let mask_bytes = self.null_mask.as_ref().map_or(0, |m| m.est_bytes());
+        let mask_bytes = self.null_mask.est_bytes();
         data_bytes + struct_bytes + character_bytes + mask_bytes
     }
 
@@ -224,7 +224,7 @@ impl<T: crate::traits::type_unions::Integer> ByteSize for CategoricalArray<T> {
         let dict_bytes: usize = self.unique_values().iter().map(|s| s.len()).sum();
         self.data.logical_bytes()
             + dict_bytes
-            + self.null_mask.as_ref().map_or(0, |m| m.logical_bytes())
+            + self.null_mask.logical_bytes()
     }
 }
 
@@ -574,7 +574,7 @@ impl ByteSize for ArrayV {
                         arr.unique_values().iter().map(|s| s.len()).sum();
                     len * size_of::<u8>()
                         + dict_bytes
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 #[cfg(feature = "extended_categorical")]
                 TextArray::Categorical16(arr) => {
@@ -582,14 +582,14 @@ impl ByteSize for ArrayV {
                         arr.unique_values().iter().map(|s| s.len()).sum();
                     len * size_of::<u16>()
                         + dict_bytes
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 TextArray::Categorical32(arr) => {
                     let dict_bytes: usize =
                         arr.unique_values().iter().map(|s| s.len()).sum();
                     len * size_of::<u32>()
                         + dict_bytes
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 #[cfg(feature = "extended_categorical")]
                 TextArray::Categorical64(arr) => {
@@ -597,7 +597,7 @@ impl ByteSize for ArrayV {
                         arr.unique_values().iter().map(|s| s.len()).sum();
                     len * size_of::<u64>()
                         + dict_bytes
-                        + arr.null_mask.as_ref().map_or(0, |_| (len + 7) / 8)
+                        + arr.null_mask().map_or(0, |_| (len + 7) / 8)
                 }
                 TextArray::Null => 0,
             },

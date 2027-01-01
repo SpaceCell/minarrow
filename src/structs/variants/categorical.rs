@@ -173,7 +173,7 @@ use ::vec64::Vec64;
 /// assert_eq!(arr.get_str(3), Some("cherry"));
 /// ```
 #[repr(C, align(64))]
-#[derive(PartialEq, Clone, Debug, Default)]
+#[derive(PartialEq, Clone, Default)]
 pub struct CategoricalArray<T: Integer> {
     /// Indices buffer (references into the dictionary).
     pub data: Buffer<T>,
@@ -183,8 +183,8 @@ pub struct CategoricalArray<T: Integer> {
     /// aligned across related categorical arrays. Consider
     /// [`unique_values()`](Self::unique_values) for reading the values as `&str`.
     pub dictionary: Arc<Dictionary<T>>,
-    /// Optional null mask (bit-packed; 1=valid, 0=null).
-    pub null_mask: Option<Bitmask>,
+    /// Optional null mask (bit-packed; 1=valid, 0=null). Empty is equivalent to `None`.
+    pub(crate) null_mask: Bitmask,
 }
 
 // Fail the build if the array exceeds two 64-byte cache lines on
@@ -198,6 +198,7 @@ const _: () = {
     let dictionary = size_of::<Buffer<u32>>();
     assert!(offset_of!(CategoricalArray<u32>, data) == 0);
     assert!(offset_of!(CategoricalArray<u32>, dictionary) == dictionary);
+    assert!(offset_of!(CategoricalArray<u32>, null_mask) == 64);
 };
 
 impl<T: Integer> CategoricalArray<T> {
@@ -264,7 +265,7 @@ impl<T: Integer> CategoricalArray<T> {
         Ok(Self {
             data,
             dictionary,
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
         })
     }
 
@@ -285,7 +286,7 @@ impl<T: Integer> CategoricalArray<T> {
         Self {
             data,
             dictionary,
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
         }
     }
 
@@ -304,9 +305,9 @@ impl<T: Integer> CategoricalArray<T> {
             null_mask: if null_mask {
                 // All-valid (1) default - reserved null mask slots default to
                 // valid under Arrow's 1=valid, 0=null convention.
-                Some(Bitmask::new_set_all(cap, true))
+                Bitmask::new_set_all(cap, true)
             } else {
-                None
+                Bitmask::default()
             },
         }
     }
@@ -350,7 +351,7 @@ impl<T: Integer> CategoricalArray<T> {
         Ok(Self {
             data: codes.into(),
             dictionary: Arc::new(Dictionary::from(unique_values)),
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
         })
     }
 
@@ -383,7 +384,7 @@ impl<T: Integer> CategoricalArray<T> {
         Self {
             data: data.into(),
             dictionary: Arc::new(Dictionary::from(unique_values)),
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
         }
     }
 
@@ -401,7 +402,7 @@ impl<T: Integer> CategoricalArray<T> {
         Self {
             data: Vec64::from_slice(indices).into(),
             dictionary: Arc::new(Dictionary::from(dict_values)),
-            null_mask: None,
+            null_mask: Bitmask::default(),
         }
     }
 
@@ -507,7 +508,7 @@ impl<T: Integer> CategoricalArray<T> {
         );
         self.data.push(code);
         let row = self.len() - 1;
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.set(row, true);
         }
         code
@@ -529,7 +530,7 @@ impl<T: Integer> CategoricalArray<T> {
         // SAFETY: the caller ensures that the data has capacity for `idx`.
         unsafe { self.data.push_unchecked(code) };
         // An absent mask means all values are valid, so only touch an existing mask.
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             // SAFETY: the caller ensures that the null mask has space for `idx`.
             unsafe { mask.set_unchecked(idx, true) };
         }
@@ -550,7 +551,7 @@ impl<T: Integer> CategoricalArray<T> {
     /// Like `get`, but skips bounds checks.
     #[inline(always)]
     pub unsafe fn get_str_unchecked(&self, idx: usize) -> &str {
-        if let Some(mask) = &self.null_mask {
+        if let Some(mask) = self.null_mask() {
             if !unsafe { mask.get_unchecked(idx) } {
                 return "";
             }
@@ -572,7 +573,7 @@ impl<T: Integer> CategoricalArray<T> {
         self.data.as_mut_slice()[idx] = code;
 
         // Absent masks mean all values are valid, so only touch an existing one.
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.set(idx, true);
         }
     }
@@ -587,7 +588,7 @@ impl<T: Integer> CategoricalArray<T> {
         let data = self.data.as_mut_slice();
         data[idx] = code;
         // An absent mask means all values are valid, so only touch an existing mask.
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.set(idx, true);
         }
     }
@@ -671,7 +672,7 @@ impl<T: Integer> CategoricalArray<T> {
         Self {
             data: idx_buf.into(),
             dictionary: Arc::new(Dictionary::from(dict)),
-            null_mask: None,
+            null_mask: Bitmask::default(),
         }
     }
 
@@ -685,7 +686,7 @@ impl<T: Integer> CategoricalArray<T> {
         Self {
             data: indices.into(),
             dictionary: Arc::new(Dictionary::from(unique_values)),
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
         }
     }
 
@@ -711,7 +712,8 @@ impl<T: Integer> CategoricalArray<T> {
     /// which remaps divergent codes.
     pub fn compact_dict(&mut self) {
         let codes = self.data.as_mut_slice();
-        let kept = compact_codes(codes, self.null_mask.as_ref(), self.dictionary.values());
+        let null_mask = Some(&self.null_mask).filter(|m| !m.is_empty());
+        let kept = compact_codes(codes, null_mask, self.dictionary.values());
         self.dictionary = Arc::new(Dictionary::from(kept));
     }
 
@@ -736,7 +738,7 @@ impl<T: Integer> CategoricalArray<T> {
             }
         }
 
-        StringArray::from_parts(offsets, data, self.null_mask.clone())
+        StringArray::from_parts(offsets, data, self.null_mask().cloned())
     }
 }
 
@@ -750,14 +752,14 @@ impl<T: Integer> CategoricalArray<T> {
     /// when the index buffer is owned.
     pub(crate) fn shared_window(&self, offset: usize, len: usize) -> Option<Self> {
         let data = self.data.shared_window(offset, len)?;
-        let null_mask = self.null_mask.as_ref().map(|m| {
+        let null_mask = self.null_mask().map(|m| {
             m.shared_window(offset, len)
                 .unwrap_or_else(|| m.slice_clone(offset, len))
         });
         Some(Self {
             data,
             dictionary: self.dictionary.clone(),
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
         })
     }
 
@@ -767,14 +769,14 @@ impl<T: Integer> CategoricalArray<T> {
     /// If any of these buffers are owned and the `Arc` has multiple strong
     /// references, the array is cloned before conversion.
     pub(crate) fn into_shared(self: Arc<Self>) -> Arc<Self> {
-        let mask_owned = self.null_mask.as_ref().is_some_and(|m| m.bits.is_owned());
+        let mask_owned = self.null_mask().is_some_and(|m| m.bits.is_owned());
         if !self.data.is_owned() && !mask_owned {
             return self;
         }
         let arr = Arc::try_unwrap(self).unwrap_or_else(|arc| (*arc).clone());
         Arc::new(Self {
             data: arr.data.into_shared(),
-            null_mask: arr.null_mask.map(Bitmask::into_shared),
+            null_mask: if mask_owned { arr.null_mask.into_shared() } else { arr.null_mask },
             ..arr
         })
     }
@@ -799,7 +801,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
     /// Panics if `start > end` or `end > len`.
     fn delete_range(&mut self, start: usize, end: usize) {
         self.data.delete_range(start, end);
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.delete_range(start, end);
         }
     }
@@ -850,7 +852,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
     /// - `self.data[idx]` yields a valid index into `self.unique_values`
     #[inline]
     unsafe fn get_unchecked(&self, idx: usize) -> Option<&str> {
-        if let Some(mask) = &self.null_mask {
+        if let Some(mask) = self.null_mask() {
             if !mask.get(idx) {
                 return None;
             }
@@ -872,7 +874,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         let data = self.data.as_mut_slice();
         data[idx] = code;
         // An absent mask means all values are valid, so only touch an existing mask.
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.set(idx, true);
         }
     }
@@ -972,13 +974,12 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
 
         let data = Vec64::from_slice(&self.data[offset..offset + len]);
         let null_mask = self
-            .null_mask
-            .as_ref()
+            .null_mask()
             .map(|nm| nm.slice_clone(offset, len));
         Self {
             data: data.into(),
             dictionary: self.dictionary.clone(),
-            null_mask,
+            null_mask: null_mask.unwrap_or_default(),
         }
     }
 
@@ -994,8 +995,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
 
     /// Returns the total number of nulls.
     fn null_count(&self) -> usize {
-        self.null_mask
-            .as_ref()
+        self.null_mask()
             .map(|m| m.count_zeros())
             .unwrap_or(0)
     }
@@ -1029,17 +1029,17 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
 
     /// Returns a reference to the null bitmask
     fn null_mask(&self) -> Option<&Bitmask> {
-        self.null_mask.as_ref()
+        (self.null_mask.len() != 0).then_some(&self.null_mask)
     }
 
     /// Returns a mutable reference to the null bitmask
     fn null_mask_mut(&mut self) -> Option<&mut Bitmask> {
-        self.null_mask.as_mut()
+        (self.null_mask.len() != 0).then_some(&mut self.null_mask)
     }
 
     /// Sets the bitmask from a supplied one or `None`
     fn set_null_mask(&mut self, mask: Option<Bitmask>) {
-        self.null_mask = mask
+        self.null_mask = mask.unwrap_or_default();
     }
 
     fn adjacent_window(&self, other: &Self) -> Option<Self> {
@@ -1050,7 +1050,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
             return None;
         }
         let data = self.data.adjacent_window(&other.data)?;
-        let null_mask = match (&self.null_mask, &other.null_mask) {
+        let null_mask = match (self.null_mask(), other.null_mask()) {
             (None, None) => None,
             // Join the null masks without copying when they are consecutive windows
             // over one allocation. Otherwise, copy both into a new mask, treating a
@@ -1077,7 +1077,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         // replace.
         let mut joined = self.clone();
         joined.data = data;
-        joined.null_mask = null_mask;
+        joined.set_null_mask(null_mask);
         Some(joined)
     }
 
@@ -1243,7 +1243,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         }
 
         // Handle null masks with unchecked operations
-        match (self.null_mask.as_mut(), other.null_mask.as_ref()) {
+        match (self.null_mask_mut(), other.null_mask()) {
             (Some(self_mask), Some(other_mask)) => {
                 let mut new_mask = Bitmask::new_set_all(new_len, true);
                 for i in 0..index {
@@ -1284,7 +1284,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
                         new_mask.set_unchecked(index + i, other_mask.get_unchecked(i));
                     }
                 }
-                self.null_mask = Some(new_mask);
+                self.set_null_mask(Some(new_mask));
             }
             (None, None) => {}
         }
@@ -1308,13 +1308,13 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         let after_data = self.data.split_off(index);
 
         // Split null mask
-        let after_mask = self.null_mask.as_mut().map(|mask| mask.split_off(index));
+        let after_mask = self.null_mask_mut().map(|mask| mask.split_off(index));
 
         // Both arrays share the same dictionary handle through an Arc bump.
         let after = CategoricalArray {
             data: after_data,
             dictionary: self.dictionary.clone(),
-            null_mask: after_mask,
+            null_mask: after_mask.unwrap_or_default(),
         };
 
         Ok((self, after))
@@ -1333,7 +1333,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         // Extend the length to accommodate new elements
         self.data.resize(start_len + values.len(), T::from_usize(0));
         // Extend null mask if it exists
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.resize(start_len + values.len(), true);
         }
         for (i, value) in values.iter().enumerate() {
@@ -1344,7 +1344,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
             );
             let data = self.data.as_mut_slice();
             data[start_len + i] = code;
-            if let Some(mask) = &mut self.null_mask {
+            if let Some(mask) = self.null_mask_mut() {
                 unsafe { mask.set_unchecked(start_len + i, true) };
             }
         }
@@ -1359,7 +1359,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         // Extend the length to accommodate new elements
         self.data.resize(start_len + slice.len(), T::from_usize(0));
         // Extend null mask if it exists
-        if let Some(mask) = &mut self.null_mask {
+        if let Some(mask) = self.null_mask_mut() {
             mask.resize(start_len + slice.len(), true);
         }
         for (i, value) in slice.iter().enumerate() {
@@ -1370,7 +1370,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
             );
             let data = self.data.as_mut_slice();
             data[start_len + i] = code;
-            if let Some(mask) = &mut self.null_mask {
+            if let Some(mask) = self.null_mask_mut() {
                 unsafe { mask.set_unchecked(start_len + i, true) };
             }
         }
@@ -1455,7 +1455,7 @@ impl<T: Integer + Send + Sync> CategoricalArray<T> {
         end: usize,
     ) -> impl ParallelIterator<Item = &str> + '_ {
         use rayon::prelude::*;
-        let null_mask = self.null_mask.as_ref();
+        let null_mask = self.null_mask();
         let dict = self.unique_values();
         let idx_buf = &self.data;
         debug_assert!(start <= end && end <= idx_buf.len());
@@ -1476,7 +1476,7 @@ impl<T: Integer + Send + Sync> CategoricalArray<T> {
         end: usize,
     ) -> impl ParallelIterator<Item = Option<&str>> + '_ {
         use rayon::prelude::*;
-        let null_mask = self.null_mask.as_ref();
+        let null_mask = self.null_mask();
         let dict = self.unique_values();
         let idx_buf = &self.data;
         debug_assert!(start <= end && end <= idx_buf.len());
@@ -1497,7 +1497,7 @@ impl<T: Integer + Send + Sync> CategoricalArray<T> {
         end: usize,
     ) -> impl rayon::prelude::ParallelIterator<Item = &str> + '_ {
         use rayon::prelude::*;
-        let null_mask = self.null_mask.as_ref();
+        let null_mask = self.null_mask();
         let dict = self.unique_values();
         let idx_buf = &self.data;
         (start..end).into_par_iter().map(move |i| {
@@ -1519,7 +1519,7 @@ impl<T: Integer + Send + Sync> CategoricalArray<T> {
         end: usize,
     ) -> impl rayon::prelude::ParallelIterator<Item = Option<&str>> + '_ {
         use rayon::prelude::*;
-        let null_mask = self.null_mask.as_ref();
+        let null_mask = self.null_mask();
         let dict = self.unique_values();
         let idx_buf = &self.data;
         (start..end).into_par_iter().map(move |i| {
@@ -1568,7 +1568,7 @@ impl<'a, T: Integer> crate::traits::consolidate::Consolidate
 
         if all_same_dict {
             let total_len: usize = self.iter().map(|(_, _, len)| *len).sum();
-            let has_nulls = self.iter().any(|(arr, _, _)| arr.null_mask.is_some());
+            let has_nulls = self.iter().any(|(arr, _, _)| arr.null_mask().is_some());
 
             let mut result_data: Vec64<T> = Vec64::with_capacity(total_len);
             let mut result_mask: Option<Bitmask> = if has_nulls {
@@ -1724,6 +1724,16 @@ impl_arc_masked_array!(
 
 impl_array_ref_deref!(CategoricalArray<T>: Integer);
 
+impl<T: Integer + Debug> Debug for CategoricalArray<T> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CategoricalArray")
+            .field("data", &self.data)
+            .field("dictionary", &self.dictionary)
+            .field("null_mask", &(self.null_mask.len() != 0).then_some(&self.null_mask))
+            .finish()
+    }
+}
+
 impl<T> Display for CategoricalArray<T>
 where
     T: Integer + std::fmt::Debug,
@@ -1817,11 +1827,33 @@ mod tests {
     }
 
     #[test]
+    fn empty_null_mask_reads_as_none() {
+        let cities = || Arc::unwrap_or_clone(arr_cat32!("Perth", "Sydney", "Hobart").str().cat32());
+        let mut arr = cities();
+        assert_eq!(arr.null_mask(), None);
+        assert_eq!(arr.null_mask.bits.capacity(), 0);
+
+        arr.set_null_mask(Some(Bitmask::new_set_all(3, true)));
+        assert!(arr.is_nullable());
+        arr.set_null_mask(Some(Bitmask::default()));
+        assert!(!arr.is_nullable());
+        assert!(arr.null_mask_mut().is_none());
+        assert_eq!(arr, cities());
+
+        arr.set_null(1);
+        assert_eq!(arr.null_mask(), Some(&Bitmask::from_bools(&[true, false, true])));
+        assert_eq!(arr.iter_str_opt().collect::<Vec<_>>(), [Some("Perth"), None, Some("Hobart")]);
+        assert!(format!("{arr:?}").contains("null_mask: Some(Bitmask { len: 3, ones: 2, zeros: 1"));
+        arr.set_null_mask(None);
+        assert!(format!("{arr:?}").ends_with("null_mask: None }"));
+    }
+
+    #[test]
     fn test_new_and_with_capacity() {
         let mut arr = CategoricalArray::<u32>::with_capacity(8, None, true);
         assert_eq!(arr.len(), 0);
         assert!(arr.data.capacity() >= 8);
-        assert!(arr.null_mask.is_some());
+        assert!(arr.null_mask().is_some());
 
         // Reserved null-mask slots must default to valid (1).
         assert_eq!(arr.null_count(), 0);
@@ -1953,7 +1985,7 @@ mod tests {
     fn test_categorical_set_and_get() {
         let mut arr = CategoricalArray::<u32>::from_values(["a", "b", "c"].iter().cloned());
         // initial null mask none => all valid
-        assert!(arr.null_mask.is_none());
+        assert!(arr.null_mask().is_none());
 
         // set index 1 to "d" (new entry)
         arr.set_str(1, "d");
@@ -1972,14 +2004,14 @@ mod tests {
     #[test]
     fn test_categorical_set_unchecked_and_null_mask() {
         let mut arr = CategoricalArray::<u32>::from_values(["x", "y", "z"].iter().cloned());
-        arr.null_mask = Some(bm(&[true, false, true]));
+        arr.set_null_mask(Some(bm(&[true, false, true])));
 
         // unsafe unchecked set index 1 to "w"
         unsafe { arr.set_str_unchecked(1, "w") };
         // now index 1 should be "w"
         assert_eq!(arr.get(1), Some("w"));
         // null mask at 1 now true
-        let mask = arr.null_mask.as_ref().unwrap();
+        let mask = arr.null_mask().unwrap();
         assert!(mask.get(1));
         // dictionary should contain "w"
         assert!(arr.unique_values().contains(&"w".to_string()));
@@ -2294,7 +2326,7 @@ mod tests {
 
         assert_eq!(result.indices(), &[0, 1, 2, 0, 2]);
         assert_eq!(result.unique_values(), &["a", "b", "c"]);
-        assert!(result.null_mask.is_none());
+        assert!(result.null_mask().is_none());
     }
 
     #[test]
@@ -2311,7 +2343,7 @@ mod tests {
 
         assert_eq!(result.indices(), &[0, 1, 3, 0]);
         assert_eq!(result.unique_values(), &["a", "b", "c", "d"]);
-        assert!(result.null_mask.is_none());
+        assert!(result.null_mask().is_none());
     }
 
     // Code 9999 shows that the codes are appended as they are, because remapping looks up
@@ -2488,7 +2520,7 @@ mod tests {
             result.iter_opt().collect::<Vec<_>>(),
             [Some("a"), Some("b"), Some("c"), Some("d")]
         );
-        assert!(result.null_mask.is_none());
+        assert!(result.null_mask().is_none());
 
         second.set_null(1);
         second.data.as_mut_slice()[1] = 9999;
@@ -2526,7 +2558,7 @@ mod tests {
     #[test]
     fn insert_rows_without_a_null_mask_remaps_every_code() {
         let other = arr_cat32!("c", "a", "c").str().cat32();
-        assert!(other.null_mask.is_none());
+        assert!(other.null_mask().is_none());
 
         let mut arr = Arc::unwrap_or_clone(arr_cat32!("a", "b").str().cat32());
         arr.insert_rows(1, &other).unwrap();
@@ -2534,7 +2566,7 @@ mod tests {
         assert_eq!(arr.len(), 5);
         assert_eq!(arr.indices(), &[0, 2, 0, 2, 1]);
         assert_eq!(arr.unique_values(), &["a", "b", "c"]);
-        assert!(arr.null_mask.is_none());
+        assert!(arr.null_mask().is_none());
     }
 
     #[test]
@@ -2551,7 +2583,7 @@ mod tests {
 
         assert_eq!(arr.indices(), &[0, 3, 0, 1]);
         assert_eq!(arr.unique_values(), &["a", "b", "c", "d"]);
-        assert!(arr.null_mask.is_none());
+        assert!(arr.null_mask().is_none());
     }
 
     #[test]
@@ -2734,7 +2766,7 @@ mod parallel_tests {
     fn test_categoricalarray_par_iter_range_opt_unchecked() {
         let dict = vec64!["x".to_string(), "y".to_string(), "z".to_string()];
         let mut arr = CategoricalArray::<u32>::from_parts(vec64![1, 0, 2, 1, 0], dict, None);
-        arr.null_mask = Some(Bitmask::from_bools(&[true, false, true, false, true]));
+        arr.set_null_mask(Some(Bitmask::from_bools(&[true, false, true, false, true])));
         let out: Vec<Option<&str>> = arr.par_iter_range_opt_unchecked(0, 5).collect();
         assert_eq!(
             out,
@@ -2755,11 +2787,11 @@ mod parallel_tests {
         arr.push_str("a");
         arr.push_str("b");
         arr.push_str("c");
-        assert!(arr.null_mask.is_none());
+        assert!(arr.null_mask().is_none());
 
         arr.set_str(1, "z");
 
-        assert!(arr.null_mask.is_none());
+        assert!(arr.null_mask().is_none());
         assert_eq!(arr.get(0), Some("a"));
         assert_eq!(arr.get(1), Some("z"));
         assert_eq!(arr.get(2), Some("c"));

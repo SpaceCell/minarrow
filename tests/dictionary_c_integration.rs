@@ -17,7 +17,7 @@
 //!     cargo test --test dictionary_c_integration --features c_ffi_tests
 #[cfg(all(feature = "c_ffi_tests", test))]
 mod dictionary_c_integration {
-    use std::ffi::c_void;
+    use std::ffi::{c_int, c_void};
     use std::ptr;
     use std::slice::from_raw_parts;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,6 +37,8 @@ mod dictionary_c_integration {
 
         fn c_dictionary_get(array: *const c_void, code: usize) -> Text;
 
+        fn c_null_mask(array: *const c_void, expected: *const bool, len: usize) -> c_int;
+
         fn c_categorical_code(array: *const c_void, row: usize) -> u32;
     }
 
@@ -55,6 +57,12 @@ mod dictionary_c_integration {
         }
     }
 
+    fn c_reads_null_mask(array: &CategoricalArray<u32>, expected: &[bool]) -> bool {
+        // SAFETY: Both pointers are valid for the duration of the call, and C only
+        // reads through them.
+        unsafe { c_null_mask(ptr::from_ref(array).cast(), expected.as_ptr(), expected.len()) == 1 }
+    }
+
     #[test]
     fn c_reads_codes_and_strings() {
         let array = arr_cat32!("apple", "naïve 東京 🦀", "", "apple").str().cat32();
@@ -68,6 +76,17 @@ mod dictionary_c_integration {
         let array = arr_cat32_opt!(vec64![None::<&str>, Some("b")]).str().cat32();
         assert_eq!(c_strings(&array), ["b"]);
         assert!(c_strings(&CategoricalArray::default()).is_empty());
+    }
+
+    #[test]
+    fn c_reads_null_masks() {
+        let valid = [true, false, true];
+
+        let array = arr_cat32!("a", "b", "c").str().cat32();
+        assert!(c_reads_null_mask(&array, &[]));
+        let array = arr_cat32_opt!(Some("a"), None::<&str>, Some("c"));
+        assert!(c_reads_null_mask(&array.clone().str().cat32(), &valid));
+        assert!(c_reads_null_mask(&array.into_shared().str().cat32(), &valid));
     }
 
     #[test]
