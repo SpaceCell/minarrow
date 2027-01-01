@@ -8,7 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* The numeric, text and temporal arrays all share this layout. */
+/* Numeric, text and temporal arrays all share this layout. */
 typedef struct InnerArray {
     _Alignas(64) uint8_t number;
     const void *array;
