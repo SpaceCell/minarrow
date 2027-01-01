@@ -89,6 +89,8 @@ use crate::log::warn;
 use crate::Vec64;
 use crate::structs::shared_buffer::SharedBuffer;
 use crate::traits::print::{MAX_PREVIEW, preview_len};
+#[cfg(all(target_os = "linux", feature = "memfd"))]
+use crate::traits::type_unions::Numeric;
 
 /// # Buffer
 ///
@@ -438,7 +440,8 @@ impl<T> Buffer<T> {
     /// Create a buffer backed by memfd for zero-copy cross-process sharing.
     ///
     /// The buffer is allocated in a memfd (anonymous file-backed memory) that can
-    /// be shared with other processes by passing the file descriptor.
+    /// be shared with other processes by passing the file descriptor. Other processes can
+    /// read the buffer, but not write to it.
     ///
     /// # Arguments
     /// * `name` - Name for the memfd (visible in `/proc/pid/fd/`)
@@ -460,8 +463,21 @@ impl<T> Buffer<T> {
     ///
     /// # Platform
     /// Linux only - `memfd_create` is a Linux-specific syscall
+    ///
+    /// # Element types
+    /// Limited to numbers through [`Numeric`], as they are valid for any bytes that
+    /// the memory contains.
+    ///
+    /// ```rust,compile_fail,E0277
+    /// use minarrow::Buffer;
+    ///
+    /// let buffer = Buffer::<&'static str>::from_memfd("my_data", 8);
+    /// ```
     #[cfg(all(target_os = "linux", feature = "memfd"))]
-    pub fn from_memfd(name: &str, len: usize) -> std::io::Result<Self> {
+    pub fn from_memfd(name: &str, len: usize) -> std::io::Result<Self>
+    where
+        T: Numeric,
+    {
         use std::io::{Error, ErrorKind};
 
         use crate::structs::shared_buffer::MemfdBuffer;
@@ -469,7 +485,7 @@ impl<T> Buffer<T> {
         let byte_size = len.checked_mul(std::mem::size_of::<T>()).ok_or_else(|| {
             Error::new(ErrorKind::InvalidInput, "len * size_of::<T>() overflows")
         })?;
-        let memfd = MemfdBuffer::new(name, byte_size)?;
+        let memfd = MemfdBuffer::new(name, byte_size, false)?;
         // Use from_memfd_owner to preserve fd extraction capability
         let shared = SharedBuffer::from_memfd_owner(memfd);
 
@@ -485,7 +501,8 @@ impl<T> Buffer<T> {
     /// Open a memfd-backed buffer from another process.
     ///
     /// Uses `/proc/{pid}/fd/{fd}` to access the memfd from the creator process.
-    /// The result shares the same physical memory as the original buffer.
+    /// The result shares the same physical memory as the original buffer, and is
+    /// read-only. Operations that modify it copy the data first.
     ///
     /// # Arguments
     /// * `creator_pid` - PID of the process that created the memfd
@@ -502,12 +519,25 @@ impl<T> Buffer<T> {
     ///
     /// # Platform
     /// Linux only
+    ///
+    /// # Element types
+    /// Limited to numbers through [`Numeric`], as they are valid for any bytes that
+    /// the memory contains.
+    ///
+    /// ```rust,compile_fail,E0277
+    /// use minarrow::Buffer;
+    ///
+    /// let buffer = Buffer::<bool>::from_memfd_remote(1, 3, 8);
+    /// ```
     #[cfg(all(target_os = "linux", feature = "memfd"))]
     pub fn from_memfd_remote(
         creator_pid: u32,
         fd: std::os::unix::io::RawFd,
         len: usize,
-    ) -> std::io::Result<Self> {
+    ) -> std::io::Result<Self>
+    where
+        T: Numeric,
+    {
         use std::io::{Error, ErrorKind};
 
         use crate::structs::shared_buffer::MemfdBuffer;
@@ -515,7 +545,7 @@ impl<T> Buffer<T> {
         let byte_size = len.checked_mul(std::mem::size_of::<T>()).ok_or_else(|| {
             Error::new(ErrorKind::InvalidInput, "len * size_of::<T>() overflows")
         })?;
-        let memfd = MemfdBuffer::reopen(creator_pid, fd, byte_size)?;
+        let memfd = MemfdBuffer::open(creator_pid, fd, byte_size)?;
         // Use from_memfd_owner to preserve fd extraction capability
         let shared = SharedBuffer::from_memfd_owner(memfd);
 
