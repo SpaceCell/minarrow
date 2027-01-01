@@ -9,51 +9,79 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
-## Added
-* Added `arr_dt32_opt!`, `arr_dt64_opt!`, `fa_dt32_opt!` and `fa_dt64_opt!`, and null mask support in the existing datetime macros
-* Added `try_new` constructors to the array, view, `Bitmask`, `XArray` and `Cube` types, which return an error on invalid input
-* Minarrow now builds on stable Rust from version 1.100
-* Added `Utf8`, which holds the same text as a `String` with a fixed C layout, and converts to and from `String` without copying. Whilst this looks painful on paper, ergonomically it provides penalty free access to `&str` and `String` (via ownership) outside of its storage on the actual object.
-* Added `CTMap`, an ordered map of text keys to text values for metadata, with a C-ABI compatible layout. It converts to and from `BTreeMap<String, String>` without copying the text.
-* `ArrayV`, `NumericArrayV`, `TextArrayV`, `TemporalArrayV`, `BooleanArrayV` and `BitmaskV` now have a fixed C field order. The views that cache a null count store it as an atomic number, which is interpreted as `-1` from C until it is counted. This change also reduces the size of `BooleanArrayV` from 40 to 32 bytes.
-* `IntegerArray` and `DecimalArray` now have a fixed C layout, consistent with the other array types. Their size and alignment are unchanged.
-* The internal function table of `SharedBuffer` now has a C-ABI compatible layout.
-* `Buffer` now has a C-ABI compatible layout, with the pointer and length of its elements in the same position for owned and shared memory. The sizes of `Buffer`, `Bitmask` and the array types are unchanged.
-* `Matrix`, `MatrixV`, `NdArray`, `NdArrayV`, `SuperNdArray`, `SuperNdArrayV`, `XArray` and `Axis` now have a C-ABI compatible layout.
+### Release Summary
 
-## Optimisations
-* `Bitmask::window_bytes` performance enhancements leveraging adjacency.
-* Faster arithmetic on arrays with nulls for integer add, subtract and multiply, float add, subtract, multiply and divide, and fused multiply-add. `all_eq` is also faster without the `simd` feature.
+Sustained use of Minarrow across a range of applications has provided a clear picture of where the library delivers the most value: high-performance, industry-compatible data foundations that are ready to use out of the box.
 
-## Bugfixes
-* `SharedBuffer::into_vec` and `into_vec64` now return only the sliced bytes
-* `FieldArray::refresh_null_count`, and with it `FieldArray::with_array_mut` and the concatenation methods, marks a non-nullable field nullable once its array holds nulls. Arrays that gain nulls through `with_array_mut` now keep their null masks when written to Arrow IPC or Parquet.
-* `Table::new` and `Table::n_rows` ignore `Array::Null` columns when counting rows.
-* `ArrayV::new` and `ArrayV::new_nc` now accept any window over `Array::Null`.
-* Fixed the C data interface release for schemas, empty arrays and categorical dictionaries
-* Masked arithmetic and bitwise kernels tail
-* `all_eq` compares bitmasks correctly at every length
-* `Bitmask` equality and `resize` ignore leftover bits past the end of the mask
-* Windowed datetime and dictionary arithmetic reads null masks from the window's own rows
-* Dictionary string arithmetic with nulls returns the correct row count
-* `CategoricalArray::insert_rows` fixed to accept null rows with categorical codes
-* `NumericArrayV`, `TextArrayV`, `TemporalArrayV` and `BooleanArrayV` equality ignores the cached null count, consistent with `ArrayV`. Previously, views of the same data could compare unequal depending on whether their null counts were cached.
+This release builds on that direction, strengthening the core data structures, improving performance and sharpening the library's focus.
 
-## Breaking
-* As part of a repository cleanup to restore compilation times, improve maintainability and keep the repo focused (i.e., removing experimental layers that aren't really appropriate for the generalised Arrow spec), Value and broadcasting have been removed from Minarrow. If this causes you or your organisation any particular issues, please file an issue or reach out directly.
-* `SharedBuffer` can no longer be iterated by value, as it included a memory copy due to the ownership lifecycle. Consider `&buffer` which iterates by reference instead.
-* `all_ne` now correctly returns `true` only when every bit differs, as documented
-* Added a length check to `Bitmask::new`. This panics when the length is larger than the buffer. `try_new` variants can avoid this using `Result` if preferred.
-* `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` now support multiple input collection variants, consistent with the other macros 
-* Removes `Duration32`, as the Arrow spec durations are always 64-bit. Also completes time unit support for `Duration64`.
-* `Array`, `NumericArray`, `TextArray`, `TemporalArray`, `ArrowType`, `Dt`, `CategoricalIndexType`, `TimeUnit`, `IntervalUnit` and `Scalar` now have fixed variant numbers and a C-ABI compatible layout. The number of a variant is also the same with any features enabled.
-* The timezone in `Dt::Timestamp` now has a C-ABI compatible layout. `Some("UTC".into())` works as before, and a `String` now needs `.into()`. `ArrowType` increases from 32 to 48 bytes with the `datetime` feature.
-* The text in `Scalar::String32` and `Scalar::String64` now has a C-ABI compatible layout, and `Scalar::Decimal128` includes an `I128`, which caps the enum memory. `Scalar::String32("abc".into())` works as before. A `String` or an `i128` now needs `.into()`, and `get()` reads the `i128` back.
-* In support of C-ABI compatibility, the names of `Matrix`, `NdArray`, `SuperNdArray` and `Axis` are now read through `name()` and updated through `set_name()`, in place of the public `name` field. The coordinates of an `Axis` are read through `coords()`.
-* The `simd` feature requires nightly, and given the crate now runs on stable `features = ["simd"]` is no longer enabled by default.
-* C-ABI compatible layout for `Table`, `Field`, `FieldArray` and `Schema`.
-* Constructors with a name now accept `&str` directly i.e. `SuperTable::new("trades")`, although using that example `SuperTable::new("trades".into())` no longer compiles.
-  
+A significant milestone is the adoption of C ABI-compatible layouts across Minarrow's core types. This opens up opportunities for cross-language interoperability, foreign function interfaces and integration with native systems, while retaining the performance and ergonomics of the Rust API.
+
+A fully passing Miri test suite, alongside an extensive review and resolution of edge cases, further strengthens the library's reliability for production use.
+
+Minarrow now also supports stable Rust from version 1.100 onwards, enabled in part by improvements to the underlying `Vec64` library.
+
+While some of these improvements introduce breaking changes, making them at this stage allows us to establish a cleaner, more interoperable and maintainable foundation before wider adoption makes such changes more disruptive.
+
+### Added
+
+- Minarrow now supports stable Rust 1.100 and later.
+- Added `arr_dt32_opt!`, `arr_dt64_opt!`, `fa_dt32_opt!` and `fa_dt64_opt!`, alongside null mask support in the existing datetime macros.
+- Added fallible `try_new` constructors across array and view types, `Bitmask`, `XArray` and `Cube`.
+- Introduced `Utf8`, a C-compatible string type with direct `&str` access and zero-copy conversion to and from `String`.
+- Introduced `CTMap`, an ordered, C-compatible metadata map that converts to and from `BTreeMap<String, String>` without copying the underlying strings.
+
+#### C ABI compatibility
+
+- `Buffer` now exposes a consistent pointer and length layout across owned and shared memory, without increasing the size of `Buffer`, `Bitmask` or the array types.
+- `IntegerArray` and `DecimalArray` now use a fixed C layout, consistent with the other array types. Size and alignment remain unchanged.
+- `ArrayV`, `NumericArrayV`, `TextArrayV`, `TemporalArrayV`, `BooleanArrayV` and `BitmaskV` now use a fixed C layout. Cached null counts use atomic storage, with `-1` indicating an uncomputed count. This also reduces `BooleanArrayV` from 40 to 32 bytes.
+- `Matrix`, `MatrixV`, `NdArray`, `NdArrayV`, `SuperNdArray`, `SuperNdArrayV`, `XArray` and `Axis` now have C ABI-compatible layouts.
+- The internal `SharedBuffer` function table is now C ABI-compatible.
+
+### Optimisations
+
+- Improved `Bitmask::window_bytes` performance by exploiting byte adjacency.
+- Accelerated nullable integer arithmetic for addition, subtraction and multiplication.
+- Accelerated nullable floating-point arithmetic for addition, subtraction, multiplication, division and fused multiply-add.
+- Improved `all_eq` performance when compiled without SIMD.
+
+### Bug fixes
+
+- Fixed `SharedBuffer::into_vec` and `into_vec64` to return only the sliced buffer contents.
+- `FieldArray::refresh_null_count` now updates field nullability when an array acquires null values. This also applies to mutation and concatenation operations, ensuring null masks are preserved during Arrow IPC and Parquet serialisation.
+- `Table::new` and `Table::n_rows` now exclude `Array::Null` columns when determining row counts.
+- `ArrayV::new` and `ArrayV::new_nc` now accept arbitrary windows over `Array::Null`.
+- Corrected Arrow C Data Interface release handling for schemas, empty arrays and categorical dictionaries.
+- Fixed tail processing in masked arithmetic and bitwise kernels.
+- Corrected `all_eq` bitmask comparisons across all lengths.
+- Bitmask equality and resizing now ignore trailing bits beyond the logical mask length.
+- Corrected null mask offsets in windowed datetime and dictionary arithmetic.
+- Fixed row counts in nullable dictionary string arithmetic.
+- Fixed `CategoricalArray::insert_rows` to support null rows with categorical codes.
+- View equality no longer depends on whether null counts have been computed and cached, consistent with `ArrayV`.
+
+### Breaking changes
+
+#### API and feature changes
+
+- Removed `Value` and broadcasting as part of a broader effort to reduce compilation times, simplify maintenance and keep Minarrow focused on general-purpose Arrow data structures. If your application relies on either capability, please open an issue or get in touch.
+- SIMD is no longer enabled by default. The `simd` feature remains available and requires nightly Rust.
+- Removed consuming iteration from `SharedBuffer`, which previously incurred a memory copy. Iterate by reference using `&buffer` instead.
+- `Bitmask::new` now validates the requested length against the underlying buffer. Use `try_new` for fallible construction.
+- `all_ne` now returns `true` only when every corresponding bit differs, as documented.
+- `arr_dt32!`, `arr_dt64!`, `fa_dt32!` and `fa_dt64!` now accept multiple input collection types, consistent with the other array macros.
+- Removed `Duration32` to align with the Arrow specification. `Duration64` now supports all duration time units.
+
+#### C ABI and type changes
+
+- `Array`, `NumericArray`, `TextArray`, `TemporalArray`, `ArrowType`, `Dt`, `CategoricalIndexType`, `TimeUnit`, `IntervalUnit` and `Scalar` now have C ABI-compatible layouts with fixed discriminants across feature configurations.
+- `Table`, `Field`, `FieldArray` and `Schema` now have C ABI-compatible layouts.
+- `Dt::Timestamp` now uses a C-compatible timezone representation. Existing expressions such as `Some("UTC".into())` remain valid; owned `String` values require `.into()`. With the `datetime` feature enabled, `ArrowType` increases from 32 to 48 bytes.
+- `Scalar::String32` and `Scalar::String64` now use C-compatible strings. `Scalar::Decimal128` uses `I128` to constrain the enum's size. Owned `String` and `i128` values require `.into()`, and the native `i128` value can be retrieved using `get()`.
+- Names on `Matrix`, `NdArray`, `SuperNdArray` and `Axis` are now accessed through `name()` and modified through `set_name()`. Axis coordinates are accessed through `coords()`.
+- Named constructors now accept `&str` directly. For example, use `SuperTable::new("trades")` rather than `SuperTable::new("trades".into())`.
+
 ## 0.20.0 - 2026-12-20
 
 This release predominantly consists of hardening and improvements from continued use of the library.
