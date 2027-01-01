@@ -15,11 +15,14 @@
 //! Basic string operations for arithmetic module
 
 use crate::enums::error::KernelError;
+use crate::kernels::bitmask::merge_bitmasks_to_new;
 use crate::traits::type_unions::Integer;
 use crate::{MaskedArray, StringArray, Vec64};
 use num_traits::NumCast;
 
 /// Generic string concatenation for both String32 and String64 arrays
+///
+/// Rows are null when either input is null.
 pub fn apply_str_str<T: Integer>(
     lhs: &std::sync::Arc<StringArray<T>>,
     rhs: &std::sync::Arc<StringArray<T>>,
@@ -37,19 +40,67 @@ pub fn apply_str_str<T: Integer>(
     result_offsets.push(NumCast::from(0).unwrap());
 
     for i in 0..lhs.len() {
-        // Get strings from both arrays
-        let left_str = lhs.get_str(i).unwrap_or("");
-        let right_str = rhs.get_str(i).unwrap_or("");
-
-        // Concatenate
-        let concatenated = format!("{}{}", left_str, right_str);
-        let bytes = concatenated.as_bytes();
-
-        // Add to result data
-        result_data.extend_from_slice(bytes);
+        // Add both strings to result data, unless either is null
+        if let (Some(left_str), Some(right_str)) = (lhs.get_str(i), rhs.get_str(i)) {
+            result_data.extend_from_slice(left_str.as_bytes());
+            result_data.extend_from_slice(right_str.as_bytes());
+        }
         result_offsets.push(T::try_from_usize(result_data.len())?);
     }
 
-    // TODO: Handle null masks properly
-    Ok(StringArray::from_parts(result_offsets, result_data, None))
+    let null_mask = merge_bitmasks_to_new(
+        lhs.null_mask().map(|m| (m, 0, lhs.len())),
+        rhs.null_mask().map(|m| (m, 0, rhs.len())),
+    );
+    Ok(StringArray::from_parts(result_offsets, result_data, null_mask))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{arr_str32, arr_str32_opt};
+
+    #[test]
+    fn null_in_either_input_is_null() {
+        let lhs = arr_str32_opt!(Some("a"), None::<&str>, Some("c"), None::<&str>).str().str32();
+        let rhs = arr_str32_opt!(Some("x"), Some("y"), None::<&str>, None::<&str>).str().str32();
+        let joined = apply_str_str(&lhs, &rhs).unwrap();
+        let expected = arr_str32_opt!(Some("ax"), None::<&str>, None::<&str>, None::<&str>);
+        assert_eq!(joined, *expected.str().str32());
+        assert_eq!(joined.null_count(), 3);
+    }
+
+    #[test]
+    fn null_in_one_input_only() {
+        let nulls = arr_str32_opt!(Some("a"), None::<&str>).str().str32();
+        let full = arr_str32!("x", "y").str().str32();
+        for (lhs, rhs, first) in [(&nulls, &full, "ax"), (&full, &nulls, "xa")] {
+            let joined = apply_str_str(lhs, rhs).unwrap();
+            assert_eq!(joined.get_str(0), Some(first));
+            assert_eq!(joined.get_str(1), None);
+        }
+    }
+
+    #[test]
+    fn inputs_without_nulls_have_no_null_mask() {
+        let lhs = arr_str32!("a", "", "東").str().str32();
+        let rhs = arr_str32!("x", "", "京").str().str32();
+        let joined = apply_str_str(&lhs, &rhs).unwrap();
+        assert_eq!(joined, *arr_str32!("ax", "", "東京").str().str32());
+        assert!(joined.null_mask().is_none());
+    }
+
+    #[test]
+    fn different_lengths_return_an_error() {
+        let lhs = arr_str32!("a", "b").str().str32();
+        let rhs = arr_str32!("x", "y", "z").str().str32();
+        assert!(matches!(apply_str_str(&lhs, &rhs), Err(KernelError::LengthMismatch(_))));
+    }
+
+    #[test]
+    fn text_beyond_the_offset_type_returns_an_error() {
+        let text = "a".repeat(100);
+        let array = std::sync::Arc::new(StringArray::<u8>::from_slice(&[text.as_str(), text.as_str()]));
+        assert!(apply_str_str(&array, &array).is_err());
+    }
 }

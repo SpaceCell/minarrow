@@ -58,6 +58,7 @@ While some of these improvements introduce breaking changes, making them at this
 - Bitmask equality and resizing now ignore trailing bits beyond the logical mask length.
 - Corrected null mask offsets in windowed datetime and dictionary arithmetic.
 - Fixed row counts in nullable dictionary string arithmetic.
+- `arithmetic::string_ops::apply_str_str` now returns null for rows where either input is null.
 - Fixed `CategoricalArray::insert_rows` to support null rows with categorical codes.
 - View equality no longer depends on whether null counts have been computed and cached, consistent with `ArrayV`.
 - `resize` on arrays now resizes the null mask at the same time.
