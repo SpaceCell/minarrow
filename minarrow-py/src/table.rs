@@ -141,10 +141,10 @@ impl PyTableInner {
     }
 
     /// The column names in order.
-    pub fn col_names(&self) -> Vec<String> {
+    pub fn col_names(&self) -> Vec<&str> {
         match self {
-            PyTableInner::Owned(table) => table.col_names().iter().map(|s| s.to_string()).collect(),
-            PyTableInner::View(view) => view.col_names().iter().map(|s| s.to_string()).collect(),
+            PyTableInner::Owned(table) => table.col_names(),
+            PyTableInner::View(view) => view.col_names(),
         }
     }
 
@@ -197,7 +197,7 @@ impl PyTableInner {
     }
 
     /// The table name, or `None` if unnamed.
-    pub fn name(&self) -> Option<String> {
+    pub fn name(&self) -> Option<&str> {
         let name = match self {
             PyTableInner::Owned(table) => table.name(),
             PyTableInner::View(view) => view.name(),
@@ -205,7 +205,7 @@ impl PyTableInner {
         if name.is_empty() || name.starts_with("UnnamedTable") {
             None
         } else {
-            Some(name.to_string())
+            Some(name)
         }
     }
 
@@ -637,7 +637,7 @@ impl PyTable {
 
     /// The column names in order.
     #[getter]
-    fn columns(&self) -> Vec<String> {
+    fn columns(&self) -> Vec<&str> {
         self.0.col_names()
     }
 
@@ -665,7 +665,7 @@ impl PyTable {
 
     /// The table name, or `None` when unnamed.
     #[getter]
-    fn name(&self) -> Option<String> {
+    fn name(&self) -> Option<&str> {
         self.0.name()
     }
 

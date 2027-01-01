@@ -84,14 +84,14 @@ impl PyChunkedTable {
 
     /// The table name.
     #[getter]
-    fn name(&self) -> String {
-        self.0.name().to_string()
+    fn name(&self) -> &str {
+        self.0.name()
     }
 
     /// The column names in order.
     #[getter]
-    fn columns(&self) -> Vec<String> {
-        self.0.schema().iter().map(|field| field.name().to_string()).collect()
+    fn columns(&self) -> Vec<&str> {
+        self.0.schema().iter().map(|field| field.name()).collect()
     }
 
     /// The schema attached at construction, or the schema derived from the

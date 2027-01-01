@@ -55,8 +55,8 @@ impl PyField {
 
     /// The field name.
     #[getter]
-    fn name(&self) -> String {
-        self.0.name().to_string()
+    fn name(&self) -> &str {
+        self.0.name()
     }
 
     /// Whether the field admits nulls.
@@ -121,8 +121,8 @@ impl PySchema {
 
     /// The field names in order.
     #[getter]
-    fn names(&self) -> Vec<String> {
-        self.0.fields.iter().map(|field| field.name().to_string()).collect()
+    fn names(&self) -> Vec<&str> {
+        self.0.fields.iter().map(|field| field.name()).collect()
     }
 
     /// The string metadata mapping.

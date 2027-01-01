@@ -107,9 +107,9 @@ impl PyArrayInner {
     }
 
     /// The column name, or `None` for an unnamed array.
-    pub fn name(&self) -> Option<String> {
+    pub fn name(&self) -> Option<&str> {
         match self {
-            PyArrayInner::Field(field) => Some(field.field.name().to_string()),
+            PyArrayInner::Field(field) => Some(field.field.name()),
             _ => None,
         }
     }
@@ -488,7 +488,7 @@ impl PyArray {
     #[cfg(feature = "arrow_interop")]
     fn to_polars<'py>(slf: Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
         let py = slf.py();
-        let name = slf.borrow().0.name();
+        let name = slf.borrow().0.name().map(str::to_string);
         let polars = py.import("polars")?;
         match name {
             Some(name) => polars.call_method1("Series", (name, &slf)),
@@ -554,7 +554,7 @@ impl PyArray {
 
     /// The column name, or `None` for an unnamed array.
     #[getter]
-    fn name(&self) -> Option<String> {
+    fn name(&self) -> Option<&str> {
         self.0.name()
     }
 
