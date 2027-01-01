@@ -99,13 +99,6 @@ pub struct SuperTable {
     pub schema: CVec<Arc<Field>>,
     pub n_rows: usize,
     name: Utf8,
-    /// One shared category dictionary per column, present only when the
-    /// `shared_dict` feature is on and the column type is categorical.
-    /// Sibling batches pushed into the same `SuperTable` all share each
-    /// column's dictionary, so codes are mutually meaningful across them.
-    /// New values arrive via `push(batch)`.
-    #[cfg(feature = "shared_dict")]
-    pub(crate) category_managers: Vec<Option<CategoryManagerT>>,
 }
 
 // Compile-time checks for the C-ABI compatible layout.
@@ -114,13 +107,12 @@ const _: () = {
     assert!(offset_of!(SuperTable, schema) == 3 * size_of::<usize>());
     assert!(offset_of!(SuperTable, n_rows) == 6 * size_of::<usize>());
     assert!(offset_of!(SuperTable, name) == 7 * size_of::<usize>());
-    #[cfg(not(feature = "shared_dict"))]
     assert!(size_of::<SuperTable>() == 10 * size_of::<usize>());
     assert!(align_of::<SuperTable>() == align_of::<usize>());
 };
 
 impl PartialEq for SuperTable {
-    /// Equality compares the table elements minus the category manager.
+    /// Equality compares the table elements.
     fn eq(&self, other: &Self) -> bool {
         self.batches == other.batches
             && self.schema == other.schema
@@ -137,8 +129,6 @@ impl SuperTable {
             schema: Default::default(),
             n_rows: 0,
             name: Default::default(),
-            #[cfg(feature = "shared_dict")]
-            category_managers: Vec::new(),
         };
         st.set_name(name);
         st
@@ -177,24 +167,19 @@ impl SuperTable {
 
         st.batches = batches.into();
         #[cfg(feature = "shared_dict")]
-        st.rebuild_category_managers();
+        st.merge_dictionaries();
         st
     }
 
     /// Append a new Table batch. Panics on schema mismatch.
     ///
-    /// When the `shared_dict` feature is on, each categorical column is
-    /// routed through this SuperTable's `CategoryManagerT` for that
-    /// column. The first batch seeds the manager from its own dictionary;
-    /// subsequent batches merge their values into the existing manager and
-    /// rebind their dictionaries to the resulting shared snapshot.
+    /// When the `shared_dict` feature is on, each categorical column joins
+    /// the dictionary of the first batch. Subsequent batches merge their
+    /// values into that dictionary and rebind their own to the resulting
+    /// shared snapshot.
     pub fn push(&mut self, batch: Arc<Table>) {
         if self.batches.is_empty() {
             self.schema = batch.cols.iter().map(|fa| fa.field.clone()).collect();
-            #[cfg(feature = "shared_dict")]
-            {
-                self.category_managers = vec![None; self.schema.len()];
-            }
         }
         let n_cols = self.schema.len();
         assert_eq!(batch.n_cols(), n_cols, "Pushed batch column-count mismatch");
@@ -210,74 +195,57 @@ impl SuperTable {
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut batch = batch;
         #[cfg(feature = "shared_dict")]
-        self.add_dict_categories(&mut batch);
+        if let Some(first) = self.batches.first() {
+            Self::add_dict_categories(first, &mut batch);
+        }
 
         self.n_rows += batch.n_rows;
         self.batches.push(batch);
     }
 
-    /// Borrow the column's `CategoryManagerT`, or `None` if the column
-    /// is not categorical or `col_idx` is out of bounds.
+    /// Returns the column's `CategoryManagerT`, which holds the dictionary of
+    /// the first batch, or `None` if there are no batches, the column is not
+    /// categorical or `col_idx` is out of bounds.
     ///
     /// This accessor is for sharing-association: two `CategoricalArray`s
     /// whose dictionaries point at the same `Arc<Dictionary>` (check
     /// via `Dictionary::shares_with`) are in the same sharing group.
-    /// New values arrive through `push(batch)`, not through this borrow.
+    /// New values arrive through `push(batch)`, not through this handle.
     #[cfg(feature = "shared_dict")]
     #[inline]
-    pub fn category_manager(&self, col_idx: usize) -> Option<&CategoryManagerT> {
-        self.category_managers.get(col_idx)?.as_ref()
+    pub fn category_manager(&self, col_idx: usize) -> Option<CategoryManagerT> {
+        let column = self.batches.first()?.cols.get(col_idx)?;
+        CategoryManagerT::install_from(&column.array)
     }
 
-    /// Rebuild every column's category manager from the current batches.
-    /// The first batch's dictionary seeds each manager; subsequent batches
-    /// are merged in by the same logic as `push`.
+    /// Merge the dictionaries of every batch into those of the first batch, by the
+    /// same logic as `push`.
     #[cfg(feature = "shared_dict")]
-    pub(crate) fn rebuild_category_managers(&mut self) {
-        if self.batches.is_empty() {
-            self.category_managers.clear();
-            return;
+    fn merge_dictionaries(&mut self) {
+        if let Some((first, rest)) = self.batches.split_first_mut() {
+            for batch in rest {
+                Self::add_dict_categories(first, batch);
+            }
         }
-        let n_cols = self.schema.len();
-        self.category_managers = vec![None; n_cols];
-
-        let batches = std::mem::take(&mut self.batches);
-        let mut rebuilt: Vec<Arc<Table>> = Vec::with_capacity(batches.len());
-        for batch in batches {
-            let mut batch = batch;
-            self.add_dict_categories(&mut batch);
-            rebuilt.push(batch);
-        }
-        self.batches = rebuilt.into();
     }
 
-    /// Route each categorical column in the incoming batch through this
-    /// SuperTable's column manager: merge codes, remap if shifted, and
-    /// rebind the batch's dictionary to the shared snapshot.
+    /// Join each categorical column in the incoming batch to the dictionary of
+    /// the first batch: merge codes, remap if shifted, and rebind the incoming
+    /// dictionary to the shared snapshot.
     #[cfg(feature = "shared_dict")]
-    fn add_dict_categories(&mut self, incoming: &mut Arc<Table>) {
-        let n_cols = incoming.cols.len();
-        if self.category_managers.len() < n_cols {
-            self.category_managers.resize_with(n_cols, || None);
-        }
-        for col_idx in 0..n_cols {
+    fn add_dict_categories(first: &Table, incoming: &mut Arc<Table>) {
+        for col_idx in 0..incoming.cols.len() {
             let array = &incoming.cols[col_idx].array;
-            // Non-categorical columns, and columns already in their
-            // manager's sharing group do not require any work. Batches without any other
+            // Non-categorical columns, and columns already in the first
+            // batch's sharing group do not require any work. Batches without any other
             // columns are pushed without a copy.
             if !array.is_categorical_array() {
                 continue;
             }
-            match &self.category_managers[col_idx] {
-                Some(manager) if manager.shares_with(array) => {}
-                Some(manager) => {
+            let first = &first.cols[col_idx].array;
+            if !CategoryManagerT::ptr_eq(first, array) {
+                if let Some(manager) = CategoryManagerT::install_from(first) {
                     manager.add_remap_cat(&mut Arc::make_mut(incoming).cols[col_idx].array);
-                }
-                // The first categorical batch installs its own dictionary.
-                // This leaves the batch unchanged.
-                None => {
-                    self.category_managers[col_idx] =
-                        CategoryManagerT::install_from(&mut array.clone());
                 }
             }
         }
@@ -383,7 +351,7 @@ impl SuperTable {
             self.schema = other.schema;
             self.n_rows = other.n_rows;
             #[cfg(feature = "shared_dict")]
-            self.rebuild_category_managers();
+            self.merge_dictionaries();
             return Ok(());
         }
 
@@ -417,7 +385,7 @@ impl SuperTable {
         // Move the inserted batches onto the existing dictionaries
         #[cfg(feature = "shared_dict")]
         for batch in &mut other.batches {
-            self.add_dict_categories(batch);
+            Self::add_dict_categories(&self.batches[0], batch);
         }
 
         // Handle edge cases: prepend or append to a batch without splitting
@@ -568,7 +536,7 @@ impl SuperTable {
             st.batches.push(Arc::new(table));
         }
         #[cfg(feature = "shared_dict")]
-        st.rebuild_category_managers();
+        st.merge_dictionaries();
         st
     }
 
@@ -841,7 +809,8 @@ impl Consolidate for SuperTable {
     /// # Panics
     /// A zero-batch SuperTable consolidates to a zero-row Table carrying
     /// the declared schema; an empty schema yields a column-less Table.
-    fn consolidate(self) -> Table {
+    #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
+    fn consolidate(mut self) -> Table {
         if self.batches.is_empty() {
             let cols: Vec<FieldArray> = self
                 .schema
@@ -855,6 +824,10 @@ impl Consolidate for SuperTable {
             table.set_name(self.name);
             return table;
         }
+        // Merge the dictionaries first, as batches that were added through the `batches`
+        // field can have different ones.
+        #[cfg(feature = "shared_dict")]
+        self.merge_dictionaries();
         #[cfg(feature = "arena")]
         {
             self.consolidate_arena()
@@ -1008,12 +981,10 @@ impl Concatenate for SuperTable {
             schema: self.schema,
             n_rows: total_rows,
             name: Default::default(),
-            #[cfg(feature = "shared_dict")]
-            category_managers: Vec::new(),
         };
         st.set_name(format!("{}+{}", self.name, other.name));
         #[cfg(feature = "shared_dict")]
-        st.rebuild_category_managers();
+        st.merge_dictionaries();
         Ok(st)
     }
 }
@@ -2298,7 +2269,7 @@ mod tests {
             "t",
             Some(vec![fa_cat32!("sym", "a", "b"), fa_i64!("px", 1, 2)]),
         )));
-        let Some(CategoryManagerT::U32(dictionary)) = st.category_manager(0).cloned() else {
+        let Some(CategoryManagerT::U32(dictionary)) = st.category_manager(0) else {
             panic!("Expected a u32 category manager");
         };
         let codes = crate::CategoricalArray::<u32>::new_existing_dict(
@@ -2320,6 +2291,55 @@ mod tests {
         st.push(batch);
         assert!(Arc::ptr_eq(&sent, &st.batches()[1]));
         assert_eq!(dictionary.len(), 2);
+    }
+
+    // Consolidating merges the dictionaries of batches that were added by hand.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn consolidate_joins_batches_with_other_dictionaries() {
+        let mut st = SuperTable::new("t");
+        st.push(Arc::new(table(vec![fa_i64!("px", 1, 2), fa_cat32!("city", "Perth", "Sydney")])));
+        for (a, b) in [("Hobart", "Perth"), ("Sydney", "Darwin")] {
+            let batch = table(vec![fa_i64!("px", 3, 4), fa_cat32!("city", a, b)]);
+            st.batches.push(Arc::new(batch));
+            st.n_rows += 2;
+        }
+        let column = st.consolidate().cols[1].array.str().cat32();
+        let strings: Vec<_> = (0..column.len()).map(|i| column.get_str(i).unwrap()).collect();
+        assert_eq!(strings, ["Perth", "Sydney", "Hobart", "Perth", "Sydney", "Darwin"]);
+    }
+
+    // The dictionaries of the current first batch are used for incoming batches.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn test_category_manager_follows_the_first_batch() {
+        let joined = |st: &SuperTable| -> Vec<bool> {
+            let manager = st.category_manager(1).unwrap();
+            st.batches.iter().map(|batch| manager.shares_with(&batch.cols[1].array)).collect()
+        };
+        let mut st = SuperTable::new("t");
+        assert!(st.category_manager(1).is_none());
+        st.push(Arc::new(table(vec![fa_i64!("px", 1, 2), fa_cat32!("sym", "a", "b")])));
+        st.push(Arc::new(table(vec![fa_i64!("px", 3, 4), fa_cat32!("sym", "b", "c")])));
+        assert_eq!(joined(&st), [true, true]);
+        assert_eq!(st.category_manager(1).unwrap().len(), 3);
+        assert!(st.category_manager(0).is_none());
+        assert!(st.category_manager(2).is_none());
+
+        st.batches.insert(0, Arc::new(table(vec![fa_i64!("px", 0), fa_cat32!("sym", "x")])));
+        assert_eq!(joined(&st), [true, false, false]);
+        st.push(Arc::new(table(vec![fa_i64!("px", 5, 6), fa_cat32!("sym", "a", "x")])));
+        assert_eq!(joined(&st), [true, false, false, true]);
+        let last = st.batches[3].cols[1].array.clone().str().cat32();
+        assert_eq!(last.indices(), &[1, 0]);
+
+        st.batches.remove(0);
+        assert_eq!(joined(&st), [true, true, false]);
+
+        st.batches.clear();
+        assert!(st.category_manager(1).is_none());
+        st.push(Arc::new(table(vec![fa_i64!("px", 7), fa_cat32!("sym", "z")])));
+        assert_eq!(st.category_manager(1).unwrap().len(), 1);
     }
 }
 

@@ -438,8 +438,8 @@ impl<T: Integer> CategoricalArray<T> {
     /// `push_str` is the append-only path.
     ///
     /// Under `shared_dict` this categorical's dictionary is detached
-    /// from its sharing group first, so sibling chunks and any parent
-    /// `SuperArray` / `SuperTable` manager keep pointing at the
+    /// from its sharing group first, so sibling chunks in any parent
+    /// `SuperArray` / `SuperTable` keep pointing at the
     /// original dictionary.
     ///
     /// ## Example

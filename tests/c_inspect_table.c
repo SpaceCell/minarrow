@@ -123,7 +123,6 @@ typedef struct ArcTable {
     Table value;
 } ArcTable;
 
-/* The shared dictionaries come last and are left out, as they do not have a C layout. */
 typedef struct SuperTable {
     const ArcTable *const *batches;
     size_t n_batches;
@@ -242,10 +241,10 @@ const CTMap *c_field_metadata(const Table *table, size_t col) {
 const CTMap *c_table_metadata(const Table *table) { return &table->metadata; }
 #endif
 
-/* Returns 1 when the name, column names, number of batches and number of rows all match. */
-int c_super_table_check(const SuperTable *table, const Text *name, const Text *col_names,
-                        size_t n_cols, size_t n_batches, size_t n_rows) {
-    if (!same(&table->name, name)) return 0;
+/* Returns 1 when the size, name, column names, number of batches and number of rows all match. */
+int c_super_table_check(const SuperTable *table, size_t rust_size, const Text *name,
+                        const Text *col_names, size_t n_cols, size_t n_batches, size_t n_rows) {
+    if (sizeof(SuperTable) != rust_size || !same(&table->name, name)) return 0;
     if (table->n_cols != n_cols || table->n_batches != n_batches) return 0;
     for (size_t i = 0; i < n_cols; i++) {
         if (!same(&table->schema[i]->value.name, &col_names[i])) return 0;
