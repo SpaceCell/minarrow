@@ -92,8 +92,9 @@ While some of these improvements introduce breaking changes, making them at this
 - Mutable iteration through `CategoricalArray::values_iter_mut` and `Dictionary::try_values_iter_mut` continues to expose `String` values, and now requires a mutable binding, for example `for mut value in array.values_iter_mut()`.
 - With `shared_dict`, `CategoricalArray::dictionary` is now an `Arc<Dictionary<T>>`, and `Dictionary` no longer implements `Clone`. Share it with `Arc::clone`.
 - `Cube` now has a C ABI-compatible layout, which may change in any release. Its name is accessed through `name()` and modified through `set_name()`, and its index columns through `third_dim_index()`, which returns `Vec<&str>`, and `set_third_dim_index()`.
-- `Cube::new` and `Cube::try_new` now accept tables in place of columns, and replace `Cube::from_tables`. To create a cube from columns, use `Cube::new(name, vec![Table::new(name, Some(cols))], None)`. For index columns that are not in the tables, use `set_third_dim_index()`. Cubes created without a name now always have a generated one, such as `UnnamedCube1`.
-- `Cube::rebuild_index` replaces `Cube::rebuild_resolver`, and `Cube::resolve` replaces the `resolver` field. After renaming or moving tables through the `tables` field, `resolve()` no longer returns their previous positions.
+- Migrated `Cube` to a C ABI-compatible layout, with dedicated accessors for its name (`name()`, `set_name()`) and third-dimension index (`third_dim_index()`, `set_third_dim_index()`). The index accessor returns `Vec<&str>`.
+- Consolidated cube construction around `Cube::new` and `Cube::try_new`, which now accept tables rather than columns, superseding `Cube::from_tables`. Column-based construction remains supported via `Cube::new(name, vec![Table::new(name, Some(cols))], None)`. External index columns can be configured through `set_third_dim_index()`. Unnamed cubes receive a generated sequentially name.
+- Reworked cube index resolution, replacing `Cube::rebuild_resolver` with `Cube::rebuild_index` and the public `resolver` field with `Cube::resolve`. Resolution now correctly reflects table renaming and reordering.
 
 ## 0.20.0 - 2026-12-20
 
