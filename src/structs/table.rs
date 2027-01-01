@@ -507,10 +507,7 @@ impl Table {
     pub fn get_views_for_target_batch_size(&self, target_bytes: usize) -> SuperTableV {
         let rows = self.n_rows;
         if rows == 0 {
-            return SuperTableV {
-                slices: vec![self.slice(0, 0)],
-                len: 0,
-            };
+            return SuperTableV::from_slices(vec![self.slice(0, 0)]);
         }
         let per_row = (self.est_bytes() / rows).max(1);
         let stride = (target_bytes / per_row).clamp(1, rows);
@@ -521,7 +518,7 @@ impl Table {
             slices.push(self.slice(offset, len));
             offset += stride;
         }
-        SuperTableV { slices, len: rows }
+        SuperTableV::from_slices(slices)
     }
 
     /// Gather the rows at the given indices into a new materialised Table.
@@ -1278,18 +1275,8 @@ impl ColumnSelection for Table {
 
         // If selecting all columns in table order, create a full view without filtering
         if col_indices.iter().copied().eq(0..all_fields.len()) {
-            return TableV {
-                name: self.name.clone(),
-                fields: all_fields,
-                cols: self
-                    .cols
-                    .iter()
-                    .map(|fa| ArrayV::from(fa.clone()))
-                    .collect(),
-                offset: 0,
-                len: self.n_rows,
-                active_col_selection: None,
-            };
+            let cols = self.cols.iter().map(|fa| ArrayV::from(fa.clone())).collect();
+            return TableV::new(self.name.clone(), all_fields, cols, 0, self.n_rows);
         }
 
         // Create a view with only the selected columns
@@ -1302,14 +1289,7 @@ impl ColumnSelection for Table {
             .filter_map(|&i| self.cols.get(i).map(|fa| ArrayV::from(fa.clone())))
             .collect();
 
-        TableV {
-            name: self.name.clone(),
-            fields: selected_fields,
-            cols: selected_cols,
-            offset: 0,
-            len: self.n_rows,
-            active_col_selection: None,
-        }
+        TableV::new(self.name.clone(), selected_fields, selected_cols, 0, self.n_rows)
     }
 
     fn get(&self, field: &str) -> Option<FieldArray> {

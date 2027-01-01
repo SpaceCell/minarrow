@@ -63,6 +63,7 @@ use std::fmt::{Display, Formatter};
 use std::iter::FromIterator;
 use std::sync::Arc;
 
+use ::vec64::CVec;
 #[cfg(feature = "views")]
 use crate::ArrayV;
 #[cfg(feature = "views")]
@@ -133,7 +134,7 @@ pub struct SuperArray {
     /// Optional field metadata, shared by all chunks.
     pub field: Option<Arc<Field>>,
     /// Optional null counts per chunk. If present, must have same length as `chunks`.
-    pub null_counts: Option<Vec<usize>>,
+    pub null_counts: Option<CVec<usize>>,
     /// Shared category dictionary for this column when its type is
     /// categorical and the `shared_dict` feature is on. Sibling chunks
     /// pushed into the same `SuperArray` all share this manager's
@@ -289,7 +290,7 @@ impl SuperArray {
         let mut sa = Self {
             chunks,
             field: None,
-            null_counts: Some(null_counts),
+            null_counts: Some(null_counts.into()),
             #[cfg(feature = "shared_dict")]
             category_manager: None,
         };
@@ -360,7 +361,7 @@ impl SuperArray {
             }
         }
 
-        let null_counts: Vec<usize> = chunks.iter().map(|fa| fa.null_count).collect();
+        let null_counts = chunks.iter().map(|fa| fa.null_count).collect();
         let arrays = chunks.into_iter().map(|fa| fa.array).collect();
 
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
@@ -415,7 +416,6 @@ impl SuperArray {
         }
 
         let mut arrays = Vec::with_capacity(slices.len());
-        let mut null_counts = Vec::with_capacity(slices.len());
         for (i, view) in slices.iter().enumerate() {
             if view.array.arrow_type() != field.dtype {
                 return Err(MinarrowError::IncompatibleTypeError {
@@ -432,8 +432,8 @@ impl SuperArray {
                 });
             }
             arrays.push(view.array.slice_clone(view.offset, view.len()));
-            null_counts.push(view.null_count());
         }
+        let null_counts = slices.iter().map(|view| view.null_count()).collect();
 
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut sa = Self {
@@ -645,11 +645,7 @@ impl SuperArray {
         #[cfg(feature = "shared_dict")]
         CategoryManagerT::add_remap_cats(&mut self.category_manager, std::iter::once(&mut chunk));
         self.chunks.push(chunk);
-        if let Some(ref mut nc) = self.null_counts {
-            nc.push(null_count);
-        } else {
-            self.null_counts = Some(vec![null_count]);
-        }
+        self.null_counts.get_or_insert_default().push(null_count);
     }
 
     /// Validates and appends a FieldArray chunk.
@@ -726,11 +722,7 @@ impl SuperArray {
         #[cfg(feature = "shared_dict")]
         CategoryManagerT::add_remap_cats(&mut self.category_manager, std::iter::once(&mut array));
         self.chunks.push(array);
-        if let Some(ref mut nc) = self.null_counts {
-            nc.push(chunk.null_count);
-        } else {
-            self.null_counts = Some(vec![chunk.null_count]);
-        }
+        self.null_counts.get_or_insert_default().push(chunk.null_count);
         Ok(())
     }
 
@@ -1259,17 +1251,7 @@ impl FromIterator<FieldArray> for SuperArray {
 // Single chunk with field metadata
 impl From<FieldArray> for SuperArray {
     fn from(fa: FieldArray) -> Self {
-        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
-        let mut sa = SuperArray {
-            chunks: vec![fa.array],
-            field: Some(fa.field),
-            null_counts: Some(vec![fa.null_count]),
-            #[cfg(feature = "shared_dict")]
-            category_manager: None,
-        };
-        #[cfg(feature = "shared_dict")]
-        sa.rebuild_category_manager();
-        sa
+        SuperArray::from_field_array_chunks(vec![fa])
     }
 }
 

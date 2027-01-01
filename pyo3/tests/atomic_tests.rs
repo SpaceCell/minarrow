@@ -1076,12 +1076,8 @@ fn test_capsule_super_table_stream(py: Python<'_>) -> Result<(), String> {
         ),
     ]));
 
-    let super_table = SuperTable {
-        name: "test".to_string(),
-        batches: vec![Arc::new(batch1), Arc::new(batch2)],
-        schema: vec![Arc::new(Field::new("id", ArrowType::Int32, false, None))],
-        n_rows: 4,
-    };
+    let batches = vec![Arc::new(batch1), Arc::new(batch2)];
+    let super_table = SuperTable::from_batches(batches, Some("test".to_string()));
 
     let capsule = to_py::super_table_to_stream_capsule(&super_table, py)
         .map_err(|e| format!("Failed to create stream capsule: {}", e))?;
