@@ -596,6 +596,34 @@ impl CategoryManagerT {
         }
     }
 
+    /// Returns true if both arrays are categorical with the same code width, and
+    /// share a single dictionary.
+    #[inline]
+    pub(crate) fn ptr_eq(a: &crate::Array, b: &crate::Array) -> bool {
+        use crate::{Array, TextArray};
+        let (Array::TextArray(a), Array::TextArray(b)) = (a, b) else {
+            return false;
+        };
+        match (a, b) {
+            (TextArray::Categorical32(a), TextArray::Categorical32(b)) => {
+                a.dictionary.shares_with(&b.dictionary)
+            }
+            #[cfg(feature = "default_categorical_8")]
+            (TextArray::Categorical8(a), TextArray::Categorical8(b)) => {
+                a.dictionary.shares_with(&b.dictionary)
+            }
+            #[cfg(feature = "extended_categorical")]
+            (TextArray::Categorical16(a), TextArray::Categorical16(b)) => {
+                a.dictionary.shares_with(&b.dictionary)
+            }
+            #[cfg(feature = "extended_categorical")]
+            (TextArray::Categorical64(a), TextArray::Categorical64(b)) => {
+                a.dictionary.shares_with(&b.dictionary)
+            }
+            _ => false,
+        }
+    }
+
     /// Dispatches on the dispatch variant and the array's categorical
     /// width, calling `Dictionary::add_remap_cat` on the matching pair.
     /// Width mismatch is a schema error upstream and is treated as a

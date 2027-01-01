@@ -4286,34 +4286,6 @@ impl Array {
         }
     }
 
-    /// Returns true if both arrays are categorical with the same code width, and
-    /// share a single dictionary.
-    #[cfg(feature = "shared_dict")]
-    #[inline]
-    pub(crate) fn shares_dictionary_with(&self, other: &Self) -> bool {
-        let (Array::TextArray(a), Array::TextArray(b)) = (self, other) else {
-            return false;
-        };
-        match (a, b) {
-            (TextArray::Categorical32(a), TextArray::Categorical32(b)) => {
-                a.dictionary.shares_with(&b.dictionary)
-            }
-            #[cfg(feature = "default_categorical_8")]
-            (TextArray::Categorical8(a), TextArray::Categorical8(b)) => {
-                a.dictionary.shares_with(&b.dictionary)
-            }
-            #[cfg(feature = "extended_categorical")]
-            (TextArray::Categorical16(a), TextArray::Categorical16(b)) => {
-                a.dictionary.shares_with(&b.dictionary)
-            }
-            #[cfg(feature = "extended_categorical")]
-            (TextArray::Categorical64(a), TextArray::Categorical64(b)) => {
-                a.dictionary.shares_with(&b.dictionary)
-            }
-            _ => false,
-        }
-    }
-
     /// Returns one array spanning `self` followed by `other` when both are
     /// consecutive windows over the same allocations, without copying.
     ///

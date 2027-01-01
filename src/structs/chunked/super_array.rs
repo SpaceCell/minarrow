@@ -1212,7 +1212,7 @@ impl SuperArray {
             return;
         }
         let first = self.chunks.iter().find(|chunk| chunk.is_categorical_array());
-        if first.is_some_and(|first| !first.shares_dictionary_with(incoming)) {
+        if first.is_some_and(|first| !CategoryManagerT::ptr_eq(first, incoming)) {
             let mut manager = self.category_manager();
             CategoryManagerT::add_remap_cats(&mut manager, std::iter::once(incoming));
         }
