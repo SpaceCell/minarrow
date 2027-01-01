@@ -440,7 +440,8 @@ impl<T> Buffer<T> {
     /// Create a buffer backed by memfd for zero-copy cross-process sharing.
     ///
     /// The buffer is allocated in a memfd (anonymous file-backed memory) that can
-    /// be shared with other processes by passing the file descriptor.
+    /// be shared with other processes by passing the file descriptor. Other processes can
+    /// read the buffer, but not write to it.
     ///
     /// # Arguments
     /// * `name` - Name for the memfd (visible in `/proc/pid/fd/`)
@@ -484,7 +485,7 @@ impl<T> Buffer<T> {
         let byte_size = len.checked_mul(std::mem::size_of::<T>()).ok_or_else(|| {
             Error::new(ErrorKind::InvalidInput, "len * size_of::<T>() overflows")
         })?;
-        let memfd = MemfdBuffer::new(name, byte_size)?;
+        let memfd = MemfdBuffer::new(name, byte_size, false)?;
         // Use from_memfd_owner to preserve fd extraction capability
         let shared = SharedBuffer::from_memfd_owner(memfd);
 

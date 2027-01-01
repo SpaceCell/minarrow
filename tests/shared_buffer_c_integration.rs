@@ -142,7 +142,7 @@ mod shared_buffer_c_integration {
     fn c_copies_and_frees_a_memfd_buffer() {
         use minarrow::structs::shared_buffer::MemfdBuffer;
 
-        let mut memfd = MemfdBuffer::new("c_shared_buffer", 5).unwrap();
+        let mut memfd = MemfdBuffer::new("c_shared_buffer", 5, false).unwrap();
         memfd.as_mut_slice().copy_from_slice(&BYTES);
         let fd = memfd.fd();
         let buffer = SharedBuffer::from_memfd_owner(memfd);

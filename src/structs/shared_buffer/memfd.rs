@@ -25,7 +25,7 @@
 //! ## Usage
 //! ```rust,ignore
 //! // Parent process
-//! let memfd = MemfdBuffer::new("my_buffer", 1024)?;
+//! let memfd = MemfdBuffer::new("my_buffer", 1024, false)?;
 //! let fd = memfd.fd();  // Pass this to child process
 //!
 //! // Use with SharedBuffer
@@ -37,7 +37,8 @@
 //! // Same physical memory, zero copy!
 //! ```
 //!
-//! For child processes that write to the buffer, consider [`MemfdBuffer::open_mut`].
+//! For child processes that write to the buffer, create it with `writable` set to `true`,
+//! and consider [`MemfdBuffer::open_mut`] in the child process.
 //!
 //! ## Alignment
 //! Buffers are guaranteed 64-byte aligned for SIMD operations.
@@ -67,9 +68,11 @@ use std::os::unix::io::{AsRawFd, RawFd};
 ///   (kernel keeps the memfd alive until all references are gone)
 ///
 /// # Mutability
-/// Buffers from `new()` and `open_mut()` are writable, and buffers from `open()` are
-/// read-only. Writes are visible to every process that maps the memory, and callers
-/// need to coordinate them with reads and writes in the other processes.
+/// The process that creates a buffer can always write to it, and decides through
+/// `writable` whether other processes can. Linux enforces this for every process.
+///
+/// Writes are visible to every process that maps the memory, and callers need to
+/// coordinate them with reads and writes in the other processes.
 pub struct MemfdBuffer {
     /// Raw pointer to the aligned data region
     ptr: *mut u8,
@@ -99,14 +102,16 @@ impl MemfdBuffer {
     /// # Arguments
     /// * `name` - Name for the memfd - visible in `/proc/pid/fd/`
     /// * `size` - Requested size in bytes
+    /// * `writable` - Whether other processes can write to the buffer, through
+    ///   [`open_mut`](Self::open_mut). This cannot be changed later.
     ///
     /// # Returns
     /// A new MemfdBuffer or IO error
     ///
     /// # Platform
-    /// Linux only
+    /// Linux only. Requires Linux 5.1 or later when `writable` is `false`.
     #[cfg(target_os = "linux")]
-    pub fn new(name: &str, size: usize) -> io::Result<Self> {
+    pub fn new(name: &str, size: usize, writable: bool) -> io::Result<Self> {
         use std::ffi::CString;
 
         if size == 0 {
@@ -167,6 +172,18 @@ impl MemfdBuffer {
             return Err(err);
         }
 
+        // Refuse writable mappings from now on. The mapping above stays writable.
+        if !writable
+            && unsafe { libc::fcntl(fd, libc::F_ADD_SEALS, libc::F_SEAL_FUTURE_WRITE) } < 0
+        {
+            let err = io::Error::last_os_error();
+            unsafe {
+                libc::munmap(mmap_ptr, total_size);
+                libc::close(fd);
+            }
+            return Err(err);
+        }
+
         // Calculate alignment offset to achieve 64-byte alignment
         let base_addr = mmap_ptr as usize;
         let alignment_offset = (64 - (base_addr % 64)) % 64;
@@ -215,6 +232,9 @@ impl MemfdBuffer {
     ///
     /// Otherwise this is the same as [`open`](Self::open), including its security
     /// requirements.
+    ///
+    /// # Errors
+    /// Returns `PermissionDenied` if the buffer was created with `writable` set to `false`.
     ///
     /// # Arguments
     /// * `creator_pid` - PID of the process that created the memfd
@@ -281,7 +301,14 @@ impl MemfdBuffer {
         };
 
         if mmap_ptr == libc::MAP_FAILED {
-            return Err(io::Error::last_os_error());
+            let err = io::Error::last_os_error();
+            if !read_only && err.kind() == io::ErrorKind::PermissionDenied {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "MemfdBuffer: the buffer is not writable by other processes",
+                ));
+            }
+            return Err(err);
         }
 
         // Keep the fd open (don't let File drop close it)
@@ -496,7 +523,7 @@ mod tests {
 
     #[test]
     fn test_create_memfd() {
-        let memfd = MemfdBuffer::new("test_buffer", 1024).expect("Failed to create memfd");
+        let memfd = MemfdBuffer::new("test_buffer", 1024, false).expect("Failed to create memfd");
         assert_eq!(memfd.len(), 1024);
         assert!(!memfd.is_empty());
         assert!(memfd.fd() >= 0);
@@ -504,14 +531,14 @@ mod tests {
 
     #[test]
     fn test_alignment() {
-        let memfd = MemfdBuffer::new("align_test", 1024).expect("Failed to create memfd");
+        let memfd = MemfdBuffer::new("align_test", 1024, false).expect("Failed to create memfd");
         let ptr_addr = memfd.as_slice().as_ptr() as usize;
         assert_eq!(ptr_addr % 64, 0, "Buffer should be 64-byte aligned");
     }
 
     #[test]
     fn test_read_write() {
-        let mut memfd = MemfdBuffer::new("rw_test", 256).expect("Failed to create memfd");
+        let mut memfd = MemfdBuffer::new("rw_test", 256, false).expect("Failed to create memfd");
 
         // Write some data
         let data = b"Hello, memfd!";
@@ -523,7 +550,7 @@ mod tests {
 
     #[test]
     fn test_open_same_process() {
-        let memfd = MemfdBuffer::new("open_test", 512).expect("Failed to create memfd");
+        let memfd = MemfdBuffer::new("open_test", 512, false).expect("Failed to create memfd");
         let fd = memfd.fd();
         let pid = std::process::id();
 
@@ -543,7 +570,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "buffers from `open` are read-only")]
     fn test_open_rejects_mutable_access() {
-        let memfd = MemfdBuffer::new("reject_mut", 8).expect("Failed to create memfd");
+        let memfd = MemfdBuffer::new("reject_mut", 8, false).expect("Failed to create memfd");
         let mut opened = MemfdBuffer::open(process::id(), memfd.fd(), 8).unwrap();
         opened.as_mut_slice();
     }
@@ -555,20 +582,23 @@ mod tests {
     fn test_second_process_reads_and_writes() {
         // The second process runs this same test with `CREATOR_ENV` set.
         if let Ok(creator) = env::var(CREATOR_ENV) {
-            let (pid, fd) = creator.split_once(':').unwrap();
-            check_from_second_process(pid.parse().unwrap(), fd.parse().unwrap());
+            let ids: Vec<i32> = creator.split(':').map(|id| id.parse().unwrap()).collect();
+            check_from_second_process(ids[0] as u32, ids[1]);
+            check_not_writable_from_second_process(ids[0] as u32, ids[2]);
             return;
         }
 
-        let mut memfd = MemfdBuffer::new("two_process", 16).expect("Failed to create memfd");
+        let mut memfd = MemfdBuffer::new("two_process", 16, true).expect("Failed to create memfd");
         memfd.as_mut_slice().copy_from_slice(&[7; 16]);
+        let mut fixed = MemfdBuffer::new("fixed", 16, false).expect("Failed to create memfd");
+        fixed.as_mut_slice().copy_from_slice(&[5; 16]);
 
         // Test names leave out the crate name that `module_path!` starts with.
         let (_, module) = module_path!().split_once("::").unwrap();
         let test = format!("{module}::test_second_process_reads_and_writes");
         let output = Command::new(env::current_exe().unwrap())
             .args([test.as_str(), "--exact"])
-            .env(CREATOR_ENV, format!("{}:{}", process::id(), memfd.fd()))
+            .env(CREATOR_ENV, format!("{}:{}:{}", process::id(), memfd.fd(), fixed.fd()))
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -578,6 +608,19 @@ mod tests {
         // The second half was written by the second process.
         assert_eq!(memfd.as_slice()[..8], [7; 8]);
         assert_eq!(memfd.as_slice()[8..], [9; 8]);
+
+        // The creator can write to both.
+        assert_eq!(fixed.as_slice(), &[5; 16]);
+        fixed.as_mut_slice()[0] = 6;
+        assert_eq!(fixed.as_slice()[0], 6);
+    }
+
+    fn check_not_writable_from_second_process(pid: u32, fd: RawFd) {
+        let opened = MemfdBuffer::open(pid, fd, 16).expect("Failed to open memfd");
+        assert_eq!(opened.as_slice(), &[5; 16]);
+        let err = MemfdBuffer::open_mut(pid, fd, 16).err().unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(err.to_string().contains("not writable by other processes"), "{err}");
     }
 
     fn check_from_second_process(pid: u32, fd: RawFd) {
@@ -625,13 +668,13 @@ mod tests {
 
     #[test]
     fn test_zero_size_rejected() {
-        let result = MemfdBuffer::new("zero_test", 0);
+        let result = MemfdBuffer::new("zero_test", 0, false);
         assert!(result.is_err());
     }
 
     #[test]
     fn test_with_shared_buffer() {
-        let memfd = MemfdBuffer::new("shared_test", 256).expect("Failed to create memfd");
+        let memfd = MemfdBuffer::new("shared_test", 256, false).expect("Failed to create memfd");
 
         // This should work because MemfdBuffer implements AsRef<[u8]>
         let shared = SharedBuffer::from_owner(memfd);
@@ -640,7 +683,7 @@ mod tests {
 
     #[test]
     fn test_memfd_fd_extraction() {
-        let memfd = MemfdBuffer::new("fd_test", 256).expect("Failed to create memfd");
+        let memfd = MemfdBuffer::new("fd_test", 256, false).expect("Failed to create memfd");
         let expected_fd = memfd.fd();
 
         // Use from_memfd_owner to preserve fd extraction
@@ -667,7 +710,7 @@ mod tests {
 
     #[test]
     fn test_cloned_buffer_preserves_fd() {
-        let memfd = MemfdBuffer::new("clone_test", 256).expect("Failed to create memfd");
+        let memfd = MemfdBuffer::new("clone_test", 256, false).expect("Failed to create memfd");
         let expected_fd = memfd.fd();
 
         let shared = SharedBuffer::from_memfd_owner(memfd);
@@ -685,12 +728,12 @@ mod tests {
         let err = Buffer::<i64>::from_memfd("test_overflow", len).err().unwrap();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
 
-        let memfd = MemfdBuffer::new("test_overflow", 1024).unwrap();
+        let memfd = MemfdBuffer::new("test_overflow", 1024, false).unwrap();
         let err =
             Buffer::<i64>::from_memfd_remote(std::process::id(), memfd.fd(), len).err().unwrap();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
 
-        let err = MemfdBuffer::new("test_overflow", usize::MAX - 10).err().unwrap();
+        let err = MemfdBuffer::new("test_overflow", usize::MAX - 10, false).err().unwrap();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     }
 
@@ -714,7 +757,7 @@ mod tests {
             ("convert_vec64", |b| b.into_vec64().as_slice().to_vec()),
         ];
         for (name, convert) in conversions {
-            let mut memfd = MemfdBuffer::new(name, 5).expect("Failed to create memfd");
+            let mut memfd = MemfdBuffer::new(name, 5, false).expect("Failed to create memfd");
             memfd.as_mut_slice().copy_from_slice(&[1, 2, 3, 4, 5]);
             let fd = memfd.fd();
 
