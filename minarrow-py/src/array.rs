@@ -109,7 +109,7 @@ impl PyArrayInner {
     /// The column name, or `None` for an unnamed array.
     pub fn name(&self) -> Option<String> {
         match self {
-            PyArrayInner::Field(field) => Some(field.field.name.clone()),
+            PyArrayInner::Field(field) => Some(field.field.name().to_string()),
             _ => None,
         }
     }

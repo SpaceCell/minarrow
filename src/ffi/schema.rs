@@ -29,9 +29,11 @@
 //! - Construct directly with `Schema::new(fields, metadata)`.
 //! - Or convert from `Vec<Field>` using `Schema::from`.
 
-use std::collections::BTreeMap;
+use std::mem::offset_of;
 
-use crate::Field;
+use ::vec64::CVec;
+
+use crate::{CTMap, Field};
 
 /// # Schema
 ///
@@ -43,26 +45,46 @@ use crate::Field;
 /// not utilised within this crate, as the same field definitions are embedded
 /// within the `Table` structure, to avoid layered indirection.
 /// - You can construct it manually for custom FFI scenarios: see *examples/apache_arrow_ffi*.
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Schema {
-    pub fields: Vec<Field>,
-    pub metadata: BTreeMap<String, String>,
+    pub fields: CVec<Field>,
+    metadata: CTMap,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    assert!(offset_of!(Schema, fields) == 0);
+    assert!(offset_of!(Schema, metadata) == 3 * size_of::<usize>());
+    assert!(size_of::<Schema>() == 6 * size_of::<usize>());
+};
 
 impl Schema {
     #[inline]
-    pub fn new(fields: Vec<Field>, metadata: BTreeMap<String, String>) -> Self {
+    pub fn new(fields: Vec<Field>, metadata: CTMap) -> Self {
         Self {
-            fields: fields,
+            fields: fields.into(),
             metadata,
         }
+    }
+
+    /// Returns a reference to the metadata.
+    #[inline]
+    pub fn metadata(&self) -> &CTMap {
+        &self.metadata
+    }
+
+    /// Returns a mutable reference to the metadata.
+    #[inline]
+    pub fn metadata_mut(&mut self) -> &mut CTMap {
+        &mut self.metadata
     }
 }
 
 impl From<Vec<Field>> for Schema {
     fn from(fields: Vec<Field>) -> Self {
         Self {
-            fields,
+            fields: fields.into(),
             ..Default::default()
         }
     }
@@ -78,7 +100,7 @@ mod tests {
         let f1 = Field::new("c1", ArrowType::Int32, false, None);
         let f2 = Field::new("c2", ArrowType::String, true, None);
 
-        let meta = std::collections::BTreeMap::new();
+        let meta = CTMap::new();
         let schema = Schema::new(vec![f1.clone(), f2.clone()], meta.clone());
         assert_eq!(schema.fields[0], f1);
         assert_eq!(schema.fields[1], f2);

@@ -2298,7 +2298,7 @@ mod scalar_tests {
     #[test]
     fn several_table_cube_fails() {
         let mut second = int_table(&[9]);
-        second.name = "u".to_string();
+        second.set_name("u");
         let cube = Cube::from_tables(vec![int_table(&[8]), second], "c".to_string(), None);
         let message = type_error_message(Scalar::try_from(cube).unwrap_err());
         assert!(message.contains("2 tables"), "{message}");

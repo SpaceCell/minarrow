@@ -245,7 +245,7 @@ impl Consolidate for SuperTableV {
         let name = "part".to_string();
         if self.slices.len() == 1 {
             let mut table = self.slices[0].to_table();
-            table.name = name;
+            table.set_name(name);
             return table;
         }
 
@@ -596,7 +596,7 @@ mod tests {
                     .collect();
                 let len = windows.iter().map(|window| window.2).sum();
                 let out = SuperTableV::from_slices(slices).consolidate();
-                assert_eq!((out.name.as_str(), out.n_rows), ("part", len));
+                assert_eq!((out.name(), out.n_rows), ("part", len));
 
                 let rows = windows
                     .iter()
@@ -606,7 +606,7 @@ mod tests {
                         assert!(
                             col.array.value_eq(out_row, &source.array, row),
                             "{} row {out_row}",
-                            col.field.name
+                            col.field.name()
                         );
                     }
                 }
@@ -643,7 +643,7 @@ mod tests {
         let slices = vec![TableV::from_table(table("t", &[1, 2, 3, 4]), 1, 2)];
         let out = SuperTableV::from_slices(slices).consolidate();
         assert_eq!(col_vals(&out), [2, 3]);
-        assert_eq!((out.name.as_str(), out.n_rows), ("part", 2));
+        assert_eq!((out.name(), out.n_rows), ("part", 2));
     }
 
     /// Only the categories within the windows are merged, into the dictionary

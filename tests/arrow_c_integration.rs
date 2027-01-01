@@ -71,10 +71,7 @@ mod arrow_c_integration {
     }
 
     fn schema_for(name: &str, ty: ArrowType, nullable: bool) -> Schema {
-        Schema {
-            fields: vec![Field::new(name, ty, nullable, None)],
-            ..Default::default()
-        }
+        Schema::from(vec![Field::new(name, ty, nullable, None)])
     }
 
     fn expect_format_bytes(ty: &ArrowType) -> &'static [u8] {

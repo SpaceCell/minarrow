@@ -62,7 +62,7 @@ use crate::ffi::schema::Schema;
 use crate::structs::buffer::Buffer;
 use crate::structs::shared_buffer::SharedBuffer;
 use crate::{
-    Array, Bitmask, BooleanArray, CategoricalArray, Field, Float, FloatArray, Integer,
+    Array, Bitmask, BooleanArray, CTMap, CategoricalArray, Field, Float, FloatArray, Integer,
     IntegerArray, MaskedArray, StringArray, TextArray, Vec64, vec64,
 };
 #[cfg(feature = "datetime")]
@@ -546,7 +546,7 @@ pub fn export_view_to_c(
                 .null_mask_ptr_and_byte_len()
                 .unwrap_or((ptr::null(), 0));
             let mut buf_ptrs = vec64![mask_ptr, data_ptr];
-            let name_cstr = CString::new(schema.fields[0].name.clone()).unwrap();
+            let name_cstr = CString::new(schema.fields[0].name()).unwrap();
             check_alignment(&mut buf_ptrs, length);
             create_arrow_export(array, schema, buf_ptrs, 2, length, offset, name_cstr)
         }
@@ -613,7 +613,7 @@ fn export_string_array_to_c(
         ptr::null()
     };
     let mut buf_ptrs = vec64![null_ptr, offsets_ptr, values_buf_ptr];
-    let name_cstr = CString::new(schema.fields[0].name.clone()).unwrap();
+    let name_cstr = CString::new(schema.fields[0].name()).unwrap();
     check_alignment(&mut buf_ptrs, length);
     create_arrow_export(
         array.clone(),
@@ -682,7 +682,7 @@ fn export_categorical_array_to_c(
     let (dict_arr_ptr, dict_schema_ptr) =
         export_string_array_to_c(&dict_array_arc, dict_schema, 0, unique_values.len() as i64);
 
-    let name_cstr = CString::new(schema.fields[0].name.clone()).unwrap();
+    let name_cstr = CString::new(schema.fields[0].name()).unwrap();
 
     let mut field = schema.fields[0].clone();
     field.dtype = match index_bits {
@@ -698,10 +698,10 @@ fn export_categorical_array_to_c(
     let format_cstr = fmt_c(field.dtype.clone());
     let format_ptr = format_cstr.as_ptr();
 
-    let metadata_bytes = if field.metadata.is_empty() {
+    let metadata_bytes = if field.metadata().is_empty() {
         None
     } else {
-        Some(encode_arrow_metadata(&field.metadata))
+        Some(encode_arrow_metadata(field.metadata()))
     };
     let metadata_ptr = metadata_bytes
         .as_ref()
@@ -1992,10 +1992,10 @@ fn create_arrow_export(
     let format_ptr = format_cstr.as_ptr();
 
     // Metadata
-    let metadata_bytes = if field.metadata.is_empty() {
+    let metadata_bytes = if field.metadata().is_empty() {
         None
     } else {
-        Some(encode_arrow_metadata(&field.metadata))
+        Some(encode_arrow_metadata(field.metadata()))
     };
     let metadata_ptr = metadata_bytes
         .as_ref()
@@ -2098,14 +2098,14 @@ struct ArrayStreamHolder {
 /// is preserved on the minarrow rust side during import.
 pub fn export_struct_to_c(
     columns: Vec<(Arc<Array>, Schema)>,
-    metadata: Option<std::collections::BTreeMap<String, String>>,
+    metadata: Option<CTMap>,
 ) -> Result<(*mut ArrowArray, *mut ArrowSchema), MinarrowError> {
     export_struct_to_c_inner(columns, metadata)
 }
 
 fn export_struct_to_c_inner(
     columns: Vec<(Arc<Array>, Schema)>,
-    metadata: Option<std::collections::BTreeMap<String, String>>,
+    metadata: Option<CTMap>,
 ) -> Result<(*mut ArrowArray, *mut ArrowSchema), MinarrowError> {
     let n_cols = columns.len();
     let n_rows = if n_cols > 0 {
@@ -2190,7 +2190,7 @@ fn export_struct_to_c_inner(
 #[cfg(feature = "views")]
 pub fn export_table_view_to_c(
     view: &crate::TableV,
-    metadata: Option<std::collections::BTreeMap<String, String>>,
+    metadata: Option<CTMap>,
 ) -> Result<(*mut ArrowArray, *mut ArrowSchema), MinarrowError> {
     let n_cols = view.cols.len();
     let n_rows = view.len as i64;
@@ -2275,7 +2275,7 @@ struct StructSchemaHolder {
 ///
 /// Format: int32 num_pairs, then for each pair: int32 key_len, key bytes, int32 value_len, value bytes.
 /// All integers are little-endian as per the Arrow spec.
-fn encode_arrow_metadata(pairs: &std::collections::BTreeMap<String, String>) -> Vec<u8> {
+fn encode_arrow_metadata(pairs: &CTMap) -> Vec<u8> {
     let mut buf = Vec::new();
     buf.extend_from_slice(&(pairs.len() as i32).to_le_bytes());
     for (k, v) in pairs {
@@ -2297,7 +2297,7 @@ fn encode_arrow_metadata(pairs: &std::collections::BTreeMap<String, String>) -> 
 /// The pointer must be null or point to a valid Arrow metadata buffer.
 pub unsafe fn decode_arrow_metadata(
     ptr: *const c_char,
-) -> Option<std::collections::BTreeMap<String, String>> {
+) -> Option<CTMap> {
     if ptr.is_null() {
         return None;
     }
@@ -2309,7 +2309,7 @@ pub unsafe fn decode_arrow_metadata(
         bytes.try_into().unwrap()
     });
 
-    let mut map = std::collections::BTreeMap::new();
+    let mut map = CTMap::new();
     for _ in 0..num_pairs {
         let key_len = i32::from_le_bytes(unsafe {
             let bytes = slice::from_raw_parts(cursor, 4);
@@ -2437,7 +2437,7 @@ pub fn export_record_batch_stream(
 pub fn export_record_batch_stream_with_metadata(
     batches: Vec<Vec<(Arc<Array>, Schema)>>,
     fields: Vec<crate::Field>,
-    metadata: Option<std::collections::BTreeMap<String, String>>,
+    metadata: Option<CTMap>,
 ) -> Box<ArrowArrayStream> {
     let schema_metadata = metadata.map(|m| encode_arrow_metadata(&m));
     let holder = Box::new(RecordBatchStreamHolder {
@@ -2471,13 +2471,13 @@ unsafe extern "C" fn rb_stream_get_schema(
 
     for field in &holder.fields {
         let format_cstr = fmt_c(field.dtype.clone());
-        let name_cstr = CString::new(field.name.clone()).unwrap_or_default();
+        let name_cstr = CString::new(field.name()).unwrap_or_default();
         let flags = if field.nullable { 2 } else { 0 };
 
-        let metadata_bytes = if field.metadata.is_empty() {
+        let metadata_bytes = if field.metadata().is_empty() {
             None
         } else {
-            Some(encode_arrow_metadata(&field.metadata))
+            Some(encode_arrow_metadata(field.metadata()))
         };
         let metadata_ptr = metadata_bytes
             .as_ref()
@@ -2636,7 +2636,7 @@ impl HasLastError for RecordBatchProducerStreamHolder {
 pub fn export_record_batch_producer_stream(
     producer: RecordBatchProducer,
     fields: Vec<crate::Field>,
-    metadata: Option<std::collections::BTreeMap<String, String>>,
+    metadata: Option<CTMap>,
 ) -> Box<ArrowArrayStream> {
     let schema_metadata = metadata.map(|m| encode_arrow_metadata(&m));
     let holder = Box::new(RecordBatchProducerStreamHolder {
@@ -2667,13 +2667,13 @@ unsafe extern "C" fn rb_producer_stream_get_schema(
 
     for field in &holder.fields {
         let format_cstr = fmt_c(field.dtype.clone());
-        let name_cstr = CString::new(field.name.clone()).unwrap_or_default();
+        let name_cstr = CString::new(field.name()).unwrap_or_default();
         let flags = if field.nullable { 2 } else { 0 };
 
-        let metadata_bytes = if field.metadata.is_empty() {
+        let metadata_bytes = if field.metadata().is_empty() {
             None
         } else {
-            Some(encode_arrow_metadata(&field.metadata))
+            Some(encode_arrow_metadata(field.metadata()))
         };
         let metadata_ptr = metadata_bytes
             .as_ref()
@@ -2868,7 +2868,7 @@ unsafe extern "C" fn arr_stream_get_schema(
     let field = &holder.field;
 
     let format_cstr = fmt_c(field.dtype.clone());
-    let name_cstr = CString::new(field.name.clone()).unwrap_or_default();
+    let name_cstr = CString::new(field.name()).unwrap_or_default();
     let flags = if field.nullable { 2 } else { 0 };
 
     let schema_holder = Box::new(StructSchemaHolder {
@@ -3017,7 +3017,7 @@ unsafe extern "C" fn arr_view_stream_get_schema(
     let field = &holder.field;
 
     let format_cstr = fmt_c(field.dtype.clone());
-    let name_cstr = CString::new(field.name.clone()).unwrap_or_default();
+    let name_cstr = CString::new(field.name()).unwrap_or_default();
     let flags = if field.nullable { 2 } else { 0 };
 
     let schema_holder = Box::new(StructSchemaHolder {
@@ -3118,7 +3118,7 @@ impl HasLastError for RecordBatchViewStreamHolder {
 pub fn export_record_batch_view_stream(
     batches: Vec<crate::TableV>,
     fields: Vec<crate::Field>,
-    metadata: Option<std::collections::BTreeMap<String, String>>,
+    metadata: Option<CTMap>,
 ) -> Box<ArrowArrayStream> {
     let schema_metadata = metadata.map(|m| encode_arrow_metadata(&m));
     let holder = Box::new(RecordBatchViewStreamHolder {
@@ -3150,13 +3150,13 @@ unsafe extern "C" fn rb_view_stream_get_schema(
 
     for field in &holder.fields {
         let format_cstr = fmt_c(field.dtype.clone());
-        let name_cstr = CString::new(field.name.clone()).unwrap_or_default();
+        let name_cstr = CString::new(field.name()).unwrap_or_default();
         let flags = if field.nullable { 2 } else { 0 };
 
-        let metadata_bytes = if field.metadata.is_empty() {
+        let metadata_bytes = if field.metadata().is_empty() {
             None
         } else {
-            Some(encode_arrow_metadata(&field.metadata))
+            Some(encode_arrow_metadata(field.metadata()))
         };
         let metadata_ptr = metadata_bytes
             .as_ref()
@@ -3286,7 +3286,7 @@ pub fn export_super_array_view_stream(view: &crate::SuperArrayV) -> Box<ArrowArr
 #[cfg(all(feature = "views", feature = "chunked"))]
 pub fn export_super_table_view_stream(
     view: &crate::SuperTableV,
-    metadata: Option<std::collections::BTreeMap<String, String>>,
+    metadata: Option<CTMap>,
 ) -> Box<ArrowArrayStream> {
     let fields: Vec<crate::Field> = if view.slices.is_empty() {
         Vec::new()
@@ -3367,7 +3367,7 @@ pub unsafe fn import_record_batch_stream_with_metadata(
     stream: *mut ArrowArrayStream,
 ) -> (
     Vec<Vec<(Arc<Array>, crate::Field)>>,
-    Option<std::collections::BTreeMap<String, String>>,
+    Option<CTMap>,
 ) {
     unsafe {
         // 1. Get schema
@@ -3739,10 +3739,7 @@ mod tests {
 
     // Helper for constructing a one-field schema for the given type
     fn schema_for(name: &str, ty: ArrowType, nullable: bool) -> Schema {
-        Schema {
-            fields: vec![Field::new(name, ty, nullable, None)],
-            metadata: Default::default(),
-        }
+        Schema::from(vec![Field::new(name, ty, nullable, None)])
     }
 
     #[test]
@@ -4261,9 +4258,9 @@ mod tests {
     #[test]
     fn test_field_metadata_round_trip_via_export_import() {
         use super::import_from_c_owned;
-        use std::collections::BTreeMap;
+        use crate::CTMap;
 
-        let mut meta = BTreeMap::new();
+        let mut meta = CTMap::new();
         meta.insert("source".to_string(), "test_db".to_string());
         meta.insert("units".to_string(), "kg".to_string());
 
@@ -4272,15 +4269,8 @@ mod tests {
         arr.push(2);
 
         let array = Arc::new(Array::from_int32(arr));
-        let schema = Schema {
-            fields: vec![Field::new(
-                "col",
-                ArrowType::Int32,
-                false,
-                Some(meta.clone()),
-            )],
-            metadata: Default::default(),
-        };
+        let schema =
+            Schema::from(vec![Field::new("col", ArrowType::Int32, false, Some(meta.clone()))]);
 
         let (arr_ptr, sch_ptr) = export_to_c(array, schema).unwrap();
 
@@ -4289,7 +4279,7 @@ mod tests {
             let sch_box = Box::from_raw(sch_ptr);
             let (_, field) = import_from_c_owned(arr_box, sch_box);
             assert_eq!(
-                field.metadata, meta,
+                field.metadata(), &meta,
                 "Field metadata should survive round-trip"
             );
         }
@@ -4300,9 +4290,9 @@ mod tests {
         use super::{
             export_record_batch_stream_with_metadata, import_record_batch_stream_with_metadata,
         };
-        use std::collections::BTreeMap;
+        use crate::CTMap;
 
-        let mut field_meta = BTreeMap::new();
+        let mut field_meta = CTMap::new();
         field_meta.insert("origin".to_string(), "sensor_1".to_string());
 
         let field = Field::new("vals", ArrowType::Int32, false, Some(field_meta.clone()));
@@ -4311,15 +4301,12 @@ mod tests {
         arr.push(10);
         arr.push(20);
         let array = Arc::new(Array::from_int32(arr));
-        let col_schema = Schema {
-            fields: vec![field.clone()],
-            metadata: Default::default(),
-        };
+        let col_schema = Schema::from(vec![field.clone()]);
 
         let batches = vec![vec![(array, col_schema)]];
         let fields = vec![field];
 
-        let mut table_meta = BTreeMap::new();
+        let mut table_meta = CTMap::new();
         table_meta.insert("table_name".to_string(), "test_tbl".to_string());
 
         let stream =
@@ -4341,7 +4328,7 @@ mod tests {
             assert_eq!(batch.len(), 1);
             let (_, imported_field) = &batch[0];
             assert_eq!(
-                imported_field.metadata, field_meta,
+                imported_field.metadata(), &field_meta,
                 "Field metadata should survive record batch stream round-trip"
             );
         }
@@ -4350,7 +4337,7 @@ mod tests {
     #[test]
     fn test_producer_stream_round_trip() {
         use super::{export_record_batch_producer_stream, import_record_batch_stream_with_metadata};
-        use std::collections::BTreeMap;
+        use crate::CTMap;
 
         let field = Field::new("vals", ArrowType::Int32, false, None);
         let col_schema = schema_for("vals", ArrowType::Int32, false);
@@ -4371,7 +4358,7 @@ mod tests {
         ];
         pending.reverse();
 
-        let mut table_meta = BTreeMap::new();
+        let mut table_meta = CTMap::new();
         table_meta.insert("table_name".to_string(), "producer_tbl".to_string());
 
         let stream = export_record_batch_producer_stream(
@@ -4388,7 +4375,7 @@ mod tests {
             assert_eq!(schema_meta, Some(table_meta));
             assert_eq!(batches.len(), 2);
             let (col, imported_field) = &batches[0][0];
-            assert_eq!(imported_field.name, "vals");
+            assert_eq!(imported_field.name(), "vals");
             assert_eq!(col.num().i32().data.as_slice(), &[1, 2]);
             let (col, _) = &batches[1][0];
             assert_eq!(col.num().i32().data.as_slice(), &[3]);
@@ -4519,7 +4506,7 @@ mod tests {
         use super::{
             export_record_batch_stream_with_metadata, import_record_batch_stream_with_metadata,
         };
-        use std::collections::BTreeMap;
+        use crate::CTMap;
 
         // Build a simple column
         let mut arr = IntegerArray::<i32>::default();
@@ -4528,13 +4515,10 @@ mod tests {
         arr.push(3);
         let array = Arc::new(Array::from_int32(arr));
         let field = Field::new("col1", ArrowType::Int32, false, None);
-        let col_schema = Schema {
-            fields: vec![field.clone()],
-            metadata: Default::default(),
-        };
+        let col_schema = Schema::from(vec![field.clone()]);
 
         // Schema-level metadata simulating pandas categorical info
-        let mut table_meta = BTreeMap::new();
+        let mut table_meta = CTMap::new();
         table_meta.insert(
             "pandas".to_string(),
             r#"{"columns":[{"name":"col1","pandas_type":"categorical","metadata":{"ordered":true}}]}"#.to_string(),
@@ -4558,7 +4542,7 @@ mod tests {
         // Verify we can construct a Table with the imported metadata
         let imported_cols: Vec<_> = batches[0]
             .iter()
-            .map(|(arr, f)| crate::FieldArray::from_arr(f.name.as_str(), (**arr).clone()))
+            .map(|(arr, f)| crate::FieldArray::from_arr(f.name(), (**arr).clone()))
             .collect();
         let table = crate::Table::new_with_metadata(
             "test".to_string(),
@@ -5555,10 +5539,7 @@ mod tests {
         let field = Field::new("amount", ArrowType::Decimal128(10, 2), false, None);
         let arr = DecimalArray::<i128>::from_slice(&[12345, 67890], 10, 2);
         let array = Arc::new(Array::from_decimal128(arr));
-        let col_schema = Schema {
-            fields: vec![field.clone()],
-            metadata: Default::default(),
-        };
+        let col_schema = Schema::from(vec![field.clone()]);
 
         let batches = vec![vec![(array.clone(), col_schema)]];
         let fields = vec![field];

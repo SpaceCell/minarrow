@@ -225,7 +225,7 @@ fn main() {
         sydney_events.into(),
     );
 
-    println!("   Field name: {}", sydney_field_array.field.name);
+    println!("   Field name: {}", sydney_field_array.field.name());
     println!("   Field type: {:?}", sydney_field_array.field.dtype);
     println!("   Data:");
     sydney_field_array.print();

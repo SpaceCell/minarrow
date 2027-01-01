@@ -27,7 +27,7 @@ use minarrow::ffi::arrow_c_ffi::{
     ArrowArray, ArrowArrayStream, ArrowSchema, import_from_c_owned,
     import_record_batch_stream_with_metadata,
 };
-use minarrow::{Field, FieldArray, SuperArray, SuperTable};
+use minarrow::{CTMap, Field, FieldArray, SuperArray, SuperTable};
 use pyo3::ffi::Py_uintptr_t;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
@@ -69,10 +69,10 @@ fn extract_table_name_from_pyarrow_schema(schema: &Bound<PyAny>) -> String {
 /// entries are returned as remaining metadata for `Table::new_with_metadata`.
 #[cfg(feature = "table_metadata")]
 fn split_stream_metadata(
-    metadata: Option<std::collections::BTreeMap<String, String>>,
-) -> (String, std::collections::BTreeMap<String, String>) {
+    metadata: Option<CTMap>,
+) -> (String, CTMap) {
     match metadata {
-        None => (String::new(), std::collections::BTreeMap::new()),
+        None => (String::new(), CTMap::new()),
         Some(mut m) => {
             let name = m.remove(TABLE_NAME_KEY).unwrap_or_default();
             (name, m)
@@ -83,13 +83,13 @@ fn split_stream_metadata(
 /// Extracts the table name from imported stream metadata.
 #[cfg(not(feature = "table_metadata"))]
 fn extract_table_name(
-    metadata: &Option<std::collections::BTreeMap<String, String>>,
+    metadata: &Option<CTMap>,
 ) -> String {
     metadata
         .as_ref()
         .and_then(|m| m.get(TABLE_NAME_KEY))
-        .cloned()
         .unwrap_or_default()
+        .to_string()
 }
 
 // PyCapsule helpers
@@ -154,7 +154,7 @@ fn import_capsule_array(obj: &Bound<PyAny>) -> PyMinarrowResult<FieldArray> {
 /// Result type for record-batch stream import: batches plus optional schema metadata.
 type StreamImportResult = (
     Vec<Vec<(Arc<minarrow::Array>, Field)>>,
-    Option<std::collections::BTreeMap<String, String>>,
+    Option<CTMap>,
 );
 
 /// Attempts to import via `__arrow_c_stream__` for record-batch streams.

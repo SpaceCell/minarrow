@@ -34,8 +34,8 @@
 //!   `Result<_, MinarrowError>`. `&Series` can also be converted via
 //!   `(&series).into()` for ergonomic call sites.
 
-use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
+use std::mem::offset_of;
 use std::sync::Arc;
 
 #[cfg(feature = "cast_arrow")]
@@ -55,7 +55,7 @@ use crate::traits::concatenate::Concatenate;
 #[cfg(all(feature = "select", feature = "views"))]
 use crate::traits::selection::{DataSelector, RowSelection};
 use crate::traits::shape::Shape;
-use crate::{Array, Field, NumericArray, TextArray};
+use crate::{Array, CTMap, Field, NumericArray, TextArray};
 #[cfg(feature = "datetime")]
 use crate::{Dt, TemporalArray};
 
@@ -86,7 +86,7 @@ use crate::{Dt, TemporalArray};
 /// let field = Field::new("id", ArrowType::Int32, false, None);
 /// let fa = FieldArray::new(field, arr);
 ///
-/// assert_eq!(fa.field.name, "id");
+/// assert_eq!(fa.field.name(), "id");
 /// assert_eq!(fa.arrow_type(), ArrowType::Int32);
 /// assert_eq!(fa.len(), 2);
 ///
@@ -102,7 +102,7 @@ use crate::{Dt, TemporalArray};
 ///
 /// // From literal values - type and nullability inferred
 /// let fa = fa_i32!("id", 1, 2);
-/// assert_eq!(fa.field.name, "id");
+/// assert_eq!(fa.field.name(), "id");
 /// assert_eq!(fa.arrow_type(), ArrowType::Int32);
 /// assert_eq!(fa.len(), 2);
 ///
@@ -114,24 +114,33 @@ use crate::{Dt, TemporalArray};
 ///
 /// // String columns
 /// let names = fa_str32!("name", "alice", "bob");
-/// assert_eq!(names.field.name, "name");
+/// assert_eq!(names.field.name(), "name");
 /// assert_eq!(names.len(), 2);
 /// ```
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldArray {
-    /// Array metadata
-    pub field: Arc<Field>,
-
     /// The array's inner payload is wrapped in Arc for immutability
     /// so it can safely share across threads.
     /// When part of a Table *(or higher-dimensional structure)*,
     /// immutability also upholds shape constraints.
     pub array: Array,
 
+    /// Array metadata
+    pub field: Arc<Field>,
+
     /// Null count for the immutable array to support skipping null-mask
     /// operations when it's `0`, and/or related strategies.
     pub null_count: usize,
 }
+
+// Compile-time checks for the C-ABI compatible layout.
+const _: () = {
+    assert!(offset_of!(FieldArray, array) == 0);
+    assert!(offset_of!(FieldArray, field) == size_of::<Array>());
+    assert!(offset_of!(FieldArray, null_count) == size_of::<Array>() + size_of::<usize>());
+    assert!(size_of::<FieldArray>() == 192);
+};
 
 impl FieldArray {
     /// Constructs a new `FieldArray` from an existing `Field` and `Array`.
@@ -173,16 +182,14 @@ impl FieldArray {
         field_name: T,
         dtype: ArrowType,
         nullable: Option<bool>,
-        metadata: Option<BTreeMap<String, String>>,
+        metadata: Option<CTMap>,
         array: Array,
     ) -> Self {
         let null_count = array.null_count();
-        let field = Field {
-            name: field_name.into(),
-            dtype,
-            nullable: nullable.unwrap_or_else(|| array.is_nullable()),
-            metadata: metadata.unwrap_or_default(),
-        };
+        let nullable = nullable.unwrap_or_else(|| array.is_nullable());
+        let mut field = Field::new("field", dtype, nullable, metadata);
+        // Set afterwards to keep blank names, which `Field::new` replaces.
+        field.set_name(field_name);
         FieldArray {
             field: field.into(),
             array: array.into(),
@@ -385,7 +392,7 @@ impl FieldArray {
     pub fn try_to_polars(&self) -> Result<Series, MinarrowError> {
         crate::ffi::polars::export(
             Arc::new(self.array.clone()),
-            self.field.name.as_str(),
+            self.field.name(),
             crate::ffi::schema::Schema::from(vec![(*self.field).clone()]),
         )
     }
@@ -415,7 +422,7 @@ impl FieldArray {
         arr: &arrow::array::ArrayRef,
     ) -> Result<FieldArray, MinarrowError> {
         let (array_arc, mut field) = crate::ffi::arrow_rs::import(arr)?;
-        field.name = name.into();
+        field.set_name(name);
         let array = Arc::try_unwrap(array_arc).unwrap_or_else(|arc| (*arc).clone());
         Ok(FieldArray::new(field, array))
     }
@@ -496,7 +503,7 @@ pub fn create_field_for_array(
     name: &str,
     array: &Array,
     other_array: Option<&Array>,
-    metadata: Option<std::collections::BTreeMap<String, String>>,
+    metadata: Option<CTMap>,
 ) -> Field {
     let arrow_type = match array {
         Array::NumericArray(num_arr) => match num_arr {
@@ -553,7 +560,7 @@ impl Display for FieldArray {
         writeln!(
             f,
             "\nFieldArray \"{}\" [{} values] (dtype: {})",
-            self.field.name,
+            self.field.name(),
             self.array.len(),
             self.field.dtype
         )?;
@@ -661,13 +668,13 @@ impl Concatenate for FieldArray {
     /// - `IncompatibleTypeError` if field metadata doesn't match
     fn concat(self, other: Self) -> Result<Self, MinarrowError> {
         // Validate field compatibility
-        if self.field.name != other.field.name {
+        if self.field.name() != other.field.name() {
             return Err(MinarrowError::IncompatibleTypeError {
                 from: "FieldArray",
                 to: "FieldArray",
                 message: Some(format!(
                     "Field name mismatch: '{}' vs '{}'",
-                    self.field.name, other.field.name
+                    self.field.name(), other.field.name()
                 )),
             });
         }
@@ -678,7 +685,7 @@ impl Concatenate for FieldArray {
                 to: "FieldArray",
                 message: Some(format!(
                     "Field '{}' dtype mismatch: {:?} vs {:?}",
-                    self.field.name, self.field.dtype, other.field.dtype
+                    self.field.name(), self.field.dtype, other.field.dtype
                 )),
             });
         }
@@ -689,7 +696,7 @@ impl Concatenate for FieldArray {
                 to: "FieldArray",
                 message: Some(format!(
                     "Field '{}' nullable mismatch: {} vs {}",
-                    self.field.name, self.field.nullable, other.field.nullable
+                    self.field.name(), self.field.nullable, other.field.nullable
                 )),
             });
         }
@@ -1856,7 +1863,7 @@ mod tests {
         let field_array =
             FieldArray::from_parts("nullable_col", ArrowType::Int64, None, None, array.clone());
 
-        assert_eq!(field_array.field.name, "nullable_col");
+        assert_eq!(field_array.field.name(), "nullable_col");
         assert_eq!(field_array.field.dtype, ArrowType::Int64);
         assert_eq!(field_array.field.nullable, true);
         assert_eq!(field_array.len(), 2);
@@ -1873,7 +1880,7 @@ mod tests {
 
         let fa = field_array("x", Array::from_int32(arr));
         let view = fa.view(1, 2);
-        assert_eq!(view.1.name, "x");
+        assert_eq!(view.1.name(), "x");
         assert_eq!(view.0.2, 2);
         assert_eq!(view.0.1, 1);
         assert_eq!(view.0.2, 2);
@@ -1992,7 +1999,7 @@ mod concat_tests {
         let result = fa1.concat(fa2).unwrap();
 
         assert_eq!(result.len(), 6);
-        assert_eq!(result.field.name, "numbers");
+        assert_eq!(result.field.name(), "numbers");
         assert_eq!(result.field.dtype, ArrowType::Int32);
 
         if let Array::NumericArray(crate::NumericArray::Int32(arr)) = result.array {
@@ -2172,7 +2179,7 @@ mod fa_macro_tests {
     #[test]
     fn test_fa_i32_literals() {
         let fa = fa_i32!("age", 10, 20, 30);
-        assert_eq!(fa.field.name, "age");
+        assert_eq!(fa.field.name(), "age");
         assert_eq!(fa.field.dtype, ArrowType::Int32);
         assert_eq!(fa.len(), 3);
         assert!(!fa.field.nullable);
@@ -2181,7 +2188,7 @@ mod fa_macro_tests {
     #[test]
     fn test_fa_i64_literals() {
         let fa = fa_i64!("big", 100, 200);
-        assert_eq!(fa.field.name, "big");
+        assert_eq!(fa.field.name(), "big");
         assert_eq!(fa.field.dtype, ArrowType::Int64);
         assert_eq!(fa.len(), 2);
     }
@@ -2192,7 +2199,7 @@ mod fa_macro_tests {
         use crate::{TimeUnit, vec64};
 
         let fa = fa_dt32!("day", Dt::Date32; 20_454, 20_455);
-        assert_eq!(fa.field.name, "day");
+        assert_eq!(fa.field.name(), "day");
         assert_eq!(fa.field.dtype, ArrowType::DateTime(Dt::Date32));
         assert_eq!(fa.len(), 2);
         assert!(!fa.field.nullable);
@@ -2221,7 +2228,7 @@ mod fa_macro_tests {
 
         let seconds = Dt::Timestamp(TimeUnit::Seconds, None);
         let fa = fa_dt64!("ts", seconds.clone(); 1_768_521_600i64, 1_775_865_600);
-        assert_eq!(fa.field.name, "ts");
+        assert_eq!(fa.field.name(), "ts");
         assert_eq!(fa.field.dtype, ArrowType::DateTime(seconds.clone()));
         assert_eq!(fa.len(), 2);
 
@@ -2252,7 +2259,7 @@ mod fa_macro_tests {
     #[test]
     fn test_fa_u32_literals() {
         let fa = fa_u32!("count", 1, 2, 3, 4);
-        assert_eq!(fa.field.name, "count");
+        assert_eq!(fa.field.name(), "count");
         assert_eq!(fa.field.dtype, ArrowType::UInt32);
         assert_eq!(fa.len(), 4);
     }
@@ -2260,7 +2267,7 @@ mod fa_macro_tests {
     #[test]
     fn test_fa_u64_literals() {
         let fa = fa_u64!("id", 99, 100);
-        assert_eq!(fa.field.name, "id");
+        assert_eq!(fa.field.name(), "id");
         assert_eq!(fa.field.dtype, ArrowType::UInt64);
         assert_eq!(fa.len(), 2);
     }
@@ -2268,7 +2275,7 @@ mod fa_macro_tests {
     #[test]
     fn test_fa_f32_literals() {
         let fa = fa_f32!("temp", 1.0, 2.5, 3.7);
-        assert_eq!(fa.field.name, "temp");
+        assert_eq!(fa.field.name(), "temp");
         assert_eq!(fa.field.dtype, ArrowType::Float32);
         assert_eq!(fa.len(), 3);
     }
@@ -2276,7 +2283,7 @@ mod fa_macro_tests {
     #[test]
     fn test_fa_f64_literals() {
         let fa = fa_f64!("price", 9.99, 19.99);
-        assert_eq!(fa.field.name, "price");
+        assert_eq!(fa.field.name(), "price");
         assert_eq!(fa.field.dtype, ArrowType::Float64);
         assert_eq!(fa.len(), 2);
     }
@@ -2284,7 +2291,7 @@ mod fa_macro_tests {
     #[test]
     fn test_fa_bool_literals() {
         let fa = fa_bool!("active", true, false, true);
-        assert_eq!(fa.field.name, "active");
+        assert_eq!(fa.field.name(), "active");
         assert_eq!(fa.field.dtype, ArrowType::Boolean);
         assert_eq!(fa.len(), 3);
     }
@@ -2292,7 +2299,7 @@ mod fa_macro_tests {
     #[test]
     fn test_fa_str32_literals() {
         let fa = fa_str32!("name", "alice", "bob", "charlie");
-        assert_eq!(fa.field.name, "name");
+        assert_eq!(fa.field.name(), "name");
         assert_eq!(fa.field.dtype, ArrowType::String);
         assert_eq!(fa.len(), 3);
     }
@@ -2301,7 +2308,7 @@ mod fa_macro_tests {
     #[test]
     fn test_fa_str64_literals() {
         let fa = fa_str64!("label", "x", "y");
-        assert_eq!(fa.field.name, "label");
+        assert_eq!(fa.field.name(), "label");
         assert_eq!(fa.field.dtype, ArrowType::LargeString);
         assert_eq!(fa.len(), 2);
     }
@@ -2310,7 +2317,7 @@ mod fa_macro_tests {
     fn test_fa_cat32_literals() {
         use crate::ffi::arrow_dtype::CategoricalIndexType;
         let fa = fa_cat32!("colour", "red", "green", "blue");
-        assert_eq!(fa.field.name, "colour");
+        assert_eq!(fa.field.name(), "colour");
         assert_eq!(
             fa.field.dtype,
             ArrowType::Dictionary(CategoricalIndexType::UInt32)
@@ -2321,7 +2328,7 @@ mod fa_macro_tests {
     #[test]
     fn test_fa_i32_empty() {
         let fa = fa_i32!("empty");
-        assert_eq!(fa.field.name, "empty");
+        assert_eq!(fa.field.name(), "empty");
         assert_eq!(fa.field.dtype, ArrowType::Int32);
         assert_eq!(fa.len(), 0);
     }
@@ -2329,7 +2336,7 @@ mod fa_macro_tests {
     #[test]
     fn test_fa_i32_opt_with_nulls() {
         let fa = fa_i32_opt!("score", Some(1i32), None::<i32>, Some(3));
-        assert_eq!(fa.field.name, "score");
+        assert_eq!(fa.field.name(), "score");
         assert_eq!(fa.field.dtype, ArrowType::Int32);
         assert_eq!(fa.len(), 3);
         assert!(fa.field.nullable);
@@ -2339,7 +2346,7 @@ mod fa_macro_tests {
     #[test]
     fn test_fa_f64_opt_with_nulls() {
         let fa = fa_f64_opt!("weight", Some(1.5f64), None::<f64>);
-        assert_eq!(fa.field.name, "weight");
+        assert_eq!(fa.field.name(), "weight");
         assert_eq!(fa.field.dtype, ArrowType::Float64);
         assert_eq!(fa.len(), 2);
         assert!(fa.field.nullable);
@@ -2349,7 +2356,7 @@ mod fa_macro_tests {
     #[test]
     fn test_fa_bool_opt_with_nulls() {
         let fa = fa_bool_opt!("flag", Some(true), None::<bool>, Some(false));
-        assert_eq!(fa.field.name, "flag");
+        assert_eq!(fa.field.name(), "flag");
         assert_eq!(fa.field.dtype, ArrowType::Boolean);
         assert_eq!(fa.len(), 3);
         assert!(fa.field.nullable);
@@ -2359,7 +2366,7 @@ mod fa_macro_tests {
     #[test]
     fn test_fa_str32_opt_with_nulls() {
         let fa = fa_str32_opt!("city", Some("london"), None::<&str>, Some("paris"));
-        assert_eq!(fa.field.name, "city");
+        assert_eq!(fa.field.name(), "city");
         assert_eq!(fa.field.dtype, ArrowType::String);
         assert_eq!(fa.len(), 3);
         assert!(fa.field.nullable);
@@ -2369,14 +2376,14 @@ mod fa_macro_tests {
     #[test]
     fn test_fa_i32_single_value() {
         let fa = fa_i32!("data", 42);
-        assert_eq!(fa.field.name, "data");
+        assert_eq!(fa.field.name(), "data");
         assert_eq!(fa.len(), 1);
     }
 
     #[test]
     fn test_fa_i32_trailing_comma() {
         let fa = fa_i32!("data", 5, 6, 7,);
-        assert_eq!(fa.field.name, "data");
+        assert_eq!(fa.field.name(), "data");
         assert_eq!(fa.len(), 3);
     }
 }
@@ -2401,7 +2408,7 @@ mod fa_macro_extensions_tests {
         let v: Vec64<f64> = vec64![1.0, 2.0, 3.0];
         let m = Bitmask::from_bools(&[true, false, true]);
         let fa = fa_f64!("a", @vec64 v; m);
-        assert_eq!(fa.field.name, "a");
+        assert_eq!(fa.field.name(), "a");
         let (data, mask) = f64_values_and_mask(&fa);
         assert_eq!(data, vec![1.0, 2.0, 3.0]);
         assert_eq!(mask.expect("expected mask").get(1), false);
@@ -2463,7 +2470,7 @@ mod fa_macro_extensions_tests {
 
     #[cfg(feature = "datetime")]
     fn assert_fa_dt32(fa: &crate::FieldArray, dtype: &Dt, values: &[i32], valid: Option<&[bool]>) {
-        assert_eq!(fa.field.name, "a");
+        assert_eq!(fa.field.name(), "a");
         assert_eq!(fa.field.dtype, ArrowType::DateTime(dtype.clone()));
         assert_eq!(fa.field.nullable, valid.is_some());
         let nulls = valid.map_or(0, |v| v.iter().filter(|b| !**b).count());
@@ -2555,7 +2562,7 @@ mod fa_macro_extensions_tests {
 
     #[cfg(feature = "datetime")]
     fn assert_fa_dt64(fa: &crate::FieldArray, dtype: &Dt, values: &[i64], valid: Option<&[bool]>) {
-        assert_eq!(fa.field.name, "a");
+        assert_eq!(fa.field.name(), "a");
         assert_eq!(fa.field.dtype, ArrowType::DateTime(dtype.clone()));
         assert_eq!(fa.field.nullable, valid.is_some());
         let nulls = valid.map_or(0, |v| v.iter().filter(|b| !**b).count());

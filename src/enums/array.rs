@@ -120,7 +120,7 @@ use crate::{
 /// let array = Array::NumericArray(wrapped);
 /// ```
 #[repr(C, u8, align(64))]
-#[derive(PartialEq, Clone, Debug, Default)]
+#[derive(PartialEq, Debug, Default)]
 pub enum Array {
     NumericArray(NumericArray) = 1,
     TextArray(TextArray) = 2,
@@ -129,6 +129,22 @@ pub enum Array {
     BooleanArray(Arc<BooleanArray<()>>) = 4,
     #[default]
     Null = 0, // Default Marker for mem::take
+}
+
+impl Clone for Array {
+    // Implemented by hand to inline it into loops that clone columns, as the compiler
+    // otherwise calls it separately for every column.
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        match self {
+            Array::NumericArray(inner) => Array::NumericArray(inner.clone()),
+            Array::TextArray(inner) => Array::TextArray(inner.clone()),
+            #[cfg(feature = "datetime")]
+            Array::TemporalArray(inner) => Array::TemporalArray(inner.clone()),
+            Array::BooleanArray(inner) => Array::BooleanArray(inner.clone()),
+            Array::Null => Array::Null,
+        }
+    }
 }
 
 impl Array {
@@ -268,7 +284,7 @@ impl Array {
     /// arr.push(2);
     /// let array = Array::from_int32(arr);
     /// let field_array = array.fa("my_column");
-    /// assert_eq!(field_array.field.name, "my_column");
+    /// assert_eq!(field_array.field.name(), "my_column");
     /// ```
     pub fn fa(self, name: impl Into<String>) -> FieldArray {
         let dtype = self.arrow_type();
@@ -6034,6 +6050,74 @@ mod tests {
     use std::ptr::from_ref;
 
     #[test]
+    fn test_clone_shares_data() {
+        #[cfg(feature = "extended_numeric_types")]
+        use crate::vec64;
+
+        #[allow(unused_mut)]
+        let mut arrays = vec![
+            crate::arr_i32![1, 2],
+            crate::arr_i64![1, 2],
+            crate::arr_u32![1, 2],
+            crate::arr_u64![1, 2],
+            crate::arr_f32![1.0, 2.0],
+            crate::arr_f64![1.0, 2.0],
+            crate::arr_bool![true, false],
+            crate::arr_str32!["a", "b"],
+            crate::arr_cat32!["a", "b"],
+        ];
+        #[cfg(feature = "extended_numeric_types")]
+        arrays.extend([
+            crate::arr_i8![1, 2],
+            crate::arr_i16![1, 2],
+            crate::arr_u8![1, 2],
+            crate::arr_u16![1, 2],
+        ]);
+        #[cfg(feature = "decimal")]
+        arrays.extend([
+            crate::arr_dec32!(&[1, 2], 9, 2),
+            crate::arr_dec64!(&[1, 2], 18, 2),
+            crate::arr_dec128!(&[1, 2], 38, 2),
+        ]);
+        #[cfg(feature = "large_string")]
+        arrays.push(crate::arr_str64!["a", "b"]);
+        #[cfg(feature = "default_categorical_8")]
+        arrays.push(crate::arr_cat8!["a", "b"]);
+        #[cfg(feature = "extended_categorical")]
+        arrays.extend([crate::arr_cat16!["a", "b"], crate::arr_cat64!["a", "b"]]);
+        #[cfg(feature = "datetime")]
+        arrays.extend([
+            crate::arr_dt32![crate::Dt::Date32; 1, 2],
+            crate::arr_dt64![crate::Dt::Date64; 1, 2],
+        ]);
+
+        for array in arrays {
+            let copy = array.clone();
+            assert_eq!(copy, array);
+            assert_eq!(copy.data_ptr_and_byte_len(), array.data_ptr_and_byte_len());
+
+            // The original can be dropped while the copy is in use.
+            drop(array);
+            assert_eq!(copy.len(), 2);
+        }
+    }
+
+    #[test]
+    fn test_clone_null_arrays() {
+        #[allow(unused_mut)]
+        let mut arrays = vec![
+            Array::Null,
+            Array::NumericArray(NumericArray::Null),
+            Array::TextArray(TextArray::Null),
+        ];
+        #[cfg(feature = "datetime")]
+        arrays.push(Array::TemporalArray(TemporalArray::Null));
+        for array in arrays {
+            assert_eq!(array.clone(), array);
+        }
+    }
+
+    #[test]
     fn test_array_len_and_null() {
         assert_eq!(Array::Null.len(), 0);
 
@@ -7969,7 +8053,7 @@ mod arr_macro_extensions_tests {
             let d = DecimalArray::<i64>::from_slice(&[12345, 67890], 18, 2);
             let arr = Array::from_decimal64(d);
             let fa = arr.fa("amount");
-            assert_eq!(fa.field.name, "amount");
+            assert_eq!(fa.field.name(), "amount");
             assert_eq!(fa.len(), 2);
             assert_eq!(
                 fa.arrow_type(),

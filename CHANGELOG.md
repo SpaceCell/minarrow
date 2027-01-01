@@ -49,7 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * The timezone in `Dt::Timestamp` now has a C-ABI compatible layout. `Some("UTC".into())` works as before, and a `String` now needs `.into()`. `ArrowType` increases from 32 to 48 bytes with the `datetime` feature.
 * The text in `Scalar::String32` and `Scalar::String64` now has a C-ABI compatible layout, and `Scalar::Decimal128` includes an `I128`, which caps the enum memory. `Scalar::String32("abc".into())` works as before. A `String` or an `i128` now needs `.into()`, and `get()` reads the `i128` back.
 * The `simd` feature requires nightly, and given the crate now runs on stable `features = ["simd"]` is no longer enabled by default.
-
+* C-ABI compatible layout for `Table`, `Field`, `FieldArray` and `Schema`.
+  
 ## 0.20.0 - 2026-12-20
 
 This release predominantly consists of hardening and improvements from continued use of the library.

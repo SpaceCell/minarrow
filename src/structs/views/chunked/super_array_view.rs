@@ -489,7 +489,7 @@ impl Display for SuperArrayV {
             Some(field) => writeln!(
                 f,
                 "SuperArrayView \"{}\" [{} rows, {} slices] (dtype: {})",
-                field.name, self.len, self.n_slices(), field.dtype
+                field.name(), self.len, self.n_slices(), field.dtype
             )?,
             None => writeln!(
                 f,
@@ -532,7 +532,7 @@ mod tests {
         assert_eq!(joined.n_slices(), 2);
         assert_eq!(joined.len, 3);
         assert_eq!(joined.slices[0].array.data_ptr_and_byte_len(), left_buffer);
-        assert_eq!(joined.field.as_ref().map(|f| f.name.as_str()), Some("x"));
+        assert_eq!(joined.field.as_ref().map(|f| f.name()), Some("x"));
     }
 
     /// Views of different types concatenate into a view without a field.
@@ -792,9 +792,9 @@ mod tests {
         let fa1 = fa("field", &[1, 2, 3]);
         let ca = SuperArray::from_chunks(Vec::from(vec![fa1.clone()]));
         let slice = ca.slice(0, 3);
-        assert_eq!(slice.field.as_ref().unwrap().name, "field");
+        assert_eq!(slice.field.as_ref().unwrap().name(), "field");
         let subslice = slice.slice(1, 2);
-        assert_eq!(subslice.field.as_ref().unwrap().name, "field");
+        assert_eq!(subslice.field.as_ref().unwrap().name(), "field");
     }
 
     // Boolean Array Consolidation Tests

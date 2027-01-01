@@ -266,7 +266,7 @@ impl FieldSelector for &str {
     fn resolve_fields(&self, fields: &[Arc<Field>]) -> Vec<usize> {
         fields
             .iter()
-            .position(|f| f.name == *self)
+            .position(|f| f.name() == *self)
             .into_iter()
             .collect()
     }
@@ -279,7 +279,7 @@ impl FieldSelector for &str {
 impl FieldSelector for &[&str] {
     fn resolve_fields(&self, fields: &[Arc<Field>]) -> Vec<usize> {
         self.iter()
-            .filter_map(|name| fields.iter().position(|f| f.name == *name))
+            .filter_map(|name| fields.iter().position(|f| f.name() == *name))
             .collect()
     }
     fn to_owned(&self) -> Box<dyn FieldSelector + Send + Sync> {
@@ -291,7 +291,7 @@ impl FieldSelector for &[&str] {
 impl<const N: usize> FieldSelector for &[&str; N] {
     fn resolve_fields(&self, fields: &[Arc<Field>]) -> Vec<usize> {
         self.iter()
-            .filter_map(|name| fields.iter().position(|f| f.name == *name))
+            .filter_map(|name| fields.iter().position(|f| f.name() == *name))
             .collect()
     }
     fn to_owned(&self) -> Box<dyn FieldSelector + Send + Sync> {
@@ -303,7 +303,7 @@ impl<const N: usize> FieldSelector for &[&str; N] {
 impl<const N: usize> FieldSelector for [&str; N] {
     fn resolve_fields(&self, fields: &[Arc<Field>]) -> Vec<usize> {
         self.iter()
-            .filter_map(|name| fields.iter().position(|f| f.name == *name))
+            .filter_map(|name| fields.iter().position(|f| f.name() == *name))
             .collect()
     }
     fn to_owned(&self) -> Box<dyn FieldSelector + Send + Sync> {
@@ -315,7 +315,7 @@ impl<const N: usize> FieldSelector for [&str; N] {
 impl FieldSelector for Vec<&str> {
     fn resolve_fields(&self, fields: &[Arc<Field>]) -> Vec<usize> {
         self.iter()
-            .filter_map(|name| fields.iter().position(|f| f.name == *name))
+            .filter_map(|name| fields.iter().position(|f| f.name() == *name))
             .collect()
     }
     fn to_owned(&self) -> Box<dyn FieldSelector + Send + Sync> {
@@ -327,7 +327,7 @@ impl FieldSelector for Vec<&str> {
 impl FieldSelector for Vec<String> {
     fn resolve_fields(&self, fields: &[Arc<Field>]) -> Vec<usize> {
         self.iter()
-            .filter_map(|name| fields.iter().position(|f| f.name.as_str() == name.as_str()))
+            .filter_map(|name| fields.iter().position(|f| f.name() == name.as_str()))
             .collect()
     }
     fn to_owned(&self) -> Box<dyn FieldSelector + Send + Sync> {

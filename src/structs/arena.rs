@@ -1385,7 +1385,7 @@ pub(crate) fn consolidate_tables_arena(
     // Carry the first table's schema-level metadata
     #[cfg(feature = "table_metadata")]
     {
-        table.metadata = tables[0].metadata.clone();
+        *table.metadata_mut() = tables[0].metadata().clone();
     }
     table
 }
