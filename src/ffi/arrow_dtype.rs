@@ -85,7 +85,7 @@ use crate::{BooleanArray, CategoricalArray, Float, FloatArray, Integer, StringAr
 ///   and `DatetimeArray` hold. Temporal arrays therefore report the same `ArrowType`
 ///   as their Fields.
 /// - Dictionary key widths are defined by the associated `CategoricalIndexType`.
-#[repr(C, u8)]
+#[repr(u8)]
 #[derive(PartialEq, Eq, Hash, Clone, Debug)]
 pub enum ArrowType {
     Null = 0,
@@ -424,7 +424,7 @@ impl ArrowType {
 /// }
 /// ```
 #[cfg(feature = "datetime")]
-#[repr(C, u8)]
+#[repr(u8)]
 #[derive(PartialEq, Eq, Hash, Clone, Debug)]
 pub enum Dt {
     Date32 = 0,
@@ -440,6 +440,14 @@ pub enum Dt {
 // Compile-time check that `None` is stored as a null pointer, for the C-ABI compatible layout.
 #[cfg(feature = "datetime")]
 const _: () = assert!(size_of::<Option<Utf8>>() == size_of::<Utf8>());
+
+// Compile-time checks for the C-ABI compatible layout.
+#[cfg(feature = "datetime")]
+const _: () = {
+    assert!(size_of::<Dt>() == 4 * size_of::<usize>());
+    assert!(size_of::<ArrowType>() == 5 * size_of::<usize>());
+    assert!(align_of::<ArrowType>() == align_of::<usize>());
+};
 
 /// # CategoricalIndexType
 ///

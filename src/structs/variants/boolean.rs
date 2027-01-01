@@ -86,8 +86,8 @@ use crate::{Length, Offset, Vec64, impl_arc_masked_array};
 ///
 /// ### Fields
 /// - `data`: bit-packed boolean values.
-/// - `null_mask`: optional bit-packed bitmap.
 /// - `len`: number of logical elements.
+/// - `null_mask`: optional bit-packed bitmap.
 /// - `_phantom`: marker for generic type `T` (unused at runtime).
 ///
 /// ## Example
@@ -112,10 +112,10 @@ use crate::{Length, Offset, Vec64, impl_arc_masked_array};
 pub struct BooleanArray<T> {
     /// Bit-packed Boolean values
     pub data: Bitmask,
-    /// Optional null mask (bit-packed; 1=valid, 0=null). An empty mask means no nulls.
-    pub(crate) null_mask: Bitmask,
     /// Number of logically populated bits.
     len: usize,
+    /// Optional null mask (bit-packed; 1=valid, 0=null). An empty mask means no nulls.
+    pub(crate) null_mask: Bitmask,
 
     pub _phantom: PhantomData<T>,
 }
@@ -126,8 +126,8 @@ const _: () = assert!(align_of::<BooleanArray<()>>() == 64);
 
 // Compile-time checks for the C-ABI compatible layout.
 const _: () = assert!(offset_of!(BooleanArray<()>, data) == 0);
-const _: () = assert!(offset_of!(BooleanArray<()>, null_mask) == 64);
-const _: () = assert!(offset_of!(BooleanArray<()>, len) == 128);
+const _: () = assert!(offset_of!(BooleanArray<()>, len) == 64);
+const _: () = assert!(offset_of!(BooleanArray<()>, null_mask) == 128);
 
 impl<T> BooleanArray<T> {
     /// Constructs a new BoolArray.
