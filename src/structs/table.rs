@@ -182,7 +182,7 @@ impl Table {
     /// in the top-level schema, e.g. pandas categorical ordering via PyArrow.
     #[cfg(feature = "table_metadata")]
     pub fn new_with_metadata(
-        name: String,
+        name: impl Into<String>,
         cols: Option<Vec<FieldArray>>,
         metadata: CTMap,
     ) -> Self {
