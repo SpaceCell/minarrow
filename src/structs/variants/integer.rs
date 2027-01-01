@@ -108,7 +108,7 @@ use vec64::Vec64;
 pub struct IntegerArray<T> {
     /// Backing buffer for values (Arrow-compatible).
     pub data: Buffer<T>,
-    /// Optional null mask (bit-packed; 1=valid, 0=null). An empty mask means no nulls.
+    /// Optional null mask (bit-packed; 1=valid, 0=null). Empty is equivalent to `None`.
     pub(crate) null_mask: Bitmask,
 }
 

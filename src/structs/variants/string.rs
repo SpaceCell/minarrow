@@ -126,7 +126,7 @@ pub struct StringArray<T> {
     /// Concatenated UTF-8 byte values for all strings.
     pub data: Buffer<u8>,
 
-    /// Optional null mask (bit-packed; 1=valid, 0=null). An empty mask means no nulls.
+    /// Optional null mask (bit-packed; 1=valid, 0=null). Empty is equivalent to `None`.
     pub(crate) null_mask: Bitmask,
 }
 

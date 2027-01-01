@@ -108,7 +108,7 @@ pub struct DecimalArray<T> {
     /// Digits after the decimal point. Positive shifts the point left,
     /// negative appends trailing zeros.
     pub scale: i8,
-    /// Optional null mask (bit-packed, 1=valid, 0=null). An empty mask means no nulls.
+    /// Optional null mask (bit-packed, 1=valid, 0=null). Empty is equivalent to `None`.
     pub(crate) null_mask: Bitmask,
 }
 

@@ -32,7 +32,7 @@ typedef struct Bitmask {
     size_t len;
 } Bitmask;
 
-/* The length of the null mask is zero when there are no nulls. Float arrays share this
+/* The length of the null mask is zero when there is no null mask. Float arrays share this
  * layout. */
 typedef struct IntegerArray {
     _Alignas(64) Buffer data;

@@ -114,7 +114,7 @@ pub struct BooleanArray<T> {
     pub data: Bitmask,
     /// Number of logically populated bits.
     len: usize,
-    /// Optional null mask (bit-packed; 1=valid, 0=null). An empty mask means no nulls.
+    /// Optional null mask (bit-packed; 1=valid, 0=null). Empty is equivalent to `None`.
     pub(crate) null_mask: Bitmask,
 
     pub _phantom: PhantomData<T>,
