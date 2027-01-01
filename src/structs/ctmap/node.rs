@@ -16,7 +16,7 @@
 //!
 //! Memory layout of the tree, with insertion, splitting, merging and rebalancing of nodes.
 //!
-//! Lifted from the Rust standard library, `alloc/src/collections/btree/node.rs` in
+//! Adapted from the Rust standard library, `alloc/src/collections/btree/node.rs` in
 //! `nightly-2026-10-04`. Copyright (c) The Rust Project Contributors, used under the
 //! Apache License, Version 2.0. The changes are listed in [`ctmap`](super).
 

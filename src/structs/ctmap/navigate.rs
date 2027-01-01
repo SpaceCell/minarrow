@@ -17,7 +17,7 @@
 //! Moves between the entries of the tree in key order, and frees nodes along the way
 //! when the map is consumed.
 //!
-//! Lifted from the Rust standard library, `alloc/src/collections/btree/navigate.rs` in
+//! Adapted from the Rust standard library, `alloc/src/collections/btree/navigate.rs` in
 //! `nightly-2026-10-04`. Copyright (c) The Rust Project Contributors, used under the
 //! Apache License, Version 2.0. The changes are listed in [`ctmap`](super).
 

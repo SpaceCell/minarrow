@@ -17,7 +17,7 @@
 //! Position of a key in the map, through which entries are inserted, replaced and
 //! removed.
 //!
-//! Lifted from the Rust standard library, `alloc/src/collections/btree/map/entry.rs` in
+//! Adapted from the Rust standard library, `alloc/src/collections/btree/map/entry.rs` in
 //! `nightly-2026-10-04`. Copyright (c) The Rust Project Contributors, used under the
 //! Apache License, Version 2.0. The changes are listed in [`ctmap`](super::super).
 

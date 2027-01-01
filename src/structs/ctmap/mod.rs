@@ -17,7 +17,7 @@
 //! Provides the `CTMap` type, an ordered map of text keys to text values with a C-ABI
 //! compatible layout. Minarrow uses it for the metadata of fields, tables and schemas.
 //!
-//! `CTMap` is the standard library's `BTreeMap`, lifted into Minarrow and limited to
+//! `CTMap` is the standard library's `BTreeMap`, adapted for Minarrow and limited to
 //! text keys and values. The standard library can change its node
 //! layout and balancing rules in any release, whereas here they are fixed.
 //!
@@ -38,7 +38,7 @@
 //! to the layout.
 //!
 //! ## Origin
-//! Lifted from `library/alloc/src/collections/btree` in the Rust standard library, as
+//! Adapted from `library/alloc/src/collections/btree` in the Rust standard library, as
 //! distributed with the `nightly-2026-10-04` toolchain:
 //! `rustc 1.101.0-nightly (db8f076d2 2026-10-03)`. The files keep their original names
 //! to allow comparison with later releases.

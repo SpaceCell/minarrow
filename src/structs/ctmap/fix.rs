@@ -16,7 +16,7 @@
 //!
 //! Restores the minimum size of a node and its ancestors after a removal.
 //!
-//! Lifted from the Rust standard library, `alloc/src/collections/btree/fix.rs` in
+//! Adapted from the Rust standard library, `alloc/src/collections/btree/fix.rs` in
 //! `nightly-2026-10-04`. Copyright (c) The Rust Project Contributors, used under the
 //! Apache License, Version 2.0. The changes are listed in [`ctmap`](super).
 

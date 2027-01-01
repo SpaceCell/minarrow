@@ -16,7 +16,7 @@
 //!
 //! Removes an entry from the tree and restores the minimum node size.
 //!
-//! Lifted from the Rust standard library, `alloc/src/collections/btree/remove.rs` in
+//! Adapted from the Rust standard library, `alloc/src/collections/btree/remove.rs` in
 //! `nightly-2026-10-04`. Copyright (c) The Rust Project Contributors, used under the
 //! Apache License, Version 2.0. The changes are listed in [`ctmap`](super).
 
