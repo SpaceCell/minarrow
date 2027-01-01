@@ -330,9 +330,8 @@ impl Drop for MemfdBuffer {
 // Memfd-specific vtable for SharedBuffer
 //
 
-use crate::Vec64;
 use crate::structs::shared_buffer::SharedBuffer;
-use crate::structs::shared_buffer::internal::vtable::Vtable;
+use crate::structs::shared_buffer::internal::vtable::{Vtable, copy_to_vec, copy_to_vec64};
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
 /// Reference-counted wrapper for MemfdBuffer.
@@ -344,7 +343,11 @@ pub(crate) struct OwnedMemfd {
 }
 
 /// Clones memfd buffer by incrementing reference count.
-unsafe fn memfd_clone(h: &AtomicPtr<()>, p: *const u8, l: usize) -> SharedBuffer {
+unsafe extern "C-unwind" fn memfd_clone(
+    h: &AtomicPtr<()>,
+    p: *const u8,
+    l: usize,
+) -> SharedBuffer {
     let raw = h.load(Ordering::Acquire);
     assert!(!raw.is_null());
     let ref_cnt = unsafe { &*(raw as *const AtomicUsize) };
@@ -358,7 +361,7 @@ unsafe fn memfd_clone(h: &AtomicPtr<()>, p: *const u8, l: usize) -> SharedBuffer
 }
 
 /// Decrements reference count, deallocating if last reference.
-unsafe fn memfd_drop(h: &mut AtomicPtr<()>, _p: *const u8, _l: usize) {
+unsafe extern "C-unwind" fn memfd_drop(h: &mut AtomicPtr<()>, _p: *const u8, _l: usize) {
     let raw = h.load(Ordering::Acquire);
     if raw.is_null() {
         return;
@@ -370,7 +373,7 @@ unsafe fn memfd_drop(h: &mut AtomicPtr<()>, _p: *const u8, _l: usize) {
 }
 
 /// Checks if this is the only reference.
-unsafe fn memfd_is_unique(h: &AtomicPtr<()>) -> bool {
+unsafe extern "C-unwind" fn memfd_is_unique(h: &AtomicPtr<()>) -> bool {
     let raw = h.load(Ordering::Acquire);
     if raw.is_null() {
         return false;
@@ -380,13 +383,13 @@ unsafe fn memfd_is_unique(h: &AtomicPtr<()>) -> bool {
 }
 
 /// Extracts the memfd file descriptor from the owned buffer.
-unsafe fn memfd_get_fd(h: &AtomicPtr<()>) -> Option<i32> {
+unsafe extern "C-unwind" fn memfd_get_fd(h: &AtomicPtr<()>) -> i32 {
     let raw = h.load(Ordering::Acquire);
     if raw.is_null() {
-        return None;
+        return -1;
     }
     let owned = unsafe { &*(raw as *const OwnedMemfd) };
-    Some(owned.owner.fd)
+    owned.owner.fd
 }
 
 /// Vtable for memfd-backed buffers with fd extraction support.
@@ -394,14 +397,8 @@ pub(crate) static MEMFD_VT: Vtable = Vtable {
     clone: memfd_clone,
     drop: memfd_drop,
     is_unique: memfd_is_unique,
-    to_vec: |_, p, l| unsafe { std::slice::from_raw_parts(p, l) }.to_vec(),
-    to_vec64: |_, p, l| {
-        let mut v = Vec64::with_capacity(l);
-        unsafe {
-            v.extend_from_slice(std::slice::from_raw_parts(p, l));
-        }
-        v
-    },
+    to_vec: copy_to_vec,
+    to_vec64: copy_to_vec64,
     memfd_fd: memfd_get_fd,
 };
 
@@ -429,7 +426,8 @@ impl SharedBuffer {
     /// Returns `None` if the buffer is not memfd-backed.
     #[inline]
     pub fn memfd_fd(&self) -> Option<i32> {
-        unsafe { (self.vtable.memfd_fd)(&self.data) }
+        let fd = unsafe { (self.vtable.memfd_fd)(&self.data) };
+        (fd != -1).then_some(fd)
     }
 }
 
