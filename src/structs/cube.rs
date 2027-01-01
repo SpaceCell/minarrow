@@ -75,12 +75,12 @@ static UNNAMED_COUNTER: AtomicUsize = AtomicUsize::new(1);
 /// **This is an optional extra enabled by the `cube` feature,
 /// and is not part of the *`Apache Arrow`* framework**.
 ///
-/// ### Under Development
-/// ⚠️ **Unstable API and WIP: expect future development. Breaking changes will be minimised,
-/// but avoid using this in production unless you are ready to wear API adjustments**.
+/// ### Unstable API
+/// ⚠️ **Unstable API**: expect future development. Breaking changes will be minimised,
+/// but please avoid using this in production unless ready to expect API adjustments**.
 ///
 /// The memory layout may also change in any release, including its C-ABI compatible layout.
-/// Programs that share a `Cube` must be built with the same version of Minarrow.
+/// Programs that share a `Cube` must be built with the same version of Minarrow and the Rust compiler.
 #[repr(C, align(64))]
 #[derive(Default, Clone)]
 pub struct Cube {
