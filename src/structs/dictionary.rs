@@ -550,7 +550,7 @@ impl CategoryManagerT {
     /// dictionary and rebind themselves to share the same Arc.
     ///
     /// Returns `None` if the array is not categorical at any enabled width.
-    pub fn install_from(array: &mut crate::Array) -> Option<Self> {
+    pub fn install_from(array: &crate::Array) -> Option<Self> {
         use crate::{Array, TextArray};
         match array {
             Array::TextArray(TextArray::Categorical32(arc)) => {

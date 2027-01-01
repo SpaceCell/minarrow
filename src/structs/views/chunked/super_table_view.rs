@@ -285,7 +285,7 @@ impl Consolidate for SuperTableV {
                             manager.add_remap_cat(&mut array);
                             *window = ArrayV::new(array, 0, window.len());
                         }
-                        None => *manager = CategoryManagerT::install_from(&mut window.array),
+                        None => *manager = CategoryManagerT::install_from(&window.array),
                     }
                 }
             }

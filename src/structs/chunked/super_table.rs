@@ -167,7 +167,7 @@ impl SuperTable {
 
         st.batches = batches.into();
         #[cfg(feature = "shared_dict")]
-        st.join_dictionaries();
+        st.merge_dictionaries();
         st
     }
 
@@ -195,15 +195,17 @@ impl SuperTable {
         #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
         let mut batch = batch;
         #[cfg(feature = "shared_dict")]
-        Self::add_dict_categories(&self.batches, &mut batch);
+        if let Some(first) = self.batches.first() {
+            Self::add_dict_categories(first, &mut batch);
+        }
 
         self.n_rows += batch.n_rows;
         self.batches.push(batch);
     }
 
     /// Returns the column's `CategoryManagerT`, which holds the dictionary of
-    /// the first batch where the column is categorical, or `None` if there is no
-    /// such batch or `col_idx` is out of bounds.
+    /// the first batch, or `None` if there are no batches, the column is not
+    /// categorical or `col_idx` is out of bounds.
     ///
     /// This accessor is for sharing-association: two `CategoricalArray`s
     /// whose dictionaries point at the same `Arc<Dictionary>` (check
@@ -212,18 +214,18 @@ impl SuperTable {
     #[cfg(feature = "shared_dict")]
     #[inline]
     pub fn category_manager(&self, col_idx: usize) -> Option<CategoryManagerT> {
-        let mut columns = self.batches.iter().filter_map(|batch| batch.cols.get(col_idx));
-        let first = columns.find(|column| column.array.is_categorical_array())?;
-        CategoryManagerT::install_from(&mut first.array.clone())
+        let column = self.batches.first()?.cols.get(col_idx)?;
+        CategoryManagerT::install_from(&column.array)
     }
 
-    /// Join the categorical columns of every batch to the dictionaries of the
-    /// first batch, by the same logic as `push`.
+    /// Merge the dictionaries of every batch into those of the first batch, by the
+    /// same logic as `push`.
     #[cfg(feature = "shared_dict")]
-    fn join_dictionaries(&mut self) {
-        for i in 1..self.batches.len() {
-            let (joined, rest) = self.batches.split_at_mut(i);
-            Self::add_dict_categories(joined, &mut rest[0]);
+    fn merge_dictionaries(&mut self) {
+        if let Some((first, rest)) = self.batches.split_first_mut() {
+            for batch in rest {
+                Self::add_dict_categories(first, batch);
+            }
         }
     }
 
@@ -231,7 +233,7 @@ impl SuperTable {
     /// the first batch: merge codes, remap if shifted, and rebind the incoming
     /// dictionary to the shared snapshot.
     #[cfg(feature = "shared_dict")]
-    fn add_dict_categories(batches: &[Arc<Table>], incoming: &mut Arc<Table>) {
+    fn add_dict_categories(first: &Table, incoming: &mut Arc<Table>) {
         for col_idx in 0..incoming.cols.len() {
             let array = &incoming.cols[col_idx].array;
             // Non-categorical columns, and columns already in the first
@@ -240,12 +242,9 @@ impl SuperTable {
             if !array.is_categorical_array() {
                 continue;
             }
-            // The first categorical batch keeps its own dictionary.
-            // This leaves the batch unchanged.
-            let mut columns = batches.iter().filter_map(|batch| batch.cols.get(col_idx));
-            let first = columns.find(|column| column.array.is_categorical_array());
-            if let Some(first) = first.filter(|first| !first.array.shares_dictionary_with(array)) {
-                let mut manager = CategoryManagerT::install_from(&mut first.array.clone());
+            let first = &first.cols[col_idx].array;
+            if !first.shares_dictionary_with(array) {
+                let mut manager = CategoryManagerT::install_from(first);
                 let array = &mut Arc::make_mut(incoming).cols[col_idx].array;
                 CategoryManagerT::add_remap_cats(&mut manager, std::iter::once(array));
             }
@@ -352,7 +351,7 @@ impl SuperTable {
             self.schema = other.schema;
             self.n_rows = other.n_rows;
             #[cfg(feature = "shared_dict")]
-            self.join_dictionaries();
+            self.merge_dictionaries();
             return Ok(());
         }
 
@@ -386,7 +385,7 @@ impl SuperTable {
         // Move the inserted batches onto the existing dictionaries
         #[cfg(feature = "shared_dict")]
         for batch in &mut other.batches {
-            Self::add_dict_categories(&self.batches, batch);
+            Self::add_dict_categories(&self.batches[0], batch);
         }
 
         // Handle edge cases: prepend or append to a batch without splitting
@@ -537,7 +536,7 @@ impl SuperTable {
             st.batches.push(Arc::new(table));
         }
         #[cfg(feature = "shared_dict")]
-        st.join_dictionaries();
+        st.merge_dictionaries();
         st
     }
 
@@ -827,7 +826,7 @@ impl Consolidate for SuperTable {
         }
         // Batches added through the `batches` field can have other dictionaries.
         #[cfg(feature = "shared_dict")]
-        self.join_dictionaries();
+        self.merge_dictionaries();
         #[cfg(feature = "arena")]
         {
             self.consolidate_arena()
@@ -984,7 +983,7 @@ impl Concatenate for SuperTable {
         };
         st.set_name(format!("{}+{}", self.name, other.name));
         #[cfg(feature = "shared_dict")]
-        st.join_dictionaries();
+        st.merge_dictionaries();
         Ok(st)
     }
 }

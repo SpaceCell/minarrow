@@ -1201,7 +1201,7 @@ impl SuperArray {
     #[inline]
     pub fn category_manager(&self) -> Option<CategoryManagerT> {
         let first = self.chunks.iter().find(|chunk| chunk.is_categorical_array())?;
-        CategoryManagerT::install_from(&mut first.clone())
+        CategoryManagerT::install_from(first)
     }
 
     /// Join the incoming chunk to the dictionary of the first categorical chunk.
