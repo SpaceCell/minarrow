@@ -443,13 +443,13 @@ impl SuperTable {
 
     // API
 
-    /// Returns the name.
+    /// Returns the name of the `SuperTable`.
     #[inline]
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// Sets the name.
+    /// Sets the name of the `SuperTable`.
     #[inline]
     pub fn set_name(&mut self, name: impl Into<String>) {
         self.name = Utf8::from(name.into());

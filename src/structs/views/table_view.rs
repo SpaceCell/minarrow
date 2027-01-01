@@ -350,13 +350,13 @@ impl TableV {
         self.len
     }
 
-    /// Returns the name of the table.
+    /// Returns the name of the `TableV`.
     #[inline]
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// Sets the name.
+    /// Sets the name of the `TableV`.
     #[inline]
     pub fn set_name(&mut self, name: impl Into<String>) {
         self.name = Utf8::from(name.into());
