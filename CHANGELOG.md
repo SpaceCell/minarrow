@@ -36,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Dictionary string arithmetic with nulls returns the correct row count
 * `CategoricalArray::insert_rows` fixed to accept null rows with categorical codes
 * `NumericArrayV`, `TextArrayV`, `TemporalArrayV` and `BooleanArrayV` equality ignores the cached null count, consistent with `ArrayV`. Previously, views of the same data could compare unequal depending on whether their null counts were cached.
+* `SuperTable::insert_rows` and `SuperArray::insert_rows` now move inserted batches onto the existing shared dictionary. Previously, consolidating after the insert could return the wrong strings with `shared_dict`.
+* `SuperTable::insert_rows` no longer loses a batch when a column cannot be split at the insertion point, such as `Array::Null`. The table is left unchanged when it returns an error.
+* `Vec<Table>::consolidate` now returns the right strings for tables with different dictionaries under `shared_dict`
+* `Vec<Table>`, `SuperTable`, `SuperArray` and `SuperTableV` now panic on `consolidate` when their categorical values do not fit one dictionary. Previously, this could return the wrong strings with `shared_dict`.
+* `Dictionary::add_remap_cat` now adds none of the values when they do not all fit, instead of leaving some of them in the dictionary
+* `Dictionary::detach_to_owned` and `CategoricalArray::values_iter_mut` now support dictionaries with more than 1,048,576 values
 
 ## Breaking
 * As part of a repository cleanup to restore compilation times, improve maintainability and keep the repo focused (i.e., removing experimental layers that aren't really appropriate for the generalised Arrow spec), Value and broadcasting have been removed from Minarrow. If this causes you or your organisation any particular issues, please file an issue or reach out directly.

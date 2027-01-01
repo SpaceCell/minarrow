@@ -238,6 +238,9 @@ impl Consolidate for SuperTableV {
     ///
     /// # Panics
     /// Panics if the slices differ in their number of columns or column types.
+    ///
+    /// Panics under `shared_dict` when the combined values of a categorical
+    /// column do not fit the first slice's dictionary.
     fn consolidate(self) -> Table {
         if self.slices.is_empty() {
             return Table::default();
@@ -273,6 +276,11 @@ impl Consolidate for SuperTableV {
                         Some(manager) => {
                             let mut array = window.to_array();
                             manager.add_remap_cat(&mut array);
+                            assert!(
+                                manager.shares_with(&array),
+                                "Failed to concatenate arrays: {:?}",
+                                MinarrowError::DictionaryOverflow
+                            );
                             *window = ArrayV::new(array, 0, window.len());
                         }
                         None => *manager = CategoryManagerT::install_from(&mut window.array),
@@ -668,6 +676,23 @@ mod tests {
         let merged = out.cols[0].array.clone().str().cat32();
         assert!(merged.dictionary.shares_with(&source.dictionary));
         assert_eq!(merged.dictionary.values(), ["a", "b", "c", "d"]);
+    }
+
+    // Tests that an overflow panics instead of returning the wrong strings.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    #[should_panic(expected = "Failed to concatenate arrays: DictionaryOverflow")]
+    fn consolidate_panics_when_the_dictionary_overflows() {
+        use crate::{CategoricalArray, Dictionary};
+
+        let dictionary: Dictionary<u32> = Dictionary::with_capacity(2);
+        let codes = ["a", "b"].map(|s| dictionary.add_cat(s).unwrap());
+        let codes = CategoricalArray::new_existing_dict(Vec64::from_slice(&codes), dictionary, None);
+        let first = FieldArray::from_arr("side", Array::from_categorical32(codes));
+        let slices = [first, fa_cat32!("side", "x", "y")]
+            .map(|col| TableV::from(Table::new("t", Some(vec![col]))))
+            .to_vec();
+        SuperTableV::from_slices(slices).consolidate();
     }
 
     #[test]

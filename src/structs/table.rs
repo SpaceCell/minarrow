@@ -53,6 +53,8 @@ use crate::Scalar;
 #[cfg(feature = "chunked")]
 use crate::SuperTable;
 use crate::enums::{error::MinarrowError, shape_dim::ShapeDim};
+#[cfg(feature = "shared_dict")]
+use crate::structs::dictionary::CategoryManagerT;
 #[cfg(feature = "chunked")]
 use crate::traits::consolidate::Consolidate;
 #[cfg(all(feature = "views", feature = "select"))]
@@ -1111,12 +1113,38 @@ impl Consolidate for Vec<Table> {
     /// are SharedBuffer-backed; mutations trigger copy-on-write.
     ///
     /// Without the `arena` feature, falls back to per-column concat.
-    fn consolidate(self) -> Table {
+    ///
+    /// Under `shared_dict`, categorical columns are moved onto the first
+    /// table's dictionaries, which receive any new values.
+    ///
+    /// # Panics
+    /// Panics under `shared_dict` when the combined values of a categorical
+    /// column do not fit the first table's dictionary.
+    #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
+    fn consolidate(mut self) -> Table {
         if self.is_empty() {
             return Table::new_empty();
         }
         if self.len() == 1 {
             return self.into_iter().next().unwrap();
+        }
+
+        // Move the tables onto the first table's dictionaries, because consolidating copies
+        // codes without remapping them.
+        #[cfg(feature = "shared_dict")]
+        for col_idx in 0..self[0].cols.len() {
+            let mut manager = None;
+            CategoryManagerT::add_remap_cats(
+                &mut manager,
+                self.iter_mut().map(|table| &mut table.cols[col_idx].array),
+            );
+            if let Some(manager) = &manager {
+                assert!(
+                    self.iter().all(|table| manager.shares_with(&table.cols[col_idx].array)),
+                    "Failed to concatenate arrays: {:?}",
+                    MinarrowError::DictionaryOverflow
+                );
+            }
         }
 
         // Tables whose columns are consecutive windows over one allocation
@@ -1468,6 +1496,8 @@ mod tests {
     #[cfg(all(feature = "views", feature = "chunked", feature = "size"))]
     use crate::{ByteSize, FloatArray, StringArray};
     use crate::{fa_bool, fa_i32, fa_i64, fa_u32};
+    #[cfg(all(feature = "chunked", feature = "shared_dict"))]
+    use crate::{CategoricalArray, Dictionary, Vec64, fa_cat32, fa_cat32_opt};
 
     fn null_column(name: &str) -> FieldArray {
         FieldArray::new(Field::new(name, ArrowType::Null, true, None), Array::Null)
@@ -1485,6 +1515,33 @@ mod tests {
     fn a_table_of_null_columns_has_no_rows() {
         let table = Table::new("only_null", Some(vec![null_column("a"), null_column("b")]));
         assert_eq!(table.n_rows(), 0);
+    }
+
+    // Tests that tables with different dictionaries return the right strings.
+    #[cfg(all(feature = "chunked", feature = "shared_dict"))]
+    #[test]
+    fn consolidate_merges_tables_on_different_dictionaries() {
+        let tables = vec![
+            tbl!("t", fa_i32!("x", 1, 2, 3), fa_cat32_opt!("s", Some("a"), None::<&str>, Some("b"))),
+            tbl!("t", fa_i32!("x", 4, 5, 6), fa_cat32_opt!("s", Some("x"), None::<&str>, Some("a"))),
+        ];
+        let dictionary = tables[0].cols[1].array.str().cat32().dictionary.clone();
+        let out = tables.consolidate();
+        let column = out.cols[1].array.str().cat32();
+        let strings: Vec<_> = (0..6).map(|i| column.get_str(i)).collect();
+        assert_eq!(strings, [Some("a"), None, Some("b"), Some("x"), None, Some("a")]);
+        assert!(column.dictionary.shares_with(&dictionary));
+    }
+
+    #[cfg(all(feature = "chunked", feature = "shared_dict"))]
+    #[test]
+    #[should_panic(expected = "Failed to concatenate arrays: DictionaryOverflow")]
+    fn consolidate_panics_when_the_dictionary_overflows() {
+        let dictionary: Dictionary<u32> = Dictionary::with_capacity(2);
+        let codes = ["a", "b"].map(|s| dictionary.add_cat(s).unwrap());
+        let codes = CategoricalArray::new_existing_dict(Vec64::from_slice(&codes), dictionary, None);
+        let first = tbl!("t", FieldArray::from_arr("s", Array::from_categorical32(codes)));
+        vec![first, tbl!("t", fa_cat32!("s", "x", "y"))].consolidate();
     }
 
     #[cfg(all(feature = "views", feature = "chunked", feature = "size"))]

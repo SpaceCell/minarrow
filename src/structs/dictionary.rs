@@ -463,13 +463,19 @@ impl<T: Integer> Dictionary<T> {
     ///   size of its dictionary.
     /// - Codes under null positions are left as they are.
     /// - When interning overflows the code width, the chunk keeps its own
-    ///   dictionary.
+    ///   dictionary, and none of its values are added to this one. Values can
+    ///   still be added when another thread fills the dictionary during the call.
     pub fn add_remap_cat(&self, cat: &mut crate::CategoricalArray<T>) {
         if cat.dictionary.shares_with(self) {
             return;
         }
         let incoming = cat.dictionary.values();
         let null_mask = cat.null_mask.as_ref();
+        let capacity = self.inner.values.capacity();
+        // Add new values as they are found when there is room for all of them. Otherwise,
+        // collect them first and only add them if they fit.
+        let has_room = incoming.len().min(cat.data.len()) <= capacity - self.len();
+        let mut new_codes: Vec<usize> = Vec::new();
         let mut shifted = false;
         let mut remap: HashMap<usize, T> = HashMap::new();
         for (i, code) in cat.data.iter().enumerate() {
@@ -480,6 +486,21 @@ impl<T: Integer> Dictionary<T> {
             if remap.contains_key(&code) {
                 continue;
             }
+            if !has_room && self.lookup(&incoming[code]).is_none() {
+                new_codes.push(code);
+                remap.insert(code, T::from_usize(0));
+                continue;
+            }
+            let Ok(new_code) = self.add_cat(&incoming[code]) else {
+                return;
+            };
+            shifted |= new_code.to_usize() != code;
+            remap.insert(code, new_code);
+        }
+        if new_codes.len() > capacity - self.len() {
+            return;
+        }
+        for code in new_codes {
             let Ok(new_code) = self.add_cat(&incoming[code]) else {
                 return;
             };
@@ -527,7 +548,8 @@ impl<T: Integer> Dictionary<T> {
     /// User-only; no internal call sites. Use when you want to keep the
     /// current entries but stop receiving updates from the group.
     pub fn detach_to_owned(&mut self) {
-        let fresh = Dictionary::<T>::default();
+        let cap = self.inner.values.capacity().max(max_cap::<T>());
+        let fresh = Dictionary::<T>::with_capacity(cap);
         for (_, s) in self.inner.values.iter() {
             #[cfg(feature = "fast_dict")]
             {
@@ -989,6 +1011,27 @@ mod tests {
         assert!(cat.dictionary.shares_with(&shared));
     }
 
+    // Tests that a remap that does not fit leaves the dictionary and the chunk unchanged.
+    #[test]
+    fn add_remap_cat_overflow_leaves_the_dictionary_unchanged() {
+        let shared: Dictionary<u32> = Dictionary::with_capacity(3);
+        shared.add_cat("a").unwrap();
+        shared.add_cat("b").unwrap();
+        let own: Dictionary<u32> = Dictionary::from_iter(["b", "x", "y"]);
+        let mut cat = categorical(&[0, 1, 2], &own);
+        shared.add_remap_cat(&mut cat);
+        assert_eq!(shared.values(), &["a", "b"]);
+        assert_eq!(cat.indices(), &[0, 1, 2]);
+        assert!(cat.dictionary.shares_with(&own));
+
+        // Fill the remaining space.
+        let mut cat = categorical(&[1, 0, 1], &own);
+        shared.add_remap_cat(&mut cat);
+        assert_eq!(shared.values(), &["a", "b", "x"]);
+        assert_eq!(cat.indices(), &[2, 1, 2]);
+        assert!(cat.dictionary.shares_with(&shared));
+    }
+
     // Codes under null positions are not read, including out-of-range
     // sentinels written by other producers.
     #[test]
@@ -1030,6 +1073,29 @@ mod tests {
         assert_eq!(cat.get_str(0), Some("SYM1499999"));
         assert_eq!(cat.get_str(1), Some("SYM1048576"));
         assert_eq!(cat.get_str(2), Some("SYM0000000"));
+    }
+
+    // Tests that detaching keeps the values of a dictionary above the default capacity.
+    #[test]
+    fn detach_keeps_values_past_the_default_cap() {
+        let n = DEFAULT_WIDE_CAP + 1;
+        let source: Dictionary<u32> = Dictionary::with_capacity(n);
+        for i in 0..n {
+            source.add_cat(&format!("SYM{i:07}")).unwrap();
+        }
+        let mut detached = source.clone();
+        detached.detach_to_owned();
+        assert!(!detached.shares_with(&source));
+        assert_eq!(detached.len(), n);
+        assert_eq!(detached.lookup("SYM1048576"), Some(1_048_576));
+        assert_eq!(detached.values()[n - 1], "SYM1048576");
+        assert_eq!(detached.inner.values.capacity(), n);
+
+        let mut small: Dictionary<u32> = Dictionary::with_capacity(1);
+        small.add_cat("a").unwrap();
+        small.detach_to_owned();
+        assert_eq!(small.add_cat("b"), Ok(1));
+        assert_eq!(small.inner.values.capacity(), DEFAULT_WIDE_CAP);
     }
 
     #[test]

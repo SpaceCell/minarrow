@@ -751,7 +751,8 @@ impl SuperArray {
         index: usize,
         other: impl Into<SuperArray>,
     ) -> Result<(), MinarrowError> {
-        let other = other.into();
+        #[cfg_attr(not(feature = "shared_dict"), allow(unused_mut))]
+        let mut other = other.into();
         let total_len = self.len();
 
         // Validate index
@@ -789,6 +790,8 @@ impl SuperArray {
             self.chunks = other.chunks;
             self.field = other.field;
             self.null_counts = other.null_counts;
+            #[cfg(feature = "shared_dict")]
+            self.rebuild_category_manager();
             return Ok(());
         }
 
@@ -822,6 +825,10 @@ impl SuperArray {
                 None,
             ))
         });
+
+        // Move the inserted chunks onto the existing dictionary.
+        #[cfg(feature = "shared_dict")]
+        CategoryManagerT::add_remap_cats(&mut self.category_manager, other.chunks.iter_mut());
 
         // Handle edge cases: prepend or append to a chunk without splitting
         if local_index == 0 {
@@ -1330,12 +1337,24 @@ impl Consolidate for SuperArray {
     ///
     /// A zero-chunk SuperArray consolidates to a zero-row Array of the
     /// declared field's dtype, or `Array::Null` when no field is set.
+    ///
+    /// # Panics
+    /// Panics under `shared_dict` when the combined categorical values do not
+    /// fit the first chunk's dictionary.
     fn consolidate(self) -> Array {
         if self.chunks.is_empty() {
             return match self.field.as_ref() {
                 Some(f) => Array::from_arrow_dtype(&f.dtype),
                 None => Array::Null,
             };
+        }
+        // Merge chunks with different dictionaries through `concat`, because the arena copies
+        // codes without remapping them.
+        #[cfg(all(feature = "arena", feature = "shared_dict"))]
+        if CategoryManagerT::install_from(&mut self.chunks[0].clone())
+            .is_some_and(|m| !self.chunks.iter().all(|chunk| m.shares_with(chunk)))
+        {
+            return self.consolidate_concat();
         }
         #[cfg(feature = "arena")]
         {
@@ -2113,6 +2132,106 @@ mod tests {
         assert!(result.is_err());
     }
 
+    // Tests that inserted chunks return the right strings and share the dictionary,
+    // wherever they are inserted.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn test_insert_rows_moves_chunks_onto_the_shared_dictionary() {
+        use crate::arr_cat32_opt;
+
+        let rows = [Some("a"), None, Some("b"), Some("c"), None, Some("a")];
+        let inserted = [Some("x"), None, Some("a"), Some("y"), None];
+        let mut actual = Vec::new();
+        let mut expected = Vec::new();
+        for index in [0, 1, 3, 4, 6] {
+            let mut sa = SuperArray::from_arrays(vec![
+                arr_cat32_opt!(Some("a"), None::<&str>, Some("b")),
+                arr_cat32_opt!(Some("c"), None::<&str>, Some("a")),
+            ]);
+            let other = SuperArray::from_arrays(vec![
+                arr_cat32_opt!(Some("x"), None::<&str>, Some("a")),
+                arr_cat32_opt!(Some("y"), None::<&str>),
+            ]);
+            sa.insert_rows(index, other).unwrap();
+
+            let manager = sa.category_manager().unwrap();
+            let shared = sa.chunks.iter().all(|c| manager.shares_with(c));
+            let column = sa.consolidate().str().cat32();
+            let strings: Vec<_> = (0..column.len())
+                .map(|i| column.get_str(i).map(str::to_string))
+                .collect();
+            actual.push((index, shared, strings));
+
+            let mut want = rows.map(|s| s.map(str::to_string)).to_vec();
+            want.splice(index..index, inserted.map(|s| s.map(str::to_string)));
+            expected.push((index, true, want));
+        }
+        assert_eq!(actual, expected);
+    }
+
+    // Tests that an empty array shares the dictionary of its first insert with later chunks.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn test_insert_rows_into_an_empty_array_shares_later_chunks() {
+        use crate::arr_cat32_opt;
+
+        let mut sa = SuperArray::new();
+        sa.insert_rows(0, arr_cat32_opt!(Some("a"), None::<&str>, Some("b"))).unwrap();
+        sa.push(arr_cat32_opt!(Some("x"), None::<&str>));
+        sa.insert_rows(5, arr_cat32_opt!(None::<&str>, Some("b"))).unwrap();
+
+        let column = sa.clone().consolidate().str().cat32();
+        let strings: Vec<_> = (0..column.len()).map(|i| column.get_str(i)).collect();
+        assert_eq!(
+            strings,
+            [Some("a"), None, Some("b"), Some("x"), None, None, Some("b")]
+        );
+        let manager = sa.category_manager().unwrap();
+        assert!(sa.chunks.iter().all(|c| manager.shares_with(c)));
+    }
+
+    // Tests that an insert does not change the dictionary or codes of existing chunks.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn test_insert_rows_keeps_the_dictionary_and_codes_of_existing_chunks() {
+        use crate::arr_cat32;
+
+        let mut sa = SuperArray::from_arrays(vec![arr_cat32!("a", "b", "c")]);
+        let existing = sa.chunks[0].clone();
+        sa.insert_rows(0, arr_cat32!("x", "c")).unwrap();
+        assert!(existing.ptr_eq(&sa.chunks[1]));
+
+        let dictionary = existing.str().cat32().dictionary.clone();
+        let Some(CategoryManagerT::U32(shared)) = sa.category_manager() else {
+            panic!("Expected a u32 category manager");
+        };
+        assert!(shared.shares_with(&dictionary));
+        assert_eq!(dictionary.values(), &["a", "b", "c", "x"]);
+
+        // Insert inside the existing chunk, which splits it.
+        sa.insert_rows(3, arr_cat32!("y", "a")).unwrap();
+        let codes: Vec<Vec<u32>> = sa
+            .chunks
+            .iter()
+            .map(|c| c.str().cat32().indices().to_vec())
+            .collect();
+        assert_eq!(codes, [vec![3, 2], vec![0], vec![4, 0], vec![1, 2]]);
+    }
+
+    // Tests that rejected inserts do not change the dictionary.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn test_insert_rows_error_leaves_the_dictionary_unchanged() {
+        use crate::arr_cat32;
+
+        let mut sa = SuperArray::from_arrays(vec![arr_cat32!("a", "b")]);
+        let before = sa.clone();
+        assert!(sa.insert_rows(3, arr_cat32!("x", "y")).is_err());
+        assert!(sa.insert_rows(0, int_array(&[1])).is_err());
+        assert_eq!(sa, before);
+        assert_eq!(sa.category_manager().unwrap().len(), 2);
+    }
+
     #[test]
     fn test_rechunk_uniform() {
         let mut ca = SuperArray::from_chunks(vec![
@@ -2191,6 +2310,53 @@ mod tests {
 
         let result = ca.rechunk(RechunkStrategy::Count(0));
         assert!(result.is_err());
+    }
+
+    // Tests that an overflow panics instead of returning the wrong strings.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    #[should_panic(expected = "Failed to concatenate arrays: DictionaryOverflow")]
+    fn test_consolidate_panics_when_the_dictionary_overflows() {
+        use crate::{CategoricalArray, Dictionary, arr_cat32};
+
+        let dictionary: Dictionary<u32> = Dictionary::with_capacity(2);
+        let codes = ["a", "b"].map(|s| dictionary.add_cat(s).unwrap());
+        let codes = CategoricalArray::new_existing_dict(Vec64::from_slice(&codes), dictionary, None);
+        let mut sa = SuperArray::from_arrays(vec![Array::from_categorical32(codes)]);
+        sa.insert_rows(2, arr_cat32!("x", "y")).unwrap();
+        sa.consolidate();
+    }
+
+    // Tests that values are merged into the first chunk's dictionary when they fit.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn test_consolidate_merges_onto_a_first_chunk_with_room() {
+        use crate::{CategoricalArray, Dictionary, arr_cat32};
+
+        let dictionary: Dictionary<u32> = Dictionary::with_capacity(2);
+        let codes = ["a", "b"].map(|s| dictionary.add_cat(s).unwrap());
+        let codes = CategoricalArray::new_existing_dict(Vec64::from_slice(&codes), dictionary, None);
+        let mut sa = SuperArray::from_arrays(vec![Array::from_categorical32(codes)]);
+        sa.insert_rows(0, arr_cat32!("x", "y")).unwrap();
+        let column = sa.consolidate().str().cat32();
+        let strings: Vec<_> = (0..4).map(|i| column.get_str(i).unwrap()).collect();
+        assert_eq!(strings, ["x", "y", "a", "b"]);
+    }
+
+    // Tests that chunks added through the public field are merged.
+    #[cfg(feature = "shared_dict")]
+    #[test]
+    fn test_consolidate_merges_a_chunk_on_another_dictionary() {
+        use crate::arr_cat32;
+
+        let mut sa = SuperArray::from_arrays(vec![arr_cat32!("a", "b")]);
+        sa.chunks.push(arr_cat32!("x", "b"));
+        let manager = sa.category_manager().unwrap().clone();
+        let array = sa.consolidate();
+        let column = array.str().cat32();
+        let strings: Vec<_> = (0..4).map(|i| column.get_str(i).unwrap()).collect();
+        assert_eq!(strings, ["a", "b", "x", "b"]);
+        assert!(manager.shares_with(&array));
     }
 
     #[test]
