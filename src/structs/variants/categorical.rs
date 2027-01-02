@@ -85,6 +85,60 @@ use ::vec64::Vec64;
 /// *(in the `unique_values` Vec)*, and then only the integers that map to them
 /// in the `data` field.
 ///
+/// ## Dictionary capacity
+/// Each categorical array refers to a dictionary of unique strings with a fixed capacity.
+/// By default, this is 65,536 unique strings, or 256 for `u8` codes. The number of rows
+/// is not limited.
+///
+/// The default reserves about 1.6 MB in advance. On Linux, this is virtual address space
+/// only, and physical memory is used as strings are added.
+///
+/// When more unique strings are expected, one can set the capacity at construction:
+///
+/// ```rust
+/// use std::sync::Arc;
+/// use minarrow::{CategoricalArray, Dictionary, vec64};
+///
+/// let dictionary = Arc::new(Dictionary::with_capacity(2_000_000));
+/// let mut array = CategoricalArray::<u32>::new_existing_dict(vec64![], dictionary, None);
+/// array.push_str("Perth");
+/// ```
+///
+/// The capacity applies per categorical array, unless the same dictionary is supplied to
+/// several of them. Very large sets of categories are atypical of common use cases, and
+/// `StringArray` is often a better fit for them. The option to set a larger capacity up
+/// front is available where they are required.
+///
+/// Once the dictionary is full, `push_str` panics and `Dictionary::add_cat` returns
+/// `DictionaryError::Overflow`.
+///
+/// ### Sharing between batches
+/// Batches of one column in a `SuperTable` or `SuperArray` share the dictionary of the
+/// first batch. This is applied automatically when a batch is added:
+///
+/// - **Same dictionary:** the batch is added as it is. The check is a single pointer
+///   comparison per categorical column, and is therefore cheap.
+/// - **Different dictionary:** strings that are missing from the first batch's dictionary
+///   are added to it, and the codes of the new batch are remapped. The cost increases
+///   with the number of rows, and the codes are copied if other arrays also use them.
+///
+/// When producing the batches, one can avoid the remapping by cloning the `Arc` of the
+/// first batch's dictionary into each new batch:
+///
+/// ```rust
+/// use minarrow::{CategoricalArray, vec64};
+///
+/// let first = CategoricalArray::<u32>::from_values(["Perth", "Sydney"]);
+/// let mut next = CategoricalArray::new_existing_dict(vec64![], first.dictionary.clone(), None);
+/// next.push_str("Sydney");
+/// assert!(next.dictionary.shares_with(&first.dictionary));
+/// ```
+///
+/// If the first batch's dictionary is full, the new batch keeps its own dictionary and can
+/// still be read. `consolidate` then creates a new dictionary for the result, and only
+/// panics if the unique strings exceed the number of codes that the code type can
+/// represent, such as 256 for `u8`.
+///
 /// ## Example
 /// ```rust
 /// use minarrow::{CategoricalArray, MaskedArray};

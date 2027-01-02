@@ -2348,7 +2348,6 @@ mod tests {
         }
     }
 
-    // Values that do not fit in the dictionary of the first chunk double its capacity.
     // Each chunk has a dictionary with capacity for two values.
     #[test]
     fn full_dictionaries_consolidate_into_a_new_one() {

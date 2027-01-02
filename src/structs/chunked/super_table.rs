@@ -2322,7 +2322,6 @@ mod tests {
         table.cols[0].array.clone().str().cat32().iter_str().map(String::from).collect()
     }
 
-    // Values that do not fit in the dictionary of the first batch double its capacity.
     // Each batch has a dictionary with capacity for two values.
     #[test]
     fn full_dictionaries_consolidate_into_a_new_one() {

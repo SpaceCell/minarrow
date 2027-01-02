@@ -63,7 +63,8 @@ While some of these improvements introduce breaking changes, making them at this
 - Fixed `CategoricalArray::insert_rows` to support null rows with categorical codes.
 - `SuperTable::insert_rows` and `SuperArray::insert_rows` now join inserted batches to the existing shared dictionary.
 - `SuperTable::insert_rows` now leaves the table unchanged when a column cannot be split at the insertion point. Previously, the batch was lost.
-- `Dictionary::detach_to_owned` and `CategoricalArray::values_iter_mut` now support dictionaries above the default capacity of 1,048,576 values.
+- `Dictionary::detach_to_owned` and `CategoricalArray::values_iter_mut` now support dictionaries above the default capacity.
+- `consolidate` on `SuperTable`, `SuperTableV` and `SuperArray` now creates a new dictionary when the unique values of a categorical column exceed the capacity of the first one. Previously, it returned incorrect strings. It panics when the values exceed the number of codes that the code type can represent, such as 256 for `u8`.
 - View equality no longer depends on whether null counts have been computed and cached, consistent with `ArrayV`.
 - `resize` on arrays now resizes the null mask at the same time.
 
@@ -80,6 +81,8 @@ While some of these improvements introduce breaking changes, making them at this
 - Removed `Duration32` to align with the Arrow specification. `Duration64` now supports all duration time units.
 - Removed the `fast_dict` feature, along with the `hashbrown` and `parking_lot` dependencies, as the new custom native dictionary is faster when `shared_dict` is on.
 - Removed the `shared_dict` feature, as shared dictionaries are now the default for all categorical arrays. The `unique_values` field is superseded by `dictionary`, with existing read access preserved through `unique_values()`.
+- Reduced the default capacity of categorical dictionaries from 1,048,576 to 65,536 unique values. Use `Dictionary::with_capacity` for larger sets of categories.
+- `add_remap_cat` on `Dictionary` and `CategoryManagerT` now returns an error when the dictionary is full. Previously, the array kept its own dictionary without an error.
 - Replaced `MemfdBuffer::reopen` with `MemfdBuffer::open`, which is read-only, and `MemfdBuffer::open_mut`, which is writable. `MemfdBuffer::new` now requires a `writable` argument, which specifies whether other processes can write to the buffer. `open_mut` returns an error if they cannot. `Buffer::from_memfd` and `Buffer::from_memfd_remote` now accept numeric types only, through the `Numeric` trait.
 
 #### C ABI and type changes
