@@ -20,10 +20,11 @@ mod dictionary_c_integration {
     use std::ffi::c_void;
     use std::ptr;
     use std::slice::from_raw_parts;
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
 
-    use minarrow::{CategoricalArray, MaskedArray, arr_cat32, arr_cat32_opt, vec64};
+    use minarrow::{CategoricalArray, Dictionary, MaskedArray, arr_cat32, arr_cat32_opt, vec64};
 
     #[repr(C)]
     struct Text {
@@ -40,19 +41,21 @@ mod dictionary_c_integration {
         fn c_categorical_code(array: *const c_void, row: usize) -> u32;
     }
 
+    /// Reads the string of a code through C.
+    fn c_string(array: &CategoricalArray<u32>, code: usize) -> Option<String> {
+        // SAFETY: C only reads the array, and returns strings that have been written.
+        unsafe {
+            let text = c_dictionary_get(ptr::from_ref(array).cast(), code);
+            let bytes = (!text.ptr.is_null()).then(|| from_raw_parts(text.ptr, text.len))?;
+            Some(String::from_utf8(bytes.to_vec()).unwrap())
+        }
+    }
+
     /// Reads the strings of the dictionary through C.
     fn c_strings(array: &CategoricalArray<u32>) -> Vec<String> {
-        let array = ptr::from_ref(array).cast();
-        // SAFETY: C only reads the array, and strings below the length that it returns.
-        unsafe {
-            (0..c_dictionary_len(array))
-                .map(|code| {
-                    let text = c_dictionary_get(array, code);
-                    let bytes = from_raw_parts(text.ptr, text.len);
-                    String::from_utf8(bytes.to_vec()).unwrap()
-                })
-                .collect()
-        }
+        // SAFETY: C only reads the array.
+        let len = unsafe { c_dictionary_len(ptr::from_ref(array).cast()) };
+        (0..len).map(|code| c_string(array, code).unwrap()).collect()
     }
 
     #[test]
@@ -68,6 +71,7 @@ mod dictionary_c_integration {
         let array = arr_cat32_opt!(vec64![None::<&str>, Some("b")]).str().cat32();
         assert_eq!(c_strings(&array), ["b"]);
         assert!(c_strings(&CategoricalArray::default()).is_empty());
+        assert_eq!(c_string(&array, 1), None);
     }
 
     #[test]
@@ -99,11 +103,13 @@ mod dictionary_c_integration {
         });
     }
 
+    // The dictionary doubles its capacity many times while C reads it.
     #[test]
     fn c_reads_while_rust_adds() {
-        let array = CategoricalArray::<u32>::default();
+        let dictionary = Arc::new(Dictionary::with_capacity(1));
+        let array = CategoricalArray::<u32>::new_existing_dict(vec64![], dictionary, None);
         let done = AtomicBool::new(false);
-        thread::scope(|scope| {
+        let writers: Vec<_> = thread::scope(|scope| {
             scope.spawn(|| {
                 while !done.load(Ordering::Acquire) {
                     for string in c_strings(&array) {
@@ -116,16 +122,19 @@ mod dictionary_c_integration {
                     let array = &array;
                     scope.spawn(move || {
                         for i in 0..5_000 {
-                            array.dictionary.add_cat(&format!("value {t} {i}")).unwrap();
+                            let value = format!("value {t} {i}");
+                            let code = array.dictionary.add_cat(&value).unwrap();
+                            assert_eq!(c_string(array, code as usize), Some(value));
                         }
                     })
                 })
                 .collect();
-            for writer in writers {
-                writer.join().unwrap();
-            }
+            let writers = writers.into_iter().map(|writer| writer.join()).collect();
+            // The reader also stops when a writer fails.
             done.store(true, Ordering::Release);
+            writers
         });
+        assert!(writers.iter().all(|writer| writer.is_ok()));
         assert_eq!(array.dictionary.len(), 20_000);
         assert_eq!(array.unique_values(), &c_strings(&array));
     }

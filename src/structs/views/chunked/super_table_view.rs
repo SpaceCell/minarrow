@@ -245,7 +245,8 @@ impl Consolidate for SuperTableV {
     /// The result table is named "part" to indicate it's a partial/consolidated view.
     ///
     /// # Panics
-    /// Panics if the slices differ in their number of columns or column types.
+    /// Panics if the slices differ in their number of columns or column types, or if the
+    /// unique values of a categorical column exceed the capacity of its index type.
     fn consolidate(self) -> Table {
         if self.slices.is_empty() {
             return Table::default();
@@ -278,7 +279,9 @@ impl Consolidate for SuperTableV {
                         Some(manager) if manager.shares_with(&window.array) => {}
                         Some(manager) => {
                             let mut array = window.to_array();
-                            manager.add_remap_cat(&mut array);
+                            manager
+                                .add_remap_cat(&mut array)
+                                .expect("Categorical values exceed the capacity of the index type");
                             *window = ArrayV::new(array, 0, window.len());
                         }
                         None => *manager = CategoryManagerT::install_from(&window.array),

@@ -23,12 +23,16 @@
 //!
 //! The dictionary contains:
 //!
-//! - `values: AppendOnlyVec<Utf8>` stores values by code in a fixed,
-//!   contiguous allocation. It never reallocates, so entries retain their
-//!   addresses for the dictionary's lifetime. Readers access published
-//!   entries without locking. Writers reserve slots concurrently and
-//!   publish them in order, keeping the readable entries contiguous.
+//! - `ptr` and `len` are used to read strings by code, without locking. Strings that
+//!   were added recently are read through `values` the first time, which updates `len`.
+//!
+//! - `values` refers to the current buffer, an `AppendOnlyVec<Utf8>` that stores
+//!   values by code in a contiguous allocation. Writers reserve slots concurrently
+//!   and publish them in order, keeping the readable entries contiguous.
 //!   See `AppendOnlyVec` in `vec64`.
+//!
+//! - `next` refers to the same buffer, except while a full buffer is being
+//!   replaced. See "Doubling the capacity" below.
 //!
 //! - `index: ShardedIndex<T>` maps strings to codes. It stores the codes and part
 //!   of each string's hash, and compares strings through `values`. Finding a string
@@ -44,11 +48,38 @@
 //! 4. Look up the string again, in case another thread has added it in the
 //!    meantime. If it exists, return its code.
 //! 5. Otherwise, reserve a slot and append the string to `values`.
-//!    Slot reservation enforces the configured capacity, including when
-//!    writers append concurrently.
+//!    When every slot is in use, append it to a buffer of twice the size.
 //! 6. Publish the value, add its code to the shard, release the lock and
 //!    return the code. The value is published first because other threads read it
 //!    as soon as they find the code.
+//!
+//! ## Doubling the capacity
+//!
+//! Buffers have a fixed capacity. When the current buffer is full, `next` is set to a
+//! replacement with twice the capacity. One thread copies the strings to the first half,
+//! while all threads can add new strings to the second half. The codes do not change, and
+//! the replacement becomes the current buffer once the copy is complete.
+//!
+//! ```text
+//! Current buffer, full (4,096)     Replacement (8,192)
+//! [ 0 .................. 4095 ]    [ 0 ......... 4095 | 4096 ......... 8191 ]
+//!              |                       ^ one thread       ^ new strings,
+//!              +------- copied --------+ copies this        from every thread
+//! ```
+//!
+//! - Strings are found by text or by code without waiting for the copy. Only codes past
+//!   the end of the current buffer are read from `next`, as its first half may be
+//!   incomplete.
+//! - `values()` returns one list, and therefore waits for the copy.
+//! - Threads that add strings only wait if the second half is full before the first is
+//!   copied. The copying thread adds its own string and releases its shard first.
+//! - Nothing can be added to a full buffer, which makes the copy complete.
+//! - Only one thread replaces each buffer, as `next` is exchanged against the address of
+//!   the full one. Replaced buffers are kept until the dictionary is dropped or edited,
+//!   because other threads may still be reading them. This also prevents their addresses
+//!   from being reused.
+//!
+//! The largest capacity is the number of codes that `T` can represent.
 //!
 //! ## Permanent mappings
 //!
@@ -66,18 +97,21 @@ mod slots;
 
 use std::collections::HashMap;
 use std::fmt;
-use std::mem::offset_of;
+use std::hint::spin_loop;
+use std::mem::{ManuallyDrop, offset_of};
 use std::ops::DerefMut;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::ptr;
+use std::ptr::{self, NonNull, copy_nonoverlapping, null_mut};
 use std::sync::Arc;
-use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize};
+use std::thread::{sleep, yield_now};
+use std::time::Duration;
 
 use ::vec64::{AppendOnlyVec, Vec64};
 
 use self::mutex::UNLOCKED;
-use self::sharded_index::ShardedIndex;
+use self::sharded_index::{ShardGuard, ShardedIndex};
 use crate::structs::utf8::{Utf8, Utf8s};
 use crate::traits::type_unions::Integer;
 
@@ -117,12 +151,15 @@ const REBUILT: u32 = 2;
 ///
 /// Reads of the value array via `values()`, and lookups of existing
 /// strings, are lock-free; `add_cat` briefly takes a per-shard mutex for the
-/// check-and-insert step of a new string.
+/// check-and-insert step of a new string. The capacity doubles when the
+/// dictionary is full, and `values()` waits while the strings are copied.
 #[repr(C)]
 pub struct Dictionary<T: Integer> {
-    /// Code-indexed string array. Lock-free reads; lock-free multi-writer
-    /// `push_bounded` under the categorical's width cap.
-    values: AppendOnlyVec<Utf8>,
+    /// Code-indexed string array. Lock-free reads.
+    ptr: AtomicPtr<Utf8>,
+    /// Number of strings that can be read through `ptr`. Strings that were added
+    /// recently are counted the first time that one of them is read.
+    len: AtomicUsize,
     /// Reverse lookup, sharded.
     index: ShardedIndex<T>,
     /// Whether `index` must be rebuilt, or has been, because the strings were
@@ -130,19 +167,65 @@ pub struct Dictionary<T: Integer> {
     index_state: AtomicU32,
     /// Lock for rebuilding `index`. See `mutex.rs`.
     rebuild_lock: AtomicU32,
+    /// The current buffer that `ptr` refers to, with every string from code 0.
+    values: AtomicPtr<Values>,
+    /// Same as `values`, except while a full buffer is being replaced. This is the
+    /// replacement in that case, where the strings below its starting index may not be
+    /// copied yet.
+    next: AtomicPtr<Values>,
+}
+
+/// One buffer of strings. The strings belong to the dictionary, which drops them once.
+#[repr(C)]
+struct Values {
+    strings: AppendOnlyVec<ManuallyDrop<Utf8>>,
+    /// The buffer that this one replaced, or null.
+    previous: *mut Values,
 }
 
 // Compile-time checks for the C-ABI compatible layout.
 #[cfg(target_pointer_width = "64")]
 const _: () = {
     assert!(size_of::<Arc<Dictionary<u32>>>() == 8);
-    assert!(size_of::<Dictionary<u32>>() == 1280);
+    assert!(size_of::<Dictionary<u32>>() == 704);
     assert!(align_of::<Dictionary<u32>>() == 64);
-    assert!(offset_of!(Dictionary<u32>, values) == 0);
-    assert!(offset_of!(Dictionary<u32>, index) == 640);
-    assert!(offset_of!(Dictionary<u32>, index_state) == 1216);
-    assert!(offset_of!(Dictionary<u32>, rebuild_lock) == 1220);
+    assert!(offset_of!(Dictionary<u32>, ptr) == 0);
+    assert!(offset_of!(Dictionary<u32>, len) == 8);
+    assert!(offset_of!(Dictionary<u32>, values) == 648);
+    assert!(offset_of!(Dictionary<u32>, next) == 656);
+    assert!(offset_of!(Dictionary<u32>, index) == 64);
+    assert!(offset_of!(Dictionary<u32>, index_state) == 640);
+    assert!(offset_of!(Dictionary<u32>, rebuild_lock) == 644);
+
+    assert!(size_of::<Values>() == 704);
+    assert!(align_of::<Values>() == 64);
+    assert!(offset_of!(Values, strings) == 0);
+    assert!(offset_of!(Values, previous) == 640);
 };
+
+impl Values {
+    /// Appends a copy of `value`, which is not dropped. Returns its index, or `None` if
+    /// the buffer is full.
+    ///
+    /// # Safety
+    /// The caller must not use or drop `value` after an index is returned.
+    #[inline]
+    unsafe fn push(&self, value: &ManuallyDrop<Utf8>) -> Option<usize> {
+        // SAFETY: only one of the copies is used, as the caller guarantees.
+        self.strings.push(unsafe { ptr::read(value) })
+    }
+
+    /// Returns the strings as a list.
+    ///
+    /// # Safety
+    /// Every string must have been written, including those that are copied from the
+    /// previous buffer.
+    #[inline]
+    unsafe fn as_utf8s(&self) -> &Utf8s {
+        // SAFETY: `ManuallyDrop<Utf8>` has the layout of `Utf8`.
+        Utf8s::from_slice(unsafe { &*(ptr::from_ref(self.strings.as_slice()) as *const [Utf8]) })
+    }
+}
 
 impl<T: Integer> Default for Dictionary<T> {
     fn default() -> Self {
@@ -155,7 +238,7 @@ impl<T: Integer> Dictionary<T> {
     /// their first code.
     fn index_code(&self, s: &str, code: T) {
         let shard = self.index.lock(self.index.hash_one(s));
-        if shard.find(|code| self.values[Integer::to_usize(code)] == s).is_none() {
+        if shard.find(|code| self.get(Integer::to_usize(code)).is_some_and(|v| v == s)).is_none() {
             shard.insert(code);
         }
     }
@@ -187,7 +270,7 @@ impl<T: Integer> Dictionary<T> {
             }
             // No strings are added in the meantime, because `add_cat` waits for the
             // index first.
-            for (i, s) in self.values.iter() {
+            for (i, s) in self.values().iter().enumerate() {
                 self.index_code(s, T::from_usize(i));
             }
             self.index_state.store(REBUILT, Release);
@@ -199,6 +282,188 @@ impl<T: Integer> Dictionary<T> {
             resume_unwind(panic);
         }
     }
+
+    /// Appends `value` to the current buffer, and returns its code. Returns `value` if the
+    /// buffer is full.
+    #[inline]
+    fn push(&self, value: Utf8) -> Result<usize, Utf8> {
+        let value = ManuallyDrop::new(value);
+        // SAFETY: buffers are freed when the dictionary is dropped.
+        unsafe { (*self.values.load(Acquire)).push(&value) }
+            .ok_or_else(|| ManuallyDrop::into_inner(value))
+    }
+
+    /// Adds `value` and its code when the current buffer is full, by replacing the buffer.
+    ///
+    /// The shard is released before the strings are copied, which allows other threads to
+    /// continue adding to it.
+    #[cold]
+    fn push_full(&self, value: Utf8, shard: ShardGuard<'_, T>) -> Result<T, DictionaryError> {
+        let value = ManuallyDrop::new(value);
+        let mut checks = 0;
+        loop {
+            let current = self.values.load(Acquire);
+            // SAFETY: buffers are freed when the dictionary is dropped.
+            if let Some(code) = unsafe { (*current).push(&value) } {
+                let code = T::from_usize(code);
+                shard.insert(code);
+                return Ok(code);
+            }
+            let Some((next, started)) = self.replacement(current) else {
+                drop(ManuallyDrop::into_inner(value));
+                return Err(DictionaryError::Overflow);
+            };
+            // SAFETY: as above.
+            if let Some(code) = unsafe { (*next).push(&value) } {
+                let code = T::from_usize(code);
+                shard.insert(code);
+                if started {
+                    self.finish_switch(next);
+                }
+                return Ok(code);
+            }
+            // The second half is full as well. Finish the switch, or wait for the thread
+            // that started it.
+            if started {
+                self.finish_switch(next);
+            }
+            while self.values.load(Acquire) == current {
+                back_off(&mut checks);
+            }
+        }
+    }
+
+    /// Returns the replacement of the full buffer `current`, and whether this call started
+    /// the switch. Returns `None` if `current` has room for every code of `T`.
+    #[cold]
+    fn replacement(&self, current: *mut Values) -> Option<(*mut Values, bool)> {
+        let next = self.next.load(Acquire);
+        if next != current {
+            return Some((next, false));
+        }
+        // SAFETY: buffers are freed when the dictionary is dropped.
+        let cap = unsafe { (*current).strings.capacity() };
+        if cap >= max_codes::<T>() {
+            return None;
+        }
+        let larger = cap.saturating_mul(2).clamp(1, max_codes::<T>());
+        let new = Box::into_raw(Box::new(Values {
+            // SAFETY: `finish_switch` writes the slots below `cap` before `values` refers
+            // to them, and `get` does not read them from `next`.
+            strings: unsafe { AppendOnlyVec::new_at(larger, cap) },
+            previous: current,
+        }));
+        match self.next.compare_exchange(current, new, AcqRel, Acquire) {
+            Ok(_) => Some((new, true)),
+            Err(other) => {
+                // SAFETY: `new` was not shared with other threads.
+                drop(unsafe { Box::from_raw(new) });
+                Some((other, false))
+            }
+        }
+    }
+
+    /// Copies the strings of the full buffer into the first half of `new`, and makes `new`
+    /// the current buffer. Called by the one thread that set `next`.
+    #[cold]
+    fn finish_switch(&self, new: *mut Values) {
+        // SAFETY: buffers are freed when the dictionary is dropped. Replacements always
+        // have a previous buffer.
+        let (from, to) = unsafe { (&(*(*new).previous).strings, &(*new).strings) };
+        let cap = from.capacity();
+        // Every slot of `current` is reserved. Wait for the threads that are writing
+        // theirs.
+        let mut checks = 0;
+        while from.count() < cap {
+            back_off(&mut checks);
+        }
+        // SAFETY: all `cap` slots of `from` are initialised, and no thread writes to them
+        // again. `push` only writes to slots of `to` from `cap` upwards.
+        unsafe { copy_nonoverlapping(from.slots_ptr(), to.slots_ptr(), cap) };
+        // `ptr` is set first, as `len` can include later strings once `values` is set.
+        self.ptr.store(to.slots_ptr().cast(), Release);
+        self.values.store(new, Release);
+    }
+
+    /// Returns the string of `code`.
+    #[inline]
+    pub(crate) fn get(&self, code: usize) -> Option<&Utf8> {
+        if code < self.len.load(Acquire) {
+            // SAFETY: `len` strings are initialised in the buffer that `ptr` referred to
+            // when `len` was set, and in every later one. Buffers are freed when the
+            // dictionary is dropped. The pointer is never null, and stating this removes a
+            // check in the callers.
+            return Some(unsafe {
+                NonNull::new_unchecked(self.ptr.load(Acquire)).add(code).as_ref()
+            });
+        }
+        self.get_recent(code)
+    }
+
+    /// Reads a string that `len` does not include yet, and updates `len`.
+    #[cold]
+    fn get_recent(&self, code: usize) -> Option<&Utf8> {
+        loop {
+            let current = self.values.load(Acquire);
+            // SAFETY: buffers are freed when the dictionary is dropped.
+            let strings = unsafe { (*current).strings.as_slice() };
+            if let Some(value) = strings.get(code) {
+                // Another thread can store a lower count. Reads that it excludes come here.
+                self.len.store(strings.len(), Release);
+                return Some(value);
+            }
+            let next = self.next.load(Acquire);
+            if next == current {
+                // There is no switch, and no such code.
+                return None;
+            }
+            // SAFETY: as above. Replacements always have a previous buffer.
+            let (next, start) =
+                unsafe { (&(*next).strings, (*(*next).previous).strings.capacity()) };
+            if code >= start {
+                return next.get(code).map(|value| &**value);
+            }
+            // SAFETY: as above.
+            if code < unsafe { (*current).strings.capacity() } {
+                // The slot is reserved, and not written yet.
+                return None;
+            }
+            // Another switch has started since `current` was loaded. Look again.
+        }
+    }
+}
+
+impl<T: Integer> Drop for Dictionary<T> {
+    fn drop(&mut self) {
+        // No switch is in progress, because it runs inside `add_cat(&self)`.
+        let mut values = *self.values.get_mut();
+        // SAFETY: the current buffer contains every string, and earlier buffers contain
+        // copies of the same ones. No references remain.
+        unsafe {
+            for value in (*values).strings.as_mut_slice() {
+                ManuallyDrop::drop(value);
+            }
+            while !values.is_null() {
+                let buffer = Box::from_raw(values);
+                values = buffer.previous;
+            }
+        }
+    }
+}
+
+/// Pauses between checks of a condition. The first ones spin, later ones yield, and the
+/// rest sleep briefly.
+#[cold]
+fn back_off(checks: &mut u32) {
+    if *checks < 100 {
+        spin_loop();
+    } else if *checks < 200 || cfg!(target_family = "wasm") {
+        // Browser main threads do not support blocking sleep.
+        yield_now();
+    } else {
+        sleep(Duration::from_micros(50));
+    }
+    *checks = checks.saturating_add(1);
 }
 
 impl<T: Integer> Dictionary<T> {
@@ -208,32 +473,39 @@ impl<T: Integer> Dictionary<T> {
         Self::default()
     }
     
-    /// Creates an empty dictionary in a new sharing group with a fixed capacity
-    /// of `cap` values.
+    /// Creates an empty dictionary in a new sharing group with capacity for
+    /// `cap` values.
     ///
-    /// Use this when the dictionary may exceed the default capacity of
-    /// 1 048 576 values for `u32` and `u64` codes, such as a dictionary shared
-    /// across batches containing millions of distinct values.
+    /// Consider this when the dictionary is expected to exceed the default
+    /// capacity of 4,096 values for `u16`, `u32` and `u64` codes, such as a
+    /// dictionary shared across batches containing millions of distinct values.
     ///
-    /// Unlike `Vec::with_capacity`, the capacity cannot grow. `add_cat` returns
-    /// `DictionaryError::Overflow` when the dictionary is full.
+    /// The capacity doubles when the dictionary is full, for every array that
+    /// shares it. `add_cat` returns `DictionaryError::Overflow` when all codes of
+    /// `T` are in use.
     /// Address space for `cap` values is reserved at construction; memory is
     /// committed as values are added.
     ///
     /// # Panics
     /// Panics if `cap` exceeds the number of codes `T` can represent.
     pub fn with_capacity(cap: usize) -> Self {
-        let codes = T::max_value().to_usize().saturating_add(1);
+        let codes = max_codes::<T>();
         assert!(
             cap <= codes,
             "Dictionary capacity {cap} exceeds the {codes} codes of {}",
             std::any::type_name::<T>()
         );
-        // The dictionary's capacity is fixed because `AppendOnlyVec` never reallocates.
-        // When full, `push` returns `None` and `add_cat` returns
-        // `DictionaryError::Overflow`.
+        let values = Box::into_raw(Box::new(Values {
+            strings: AppendOnlyVec::with_capacity(cap),
+            previous: null_mut(),
+        }));
+        // SAFETY: the buffer was allocated above.
+        let strings = unsafe { (*values).strings.slots_ptr() };
         Self {
-            values: AppendOnlyVec::with_capacity(cap),
+            ptr: AtomicPtr::new(strings.cast()),
+            len: AtomicUsize::new(0),
+            values: AtomicPtr::new(values),
+            next: AtomicPtr::new(values),
             index: ShardedIndex::default(),
             index_state: AtomicU32::new(NEVER_EDITED),
             rebuild_lock: AtomicU32::new(UNLOCKED),
@@ -246,48 +518,55 @@ impl<T: Integer> Dictionary<T> {
     /// than the capacity of `T`.
     pub fn from_values(values: impl Into<Vec64<String>>) -> Self {
         let values: Vec64<String> = values.into();
-        let d = Self::default();
-        let cap = d.values.capacity();
+        let cap = values.len().max(max_cap::<T>()).min(max_codes::<T>());
+        let d = Self::with_capacity(cap);
         for s in values {
             let index = &d.index;
             let hash = index.hash_one(&s);
             // One lookup is sufficient, as no other thread has access to `d` yet.
             if index
-                .find(hash, |code| d.values[Integer::to_usize(code)] == s)
+                .find(hash, |code| d.get(Integer::to_usize(code)).is_some_and(|v| *v == s))
                 .is_some()
             {
                 continue;
             }
             let shard = index.lock(hash);
-            assert!(
-                d.values.count() < cap,
-                "Dictionary input has more unique values than the capacity of {} ({})",
-                std::any::type_name::<T>(),
-                cap
-            );
-            // SAFETY: assert above guarantees `reserved < cap` and `d` is
-            // only accessible to this thread, so push is the sole pending
-            // writer on this slot.
-            let idx = unsafe { d.values.push(s.into()).unwrap_unchecked() };
+            let idx = d.push(s.into()).unwrap_or_else(|_| {
+                panic!(
+                    "Dictionary input has more unique values than the capacity of {} ({})",
+                    std::any::type_name::<T>(),
+                    cap
+                )
+            });
             shard.insert(T::from_usize(idx));
         }
         d
     }
 
     /// Borrow the published prefix of the value array as a slice.
-    /// Lock-free; indexing returns a string, which derefs to `&str`
+    /// Lock-free, except that it waits while another thread copies the values into a
+    /// larger buffer; indexing returns a string, which derefs to `&str`
     /// for the lifetime of `&self`. Concurrent pushes may publish
     /// additional slots after this call returns; those are visible to
     /// subsequent invocations.
     #[inline]
     pub fn values(&self) -> &Utf8s {
-        Utf8s::from_slice(self.values.as_slice())
+        let mut checks = 0;
+        loop {
+            let current = self.values.load(Acquire);
+            if self.next.load(Acquire) == current {
+                // SAFETY: buffers are freed when the dictionary is dropped, and every
+                // string is in the current one.
+                return unsafe { (*current).as_utf8s() };
+            }
+            back_off(&mut checks);
+        }
     }
 
     /// Number of entries currently visible to readers.
     #[inline]
     pub fn len(&self) -> usize {
-        self.values.count()
+        self.values().len()
     }
 
     /// True if empty.
@@ -300,7 +579,8 @@ impl<T: Integer> Dictionary<T> {
     pub fn lookup(&self, s: &str) -> Option<T> {
         let index = &self.index;
         let hash = index.hash_one(s);
-        let find = || index.find(hash, |code| self.values[Integer::to_usize(code)] == s);
+        let eq = |code: T| self.get(Integer::to_usize(code)).is_some_and(|v| v == s);
+        let find = || index.find(hash, eq);
         find().or_else(|| if self.restore_index() { find() } else { None })
     }
 
@@ -312,7 +592,7 @@ impl<T: Integer> Dictionary<T> {
     pub fn add_cat(&self, value: &str) -> Result<T, DictionaryError> {
         let index = &self.index;
         let hash = index.hash_one(value);
-        let eq = |code: T| self.values[Integer::to_usize(code)] == value;
+        let eq = |code: T| self.get(Integer::to_usize(code)).is_some_and(|v| v == value);
         if let Some(code) = index.find(hash, eq) {
             return Ok(code);
         }
@@ -323,15 +603,16 @@ impl<T: Integer> Dictionary<T> {
         if let Some(code) = shard.find(eq) {
             return Ok(code);
         }
-        let idx = self
-            .values
-            .push(value.into())
-            .ok_or(DictionaryError::Overflow)?;
-        let code = T::from_usize(idx);
-        // Record the code after publishing the string, as other threads read it once
-        // they find the code.
-        shard.insert(code);
-        Ok(code)
+        match self.push(value.into()) {
+            Ok(idx) => {
+                let code = T::from_usize(idx);
+                // Record the code after publishing the string, as other threads read it
+                // once they find the code.
+                shard.insert(code);
+                Ok(code)
+            }
+            Err(value) => self.push_full(value, shard),
+        }
     }
 
     /// Absorb `cat` into this sharing group.
@@ -346,11 +627,16 @@ impl<T: Integer> Dictionary<T> {
     ///   which keeps the cost proportional to the chunk rather than to the
     ///   size of its dictionary.
     /// - Codes under null positions are left as they are.
-    /// - When interning overflows the code width, the chunk keeps its own
-    ///   dictionary.
-    pub fn add_remap_cat(self: &Arc<Self>, cat: &mut crate::CategoricalArray<T>) {
+    ///
+    /// # Errors
+    /// Returns `DictionaryError::Overflow` if the values exceed the capacity of `T`.
+    /// The chunk then keeps its own dictionary.
+    pub fn add_remap_cat(
+        self: &Arc<Self>,
+        cat: &mut crate::CategoricalArray<T>,
+    ) -> Result<(), DictionaryError> {
         if cat.dictionary.shares_with(self) {
-            return;
+            return Ok(());
         }
         let incoming = cat.dictionary.values();
         let null_mask = cat.null_mask.as_ref();
@@ -364,9 +650,7 @@ impl<T: Integer> Dictionary<T> {
             if remap.contains_key(&code) {
                 continue;
             }
-            let Ok(new_code) = self.add_cat(&incoming[code]) else {
-                return;
-            };
+            let new_code = self.add_cat(&incoming[code])?;
             shifted |= new_code.to_usize() != code;
             remap.insert(code, new_code);
         }
@@ -378,18 +662,19 @@ impl<T: Integer> Dictionary<T> {
             }
         }
         cat.dictionary = self.clone();
+        Ok(())
     }
 
     /// True if `self`'s values at the moment of the call are a prefix of
     /// `other`'s. Every code valid against `self` decodes to the same
     /// string in `other`.
     pub fn is_prefix_of(&self, other: &Self) -> bool {
-        let a = &self.values;
-        let b = &other.values;
-        if a.count() > b.count() {
+        let a = self.values();
+        let b = other.values();
+        if a.len() > b.len() {
             return false;
         }
-        for (i, s) in a.iter() {
+        for (i, s) in a.iter().enumerate() {
             match b.get(i) {
                 Some(t) if t.as_str() == s.as_str() => {}
                 _ => return false,
@@ -411,12 +696,11 @@ impl<T: Integer> Dictionary<T> {
     /// User-only; no internal call sites. Use when you want to keep the
     /// current entries but stop receiving updates from the group.
     pub fn detach_to_owned(self: &mut Arc<Self>) {
-        let cap = self.values.capacity().max(max_cap::<T>());
-        let fresh = Dictionary::<T>::with_capacity(cap);
-        for (_, s) in self.values.iter() {
-            // SAFETY: fresh dict's cap is at least the source dict's cap,
-            // so push always succeeds.
-            let idx = unsafe { fresh.values.push(s.clone_utf8()).unwrap_unchecked() };
+        // SAFETY: buffers are freed when the dictionary is dropped.
+        let cap = unsafe { (*self.values.load(Acquire)).strings.capacity() };
+        let fresh = Dictionary::<T>::with_capacity(cap.max(max_cap::<T>()));
+        for s in self.values().iter() {
+            let idx = fresh.push(s.clone_utf8()).expect("the capacity is the same");
             fresh.index_code(s, T::from_usize(idx));
         }
         *self = Arc::new(fresh);
@@ -447,7 +731,20 @@ impl<T: Integer> Dictionary<T> {
             // borrowed once the iterator is dropped.
             dictionary.index = ShardedIndex::default();
             *dictionary.index_state.get_mut() = NEEDS_REBUILD;
-            Utf8::strings_mut(dictionary.values.as_mut_slice())
+            // SAFETY: buffers are freed when the dictionary is dropped, and nothing else
+            // is using them.
+            let values = unsafe { &mut **dictionary.values.get_mut() };
+            // Free the earlier buffers, as their strings refer to text that edits can
+            // free.
+            while !values.previous.is_null() {
+                // SAFETY: as above.
+                let buffer = unsafe { Box::from_raw(values.previous) };
+                values.previous = buffer.previous;
+            }
+            // SAFETY: `ManuallyDrop<Utf8>` has the layout of `Utf8`.
+            Utf8::strings_mut(unsafe {
+                &mut *(ptr::from_mut(values.strings.as_mut_slice()) as *mut [Utf8])
+            })
         })
     }
 }
@@ -457,12 +754,12 @@ impl<T: Integer> PartialEq for Dictionary<T> {
         if ptr::eq(self, other) {
             return true;
         }
-        let a = &self.values;
-        let b = &other.values;
-        if a.count() != b.count() {
+        let a = self.values();
+        let b = other.values();
+        if a.len() != b.len() {
             return false;
         }
-        for (i, s) in a.iter() {
+        for (i, s) in a.iter().enumerate() {
             match b.get(i) {
                 Some(t) if t.as_str() == s.as_str() => {}
                 _ => return false,
@@ -475,7 +772,7 @@ impl<T: Integer> PartialEq for Dictionary<T> {
 impl<T: Integer> std::fmt::Debug for Dictionary<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Dictionary")
-            .field("len", &self.values.count())
+            .field("len", &self.len())
             .finish()
     }
 }
@@ -500,19 +797,22 @@ impl<T: Integer, S: Into<String>> FromIterator<S> for Dictionary<T> {
     }
 }
 
-/// Practical entry cap used by `Dictionary::default()`. Narrow widths
-/// receive their natural cap; `u32`/`u64` receive a soft cap of
-/// `1 << 20` (1 048 576) entries because preallocating their natural
-/// cap would reserve ~100 GB+ of virtual address space per dictionary
-/// (allocators reject the request even with overcommit). Dictionaries
-/// that need a larger cap must be created with `Dictionary::with_capacity`.
+/// Starting capacity used by `Dictionary::default()`. `u8` receives its
+/// natural cap, and wider types receive `1 << 12` (4 096) entries, which
+/// is about 100 KB. The capacity doubles when the dictionary is full.
 ///
-/// `u8 -> 256`, `u16 -> 65 536`, `u32/u64 -> 1 048 576`.
-const DEFAULT_WIDE_CAP: usize = 1 << 20;
+/// `u8 -> 256`, `u16/u32/u64 -> 4 096`.
+const DEFAULT_WIDE_CAP: usize = 1 << 12;
+
+/// Number of codes that `T` can represent.
+#[inline]
+fn max_codes<T: Integer>() -> usize {
+    T::max_value().to_usize().saturating_add(1)
+}
 
 #[inline]
 fn max_cap<T: Integer>() -> usize {
-    let type_max = T::max_value().to_usize().saturating_add(1);
+    let type_max = max_codes::<T>();
     if type_max > DEFAULT_WIDE_CAP {
         DEFAULT_WIDE_CAP
     } else {
@@ -625,34 +925,39 @@ impl CategoryManagerT {
     /// Width mismatch is a schema error upstream and is treated as a
     /// no-op here. Arrays that already share the dictionary are not
     /// copied.
-    pub fn add_remap_cat(&self, array: &mut crate::Array) {
+    ///
+    /// # Errors
+    /// Returns `DictionaryError::Overflow` if the values exceed the capacity of the
+    /// index type. The array then keeps its own dictionary.
+    pub fn add_remap_cat(&self, array: &mut crate::Array) -> Result<(), DictionaryError> {
         use crate::{Array, TextArray};
         match (self, array) {
             (CategoryManagerT::U32(d), Array::TextArray(TextArray::Categorical32(arc))) => {
                 if !arc.dictionary.shares_with(d) {
-                    d.add_remap_cat(Arc::make_mut(arc));
+                    d.add_remap_cat(Arc::make_mut(arc))?;
                 }
             }
             #[cfg(feature = "default_categorical_8")]
             (CategoryManagerT::U8(d), Array::TextArray(TextArray::Categorical8(arc))) => {
                 if !arc.dictionary.shares_with(d) {
-                    d.add_remap_cat(Arc::make_mut(arc));
+                    d.add_remap_cat(Arc::make_mut(arc))?;
                 }
             }
             #[cfg(feature = "extended_categorical")]
             (CategoryManagerT::U16(d), Array::TextArray(TextArray::Categorical16(arc))) => {
                 if !arc.dictionary.shares_with(d) {
-                    d.add_remap_cat(Arc::make_mut(arc));
+                    d.add_remap_cat(Arc::make_mut(arc))?;
                 }
             }
             #[cfg(feature = "extended_categorical")]
             (CategoryManagerT::U64(d), Array::TextArray(TextArray::Categorical64(arc))) => {
                 if !arc.dictionary.shares_with(d) {
-                    d.add_remap_cat(Arc::make_mut(arc));
+                    d.add_remap_cat(Arc::make_mut(arc))?;
                 }
             }
             _ => {}
         }
+        Ok(())
     }
 
     /// Merges the dictionary of `incoming` into that of the first categorical array in
@@ -660,28 +965,43 @@ impl CategoryManagerT {
     ///
     /// No changes are made if both arrays already share a dictionary, or if `arrays` does
     /// not contain a categorical array.
-    pub(crate) fn merge_into(arrays: &[crate::Array], incoming: &mut crate::Array) {
+    ///
+    /// # Errors
+    /// Returns `DictionaryError::Overflow` if the values exceed the capacity of the
+    /// index type. `incoming` then keeps its own dictionary, and can still be read.
+    pub(crate) fn merge_into(
+        arrays: &[crate::Array],
+        incoming: &mut crate::Array,
+    ) -> Result<(), DictionaryError> {
         if !incoming.is_categorical_array() {
-            return;
+            return Ok(());
         }
         let Some(first) = arrays.iter().find(|array| array.is_categorical_array()) else {
-            return;
+            return Ok(());
         };
         if !Self::ptr_eq(first, incoming) {
             if let Some(manager) = Self::install_from(first) {
-                manager.add_remap_cat(incoming);
+                manager.add_remap_cat(incoming)?;
             }
         }
+        Ok(())
     }
 
     /// Merges the dictionaries of `arrays` into that of the first categorical array.
-    pub(crate) fn merge_all(arrays: &mut [crate::Array]) {
+    ///
+    /// # Errors
+    /// Returns `DictionaryError::Overflow` if the values exceed the capacity of the
+    /// index type. Arrays that do not fit keep their own dictionary, and can still be
+    /// read. The others are merged.
+    pub(crate) fn merge_all(arrays: &mut [crate::Array]) -> Result<(), DictionaryError> {
         let Some(manager) = arrays.iter().find_map(Self::install_from) else {
-            return;
+            return Ok(());
         };
+        let mut result = Ok(());
         for array in arrays {
-            manager.add_remap_cat(array);
+            result = result.and(manager.add_remap_cat(array));
         }
+        result
     }
 
     /// Number of entries currently in the dispatch's dictionary.
@@ -888,7 +1208,7 @@ mod tests {
             d.add_cat(s).unwrap();
         }
         let mut cat = categorical(&[2, 0, 1], &d);
-        d.add_remap_cat(&mut cat);
+        d.add_remap_cat(&mut cat).unwrap();
         assert_eq!(d.len(), 3);
         assert_eq!(cat.indices(), &[2, 0, 1]);
         assert!(cat.dictionary.shares_with(&d));
@@ -905,7 +1225,7 @@ mod tests {
             own.add_cat(&format!("v{i}")).unwrap();
         }
         let mut cat = categorical(&[9_999, 5, 9_999], &own);
-        shared.add_remap_cat(&mut cat);
+        shared.add_remap_cat(&mut cat).unwrap();
         assert_eq!(shared.len(), 3);
         assert_eq!(cat.indices(), &[1, 2, 1]);
         assert_eq!(cat.get_str(0), Some("v9999"));
@@ -928,7 +1248,7 @@ mod tests {
         };
         let mut cat = Arc::try_unwrap(arc).expect("one reference");
         assert!(cat.data.is_shared());
-        shared.add_remap_cat(&mut cat);
+        shared.add_remap_cat(&mut cat).unwrap();
         assert_eq!(cat.indices(), &[1, 2, 1]);
         assert_eq!(cat.get_str(0), Some("z"));
         assert_eq!(cat.get_str(1), Some("y"));
@@ -947,14 +1267,14 @@ mod tests {
         let mut mask = crate::Bitmask::new_set_all(2, true);
         mask.set(1, false);
         cat.null_mask = Some(mask);
-        shared.add_remap_cat(&mut cat);
+        shared.add_remap_cat(&mut cat).unwrap();
         assert_eq!(shared.len(), 2);
         assert_eq!(cat.get_str(0), Some("y"));
         assert_eq!(cat.get_str(1), None);
     }
 
     // Dictionaries sized past the default cap holds every value, keep each
-    // value's code, and overflow once their capacity is reached.
+    // value's code, and double their capacity once it is reached.
     #[test]
     fn with_capacity_holds_values_past_the_default_cap() {
         let n = 1_500_000;
@@ -965,7 +1285,7 @@ mod tests {
         assert_eq!(d.len(), n);
         assert_eq!(d.lookup("SYM1499999"), Some(1_499_999));
         assert_eq!(d.add_cat("SYM0000000"), Ok(0));
-        assert_eq!(d.add_cat("one more"), Err(DictionaryError::Overflow));
+        assert_eq!(d.add_cat("one more"), Ok(n as u32));
 
         // Codes past the default cap read back through a categorical array.
         let cat = crate::CategoricalArray::new_existing_dict(
@@ -983,10 +1303,241 @@ mod tests {
     fn detached_small_dictionaries_can_grow() {
         let mut small: Arc<Dictionary<u32>> = Arc::new(Dictionary::with_capacity(1));
         small.add_cat("a").unwrap();
-        assert_eq!(small.add_cat("b"), Err(DictionaryError::Overflow));
         small.detach_to_owned();
         assert_eq!(small.add_cat("b"), Ok(1));
-        assert_eq!(small.values.capacity(), DEFAULT_WIDE_CAP);
+        assert_eq!(capacity(&small), DEFAULT_WIDE_CAP);
+    }
+
+    fn capacity<T: Integer>(d: &Dictionary<T>) -> usize {
+        // SAFETY: buffers are freed when the dictionary is dropped.
+        unsafe { (*d.values.load(Acquire)).strings.capacity() }
+    }
+
+    // Arrays that share the dictionary see the new strings, and lists from before remain
+    // readable.
+    #[test]
+    fn full_dictionaries_double_their_capacity() {
+        let d: Arc<Dictionary<u32>> = Arc::new(Dictionary::with_capacity(2));
+        let all = ["Perth", "Sydney", "Hobart", "Darwin", "Cairns"];
+        assert_eq!((d.add_cat(all[0]), d.add_cat(all[1])), (Ok(0), Ok(1)));
+        let array = categorical(&[4, 0, 2], &d);
+        let before = d.values();
+        assert_eq!(capacity(&d), 2);
+        for (code, city) in all.iter().enumerate().skip(2) {
+            assert_eq!(d.add_cat(city), Ok(code as u32));
+        }
+        assert_eq!(capacity(&d), 8);
+        assert_eq!(d.values(), &all);
+        assert_eq!(before, &all[..2]);
+        assert!(all.iter().enumerate().all(|(i, city)| d.lookup(city) == Some(i as u32)));
+        assert_eq!(array.iter_str().collect::<Vec<_>>(), ["Cairns", "Perth", "Hobart"]);
+
+        let empty: Dictionary<u32> = Dictionary::with_capacity(0);
+        assert_eq!(empty.add_cat("Perth"), Ok(0));
+        assert_eq!(empty.values(), &["Perth"]);
+    }
+
+    #[test]
+    fn growing_stops_at_the_code_width() {
+        let d: Dictionary<u8> = Dictionary::with_capacity(3);
+        for i in 0..256 {
+            assert_eq!(d.add_cat(&i.to_string()), Ok(i as u8));
+        }
+        assert_eq!(d.add_cat("256"), Err(DictionaryError::Overflow));
+        assert_eq!(d.add_cat("255"), Ok(255));
+        assert_eq!((d.len(), capacity(&d)), (256, 256));
+    }
+
+    #[test]
+    fn from_values_has_room_for_every_value() {
+        let n = 2 * DEFAULT_WIDE_CAP + 1;
+        let d: Dictionary<u32> = (0..n).map(|i| i.to_string()).collect();
+        assert_eq!((d.len(), capacity(&d)), (n, n));
+        assert_eq!(d.lookup(&(n - 1).to_string()), Some(n as u32 - 1));
+    }
+
+    // Earlier buffers refer to the text that an edit replaces. They are freed first.
+    #[test]
+    fn strings_can_be_edited_between_switches() {
+        let mut d: Arc<Dictionary<u32>> = Arc::new(Dictionary::with_capacity(1));
+        for i in 0..5 {
+            d.add_cat(&format!("value {i}")).unwrap();
+        }
+        for mut value in d.try_values_iter_mut().unwrap() {
+            value.push_str(", with more text");
+        }
+        for i in 5..20 {
+            assert_eq!(d.add_cat(&format!("value {i}")), Ok(i));
+        }
+        edit(&mut d, 0, "price");
+        assert_eq!(d.lookup("price"), Some(0));
+        assert_eq!(d.lookup("value 4, with more text"), Some(4));
+        assert_eq!(d.lookup("value 19"), Some(19));
+        assert_eq!(d.len(), 20);
+    }
+
+    // Stop between setting `next` and copying the strings. Only the whole list, and strings
+    // that fit in neither buffer, wait for the copy. The results are compared once nothing
+    // waits, which lets the test end if it fails.
+    #[test]
+    fn strings_are_read_and_added_during_a_switch() {
+        use std::thread;
+
+        let d: Dictionary<u32> = Dictionary::with_capacity(2);
+        d.add_cat("Perth").unwrap();
+        d.add_cat("Sydney").unwrap();
+        let current = d.values.load(Acquire);
+        let new = Box::into_raw(Box::new(Values {
+            // SAFETY: `finish_switch` is called below.
+            strings: unsafe { AppendOnlyVec::new_at(4, 2) },
+            previous: current,
+        }));
+        d.next.store(new, Release);
+
+        let added = [d.add_cat("Hobart"), d.add_cat("Darwin"), d.add_cat("Perth")];
+        let found = ["Perth", "Darwin", "Cairns"].map(|city| d.lookup(city));
+        let read = [0, 1, 2, 3, 4].map(|code| d.get(code).map(|city| city.to_string()));
+        let (waiting, last, len) = thread::scope(|scope| {
+            let last = scope.spawn(|| d.add_cat("Cairns"));
+            let list = scope.spawn(|| d.values().len());
+            sleep(Duration::from_millis(20));
+            let waiting = !last.is_finished() && !list.is_finished();
+            d.finish_switch(new);
+            (waiting, last.join().unwrap(), list.join().unwrap())
+        });
+        assert_eq!(added, [Ok(2), Ok(3), Ok(0)]);
+        assert_eq!(found, [Some(0), Some(3), None]);
+        let read = read.each_ref().map(|city| city.as_deref());
+        assert_eq!(read, [Some("Perth"), Some("Sydney"), Some("Hobart"), Some("Darwin"), None]);
+        assert!(waiting);
+        assert_eq!(last, Ok(4));
+        assert!((4..=5).contains(&len));
+        assert_eq!(d.values(), &["Perth", "Sydney", "Hobart", "Darwin", "Cairns"]);
+    }
+
+    // Stop a thread that found the buffer full, until others have replaced it.
+    #[test]
+    fn full_buffers_are_replaced_once() {
+        use std::sync::Barrier;
+        use std::thread;
+
+        for count in [3, 20] {
+            let d: Dictionary<u32> = Dictionary::with_capacity(2);
+            d.add_cat("value 0").unwrap();
+            d.add_cat("value 1").unwrap();
+            let (stopped, replaced) = (Barrier::new(2), Barrier::new(2));
+            let (rejected, current, next) = thread::scope(|scope| {
+                let thread = scope.spawn(|| {
+                    let current = d.values.load(Acquire);
+                    let value = ManuallyDrop::new(Utf8::from(""));
+                    // SAFETY: the buffer is allocated, and empty text does not allocate.
+                    let rejected = unsafe { (*current).push(&value).is_none() };
+                    stopped.wait();
+                    replaced.wait();
+                    let (next, _) = d.replacement(current).unwrap();
+                    (rejected, current as usize, next as usize)
+                });
+                stopped.wait();
+                let added = (2..count).all(|i| d.add_cat(&format!("value {i}")) == Ok(i));
+                replaced.wait();
+                assert!(added);
+                thread.join().unwrap()
+            });
+            assert!(rejected);
+            assert_eq!(next, d.values.load(Acquire) as usize);
+            assert_eq!(next, d.next.load(Acquire) as usize);
+            // The same applies to a thread that stops right before the exchange.
+            let current = current as *mut Values;
+            assert!(d.next.compare_exchange(current, null_mut(), AcqRel, Acquire).is_err());
+            assert_eq!(d.add_cat("one more"), Ok(count));
+            assert!((0..count).all(|i| d.lookup(&format!("value {i}")) == Some(i)));
+        }
+    }
+
+    // Threads add their own strings and the same ones, and read all of them by code, by
+    // text and as a list. No thread waits for another, which lets the test end if one fails.
+    #[test]
+    fn threads_add_and_read_while_the_dictionary_grows() {
+        use std::sync::Barrier;
+        use std::thread;
+
+        let (rounds, threads, each) = if cfg!(miri) { (2, 3, 12) } else { (200, 8, 300) };
+        for round in 0..rounds {
+            let d: Arc<Dictionary<u32>> = Arc::new(Dictionary::with_capacity(round % 5));
+            let start = Barrier::new(threads);
+            thread::scope(|scope| {
+                for t in 0..threads {
+                    let (d, start) = (&d, &start);
+                    scope.spawn(move || {
+                        let mut array = categorical(&[], d);
+                        start.wait();
+                        let first = d.values();
+                        let first_strings = first.to_vec();
+                        for i in 0..each {
+                            let own = format!("thread {t} value {i}");
+                            let shared = format!("value {i}");
+                            for value in [&own, &shared] {
+                                let code = array.push_str(value);
+                                assert_eq!(d.get(code as usize).unwrap(), value);
+                                assert_eq!(d.lookup(value), Some(code));
+                                assert_eq!(d.add_cat(value), Ok(code));
+                                assert_eq!(array.get_str(array.len() - 1), Some(value.as_str()));
+                            }
+                            if i % 4 == 0 {
+                                let code = array.indices()[i] as usize;
+                                assert_eq!(array.unique_values()[code], *array.get_str(i).unwrap());
+                            }
+                            // Strings of other threads are complete as soon as they are found.
+                            let other = format!("thread {} value {i}", (t + 1) % threads);
+                            if let Some(code) = d.lookup(&other) {
+                                assert_eq!(d.get(code as usize).unwrap(), &other);
+                            }
+                        }
+                        assert_eq!(first, &first_strings);
+                        for (i, value) in array.iter_str().enumerate() {
+                            let expected = match i % 2 {
+                                0 => format!("thread {t} value {}", i / 2),
+                                _ => format!("value {}", i / 2),
+                            };
+                            assert_eq!(value, expected);
+                        }
+                    });
+                }
+            });
+            assert_eq!(d.len(), threads * each + each);
+            for (code, value) in d.values().iter().enumerate() {
+                assert_eq!(d.lookup(value), Some(code as u32));
+            }
+        }
+    }
+
+    // Threads use up every code, starting from a small capacity.
+    #[test]
+    fn threads_fill_a_growing_dictionary_to_the_code_width() {
+        use std::thread;
+
+        let (threads, each) = if cfg!(miri) { (3, 100) } else { (8, 100) };
+        let d: Dictionary<u8> = Dictionary::with_capacity(1);
+        let add = |t| (0..each).filter(|i| d.add_cat(&format!("{t} {i}")).is_ok()).count();
+        let added: usize = thread::scope(|scope| {
+            let add = &add;
+            let threads: Vec<_> = (0..threads).map(|t| scope.spawn(move || add(t))).collect();
+            threads.into_iter().map(|thread| thread.join().unwrap()).sum()
+        });
+        assert_eq!((added, d.len()), (256, 256));
+        assert!((0..256).all(|code| d.lookup(&d.values()[code]) == Some(code as u8)));
+    }
+
+    // The values of the first array stay readable when the other ones do not fit.
+    #[test]
+    fn add_remap_cat_returns_an_error_beyond_the_code_width() {
+        let shared: Arc<Dictionary<u8>> = Arc::new((0..200).map(|i| i.to_string()).collect());
+        let values: Vec<String> = (200..300).map(|i| i.to_string()).collect();
+        let mut cat = crate::CategoricalArray::<u8>::from_values(values.iter().map(|s| s.as_str()));
+        assert_eq!(shared.add_remap_cat(&mut cat), Err(DictionaryError::Overflow));
+        assert!(!cat.dictionary.shares_with(&shared));
+        assert!(cat.iter_str().eq(values.iter().map(|s| s.as_str())));
+        assert!((0..200).all(|i| shared.values()[i] == i.to_string()));
     }
 
     #[test]
@@ -1105,7 +1656,7 @@ mod tests {
 
         // Joining an edited dictionary, before anything else searches it.
         let mut cat = categorical(&[1, 0], &Arc::new(Dictionary::from_iter(["b", "x"])));
-        d.add_remap_cat(&mut cat);
+        d.add_remap_cat(&mut cat).unwrap();
         assert_eq!(cat.indices(), &[0, 1]);
         assert_eq!(d.len(), 2);
 
@@ -1113,7 +1664,7 @@ mod tests {
         let mut own: Arc<Dictionary<u32>> = Arc::new(Dictionary::from_iter(["p", "q", "b"]));
         edit(&mut own, 1, "p");
         let mut cat = categorical(&[1, 0, 2], &own);
-        d.add_remap_cat(&mut cat);
+        d.add_remap_cat(&mut cat).unwrap();
         assert_eq!(cat.indices(), &[2, 2, 1]);
         assert_eq!(d.values(), &["x", "b", "p"]);
     }

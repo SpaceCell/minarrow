@@ -151,7 +151,7 @@ impl<T: Integer> CategoricalArray<T> {
     /// - `MinarrowError::ShapeError` if the null mask length differs from the data length.
     /// - `MinarrowError::IndexError` if a non-null code is out of bounds for `unique_values`.
     /// - `MinarrowError::DictionaryOverflow` if `unique_values` exceeds the capacity of the
-    ///   shared dictionary.
+    ///   index type.
     pub fn try_new(
         data: impl Into<Buffer<T>>,
         unique_values: Vec64<String>,
@@ -477,7 +477,7 @@ impl<T: Integer> CategoricalArray<T> {
         let dict_idx = self.data[idx].to_usize();
         // A code that indexes past the dictionary resolves to the empty string
         // rather than indexing out of bounds.
-        Some(self.unique_values().get(dict_idx).map(|s| s.as_str()).unwrap_or(""))
+        Some(self.dictionary.get(dict_idx).map(|s| s.as_str()).unwrap_or(""))
     }
 
     /// Like `get`, but skips bounds checks.
@@ -489,7 +489,7 @@ impl<T: Integer> CategoricalArray<T> {
             }
         }
         let dict_idx = unsafe { self.data.get_unchecked(idx).to_usize().unwrap() };
-        unsafe { self.unique_values().get_unchecked(dict_idx) }
+        unsafe { self.dictionary.get(dict_idx).unwrap_unchecked() }
     }
 
     /// Sets the value at `idx`. Marks as valid.
@@ -534,7 +534,7 @@ impl<T: Integer> CategoricalArray<T> {
             if self.is_null(idx) {
                 ""
             } else {
-                &self.unique_values()[dict_idx.to_usize()]
+                self.dictionary.get(dict_idx.to_usize()).expect("code out of bounds")
             }
         })
     }
@@ -546,7 +546,7 @@ impl<T: Integer> CategoricalArray<T> {
             if self.is_null(idx) {
                 None
             } else {
-                Some(self.unique_values()[dict_idx.to_usize()].as_str())
+                Some(self.dictionary.get(dict_idx.to_usize()).expect("code out of bounds").as_str())
             }
         })
     }
@@ -562,7 +562,7 @@ impl<T: Integer> CategoricalArray<T> {
                 if self.is_null(idx) {
                     ""
                 } else {
-                    &self.unique_values()[dict_idx.to_usize()]
+                    self.dictionary.get(dict_idx.to_usize()).expect("code out of bounds")
                 }
             })
     }
@@ -582,7 +582,7 @@ impl<T: Integer> CategoricalArray<T> {
                 if self.is_null(idx) {
                     None
                 } else {
-                    Some(self.unique_values()[dict_idx.to_usize()].as_str())
+                    Some(self.dictionary.get(dict_idx.to_usize()).expect("code out of bounds").as_str())
                 }
             })
     }
@@ -665,7 +665,7 @@ impl<T: Integer> CategoricalArray<T> {
                 let dict_idx = self.data[i].to_usize();
                 // A code that indexes past the dictionary resolves to the empty
                 // string rather than indexing out of bounds.
-                let s = self.unique_values().get(dict_idx).map(|s| s.as_str()).unwrap_or("");
+                let s = self.dictionary.get(dict_idx).map(|s| s.as_str()).unwrap_or("");
                 data.extend_from_slice(s.as_bytes());
                 offsets.push(T::from(data.len()).unwrap());
             }
@@ -766,7 +766,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         }
 
         let dict_idx = self.data[idx].to_usize();
-        Some(&self.unique_values()[dict_idx])
+        Some(self.dictionary.get(dict_idx).expect("code out of bounds"))
     }
 
     /// Sets the value at `idx`. Marks as valid.
@@ -792,7 +792,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         }
 
         let dict_idx = unsafe { self.data.get_unchecked(idx).to_usize().unwrap() };
-        Some(unsafe { self.unique_values().get_unchecked(dict_idx).as_str() })
+        Some(unsafe { self.dictionary.get(dict_idx).unwrap_unchecked().as_str() })
     }
 
     /// Like `set`, but skips all bounds checks.
@@ -822,7 +822,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
             if self.is_null(idx) {
                 ""
             } else {
-                self.unique_values()[dict_idx.to_usize()].as_str()
+                self.dictionary.get(dict_idx.to_usize()).expect("code out of bounds").as_str()
             }
         })
     }
@@ -836,7 +836,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
             if self.is_null(idx) {
                 None
             } else {
-                Some(self.unique_values()[dict_idx.to_usize()].as_str())
+                Some(self.dictionary.get(dict_idx.to_usize()).expect("code out of bounds").as_str())
             }
         })
     }
@@ -853,7 +853,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
                 if self.is_null(idx) {
                     ""
                 } else {
-                    self.unique_values()[dict_idx.to_usize()].as_str()
+                    self.dictionary.get(dict_idx.to_usize()).expect("code out of bounds").as_str()
                 }
             })
     }
@@ -869,7 +869,7 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
                 if self.is_null(idx) {
                     None
                 } else {
-                    Some(self.unique_values()[dict_idx.to_usize()].as_str())
+                    Some(self.dictionary.get(dict_idx.to_usize()).expect("code out of bounds").as_str())
                 }
             })
     }
@@ -1362,14 +1362,14 @@ impl<T: Integer + Send + Sync> CategoricalArray<T> {
     ) -> impl ParallelIterator<Item = &str> + '_ {
         use rayon::prelude::*;
         let null_mask = self.null_mask.as_ref();
-        let dict = self.unique_values();
+        let dict = &self.dictionary;
         let idx_buf = &self.data;
         debug_assert!(start <= end && end <= idx_buf.len());
         (start..end).into_par_iter().map(move |i| {
             if null_mask.map(|m| !m.get(i)).unwrap_or(false) {
                 ""
             } else {
-                &dict[idx_buf[i].to_usize()]
+                dict.get(idx_buf[i].to_usize()).expect("code out of bounds")
             }
         })
     }
@@ -1383,14 +1383,14 @@ impl<T: Integer + Send + Sync> CategoricalArray<T> {
     ) -> impl ParallelIterator<Item = Option<&str>> + '_ {
         use rayon::prelude::*;
         let null_mask = self.null_mask.as_ref();
-        let dict = self.unique_values();
+        let dict = &self.dictionary;
         let idx_buf = &self.data;
         debug_assert!(start <= end && end <= idx_buf.len());
         (start..end).into_par_iter().map(move |i| {
             if null_mask.map(|m| !m.get(i)).unwrap_or(false) {
                 None
             } else {
-                Some(dict[idx_buf[i].to_usize()].as_str())
+                Some(dict.get(idx_buf[i].to_usize()).expect("code out of bounds").as_str())
             }
         })
     }
@@ -1404,7 +1404,7 @@ impl<T: Integer + Send + Sync> CategoricalArray<T> {
     ) -> impl rayon::prelude::ParallelIterator<Item = &str> + '_ {
         use rayon::prelude::*;
         let null_mask = self.null_mask.as_ref();
-        let dict = self.unique_values();
+        let dict = &self.dictionary;
         let idx_buf = &self.data;
         (start..end).into_par_iter().map(move |i| {
             if let Some(mask) = null_mask {
@@ -1413,7 +1413,7 @@ impl<T: Integer + Send + Sync> CategoricalArray<T> {
                 }
             }
             let idx = unsafe { *idx_buf.get_unchecked(i) }.to_usize();
-            unsafe { dict.get_unchecked(idx).as_str() }
+            unsafe { dict.get(idx).unwrap_unchecked().as_str() }
         })
     }
 
@@ -1426,7 +1426,7 @@ impl<T: Integer + Send + Sync> CategoricalArray<T> {
     ) -> impl rayon::prelude::ParallelIterator<Item = Option<&str>> + '_ {
         use rayon::prelude::*;
         let null_mask = self.null_mask.as_ref();
-        let dict = self.unique_values();
+        let dict = &self.dictionary;
         let idx_buf = &self.data;
         (start..end).into_par_iter().map(move |i| {
             if let Some(mask) = null_mask {
@@ -1435,7 +1435,7 @@ impl<T: Integer + Send + Sync> CategoricalArray<T> {
                 }
             }
             let idx = unsafe { *idx_buf.get_unchecked(i) }.to_usize();
-            Some(unsafe { dict.get_unchecked(idx).as_str() })
+            Some(unsafe { dict.get(idx).unwrap_unchecked().as_str() })
         })
     }
 }
@@ -1701,6 +1701,40 @@ mod tests {
         assert_eq!(arr.get_str(1), Some("b"));
         assert_eq!(arr.get_str(2), None);
         assert_eq!(arr.get_str(3), Some("d"));
+    }
+
+    // Operations return the right strings beyond the default capacity, and for dictionaries
+    // that start almost full.
+    #[test]
+    fn arrays_grow_beyond_the_capacity_of_their_dictionary() {
+        let n = if cfg!(miri) { 20 } else { 10_000 };
+        let values: Vec<String> = (0..n).map(|i| format!("value {i}")).collect();
+        let (first, second) = values.split_at(n / 2);
+        let build = |values: &[String], cap| {
+            let dictionary = Arc::new(Dictionary::with_capacity(cap));
+            let mut array = CategoricalArray::<u32>::new_existing_dict(vec64![], dictionary, None);
+            for value in values {
+                array.push_str(value);
+            }
+            array
+        };
+        let strings = |array: &CategoricalArray<u32>| -> Vec<String> {
+            (0..array.len()).map(|i| array.get_str(i).unwrap().to_string()).collect()
+        };
+        for cap in [1 << 12, n / 2, n - 1, n] {
+            let pushed = build(&values, cap);
+            assert_eq!(strings(&pushed), values);
+            assert_eq!(pushed.unique_values(), &values);
+
+            let joined = build(first, cap).concat(build(second, cap)).unwrap();
+            assert_eq!(strings(&joined), values);
+
+            let mut inserted = build(second, cap);
+            inserted.insert_rows(0, &build(first, cap)).unwrap();
+            assert_eq!(strings(&inserted), values);
+        }
+        let array = CategoricalArray::<u32>::from_values(values.iter().map(String::as_str));
+        assert_eq!(strings(&array), values);
     }
 
     // Detached dictionaries have room for every string of the original, also when it was
