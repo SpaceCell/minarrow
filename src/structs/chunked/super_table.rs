@@ -52,7 +52,7 @@ use std::sync::Arc;
 use ::vec64::CVec;
 use crate::enums::{error::MinarrowError, shape_dim::ShapeDim};
 use crate::structs::chunked::super_array::RechunkStrategy;
-use crate::structs::dictionary::CategoryManagerT;
+use crate::structs::dictionary::{CategoryManagerT, DictionaryError};
 use crate::structs::field::Field;
 use crate::structs::field_array::FieldArray;
 use crate::structs::table::Table;
@@ -165,7 +165,7 @@ impl SuperTable {
         }
 
         st.batches = batches.into();
-        st.merge_dictionaries();
+        st.merge_dictionaries().ok();
         st
     }
 
@@ -192,7 +192,7 @@ impl SuperTable {
 
         let mut batch = batch;
         if let Some(first) = self.batches.first() {
-            Self::add_dict_categories(first, &mut batch);
+            Self::add_dict_categories(first, &mut batch).ok();
         }
 
         self.n_rows += batch.n_rows;
@@ -215,18 +215,33 @@ impl SuperTable {
 
     /// Merge the dictionaries of every batch into those of the first batch, by the
     /// same logic as `push`.
-    fn merge_dictionaries(&mut self) {
+    ///
+    /// # Errors
+    /// Returns `DictionaryError::Overflow` if the values of a column exceed the capacity
+    /// of its dictionary. See `add_dict_categories`.
+    fn merge_dictionaries(&mut self) -> Result<(), DictionaryError> {
+        let mut result = Ok(());
         if let Some((first, rest)) = self.batches.split_first_mut() {
             for batch in rest {
-                Self::add_dict_categories(first, batch);
+                result = result.and(Self::add_dict_categories(first, batch));
             }
         }
+        result
     }
 
     /// Join each categorical column in the incoming batch to the dictionary of
     /// the first batch: merge codes, remap if shifted, and rebind the incoming
     /// dictionary to the shared snapshot.
-    fn add_dict_categories(first: &Table, incoming: &mut Arc<Table>) {
+    ///
+    /// # Errors
+    /// Returns `DictionaryError::Overflow` if the values of a column exceed the capacity
+    /// of its dictionary. That column then keeps its own dictionary, and can still be
+    /// read. The others are joined.
+    fn add_dict_categories(
+        first: &Table,
+        incoming: &mut Arc<Table>,
+    ) -> Result<(), DictionaryError> {
+        let mut result = Ok(());
         for col_idx in 0..incoming.cols.len() {
             let array = &incoming.cols[col_idx].array;
             // Non-categorical columns, and columns already in the first
@@ -238,10 +253,12 @@ impl SuperTable {
             let first = &first.cols[col_idx].array;
             if !CategoryManagerT::ptr_eq(first, array) {
                 if let Some(manager) = CategoryManagerT::install_from(first) {
-                    manager.add_remap_cat(&mut Arc::make_mut(incoming).cols[col_idx].array);
+                    let array = &mut Arc::make_mut(incoming).cols[col_idx].array;
+                    result = result.and(manager.add_remap_cat(array));
                 }
             }
         }
+        result
     }
 
     /// Inserts rows from another SuperTable (or Table) at the specified index.
@@ -342,7 +359,7 @@ impl SuperTable {
             self.batches = other.batches;
             self.schema = other.schema;
             self.n_rows = other.n_rows;
-            self.merge_dictionaries();
+            self.merge_dictionaries().ok();
             return Ok(());
         }
 
@@ -375,7 +392,7 @@ impl SuperTable {
 
         // Move the inserted batches onto the existing dictionaries
         for batch in &mut other.batches {
-            Self::add_dict_categories(&self.batches[0], batch);
+            Self::add_dict_categories(&self.batches[0], batch).ok();
         }
 
         // Handle edge cases: prepend or append to a batch without splitting
@@ -525,7 +542,7 @@ impl SuperTable {
             st.n_rows += table.n_rows;
             st.batches.push(Arc::new(table));
         }
-        st.merge_dictionaries();
+        st.merge_dictionaries().ok();
         st
     }
 
@@ -796,6 +813,9 @@ impl Consolidate for SuperTable {
     /// Without the `arena` feature, falls back to per-column concat.
     ///
     /// # Panics
+    /// Panics if the unique values of a categorical column exceed the number of codes that
+    /// its code type can represent, such as 256 for `u8`.
+    ///
     /// A zero-batch SuperTable consolidates to a zero-row Table carrying
     /// the declared schema; an empty schema yields a column-less Table.
     fn consolidate(mut self) -> Table {
@@ -814,7 +834,22 @@ impl Consolidate for SuperTable {
         }
         // Merge the dictionaries first, as batches that were added through the `batches`
         // field can have different ones.
-        self.merge_dictionaries();
+        if self.merge_dictionaries().is_err() {
+            // The dictionary of at least one column is full.
+            for col_idx in 0..self.schema.len() {
+                let first = &self.batches[0].cols[col_idx].array;
+                let merged = self.batches.iter().all(|batch| {
+                    let array = &batch.cols[col_idx].array;
+                    !array.is_categorical_array() || CategoryManagerT::ptr_eq(first, array)
+                });
+                if !merged {
+                    let batches = self.batches.iter_mut();
+                    CategoryManagerT::merge_new(
+                        batches.map(|batch| &mut Arc::make_mut(batch).cols[col_idx].array).collect(),
+                    );
+                }
+            }
+        }
         #[cfg(feature = "arena")]
         {
             self.consolidate_arena()
@@ -970,7 +1005,7 @@ impl Concatenate for SuperTable {
             name: Default::default(),
         };
         st.set_name(format!("{}+{}", self.name, other.name));
-        st.merge_dictionaries();
+        st.merge_dictionaries().ok();
         Ok(st)
     }
 }
@@ -2270,6 +2305,104 @@ mod tests {
         st.push(batch);
         assert!(Arc::ptr_eq(&sent, &st.batches()[1]));
         assert_eq!(dictionary.len(), 2);
+    }
+
+    /// Returns a batch with these cities, and a dictionary without room for more.
+    fn full_batch(cities: &[&str]) -> Arc<Table> {
+        use crate::{CategoricalArray, Dictionary, Vec64};
+
+        let dictionary = Arc::new(Dictionary::<u32>::with_capacity(cities.len()));
+        let codes: Vec64<u32> = cities.iter().map(|s| dictionary.add_cat(s).unwrap()).collect();
+        let array = CategoricalArray::new_existing_dict(codes, dictionary, None);
+        let column = FieldArray::from_arr("city", Array::from_categorical32(array));
+        Arc::new(Table::new("t", Some(vec![column])))
+    }
+
+    fn cities(table: &Table) -> Vec<String> {
+        table.cols[0].array.clone().str().cat32().iter_str().map(String::from).collect()
+    }
+
+    // Each batch has a dictionary with capacity for two values.
+    #[test]
+    fn full_dictionaries_consolidate_into_a_new_one() {
+        let all = ["Perth", "Sydney", "Hobart", "Darwin", "Cairns", "Perth"];
+        let build = || {
+            let mut st = SuperTable::new("t");
+            for pair in all.chunks(2) {
+                st.push(full_batch(pair));
+            }
+            st
+        };
+        let st = build();
+        for (batch, pair) in st.batches.iter().zip(all.chunks(2)) {
+            assert_eq!(cities(batch), pair);
+        }
+        // The batches are not affected by consolidating a copy of them.
+        let table = st.clone().consolidate();
+        assert_eq!(cities(&table), all);
+        assert_eq!(table.cols[0].array.clone().str().cat32().unique_values().len(), 5);
+        let manager = st.category_manager(0).unwrap();
+        assert_eq!(manager.len(), 2);
+        assert!(!manager.shares_with(&table.cols[0].array));
+        for (batch, pair) in st.batches.iter().zip(all.chunks(2)) {
+            assert_eq!(cities(batch), pair);
+        }
+
+        let mut st = build();
+        st.insert_rows(1, Table::clone(&full_batch(&["Broome", "Albany"]))).unwrap();
+        let expected = ["Perth", "Broome", "Albany", "Sydney", "Hobart", "Darwin", "Cairns", "Perth"];
+        assert_eq!(cities(&st.consolidate()), expected);
+
+        let joined = build().concat(build()).unwrap();
+        assert_eq!(cities(&joined.consolidate()), [all, all].concat());
+
+        #[cfg(feature = "views")]
+        assert_eq!(cities(&build().view(1, 4).consolidate()), &all[1..5]);
+    }
+
+    /// Two batches with more distinct values than there are `u8` codes.
+    #[cfg(feature = "default_categorical_8")]
+    fn batches_beyond_the_code_width() -> SuperTable {
+        use crate::CategoricalArray;
+
+        let mut st = SuperTable::new("t");
+        for range in [0..200, 200..400] {
+            let values: Vec<String> = range.map(|i| i.to_string()).collect();
+            let array = CategoricalArray::<u8>::from_values(values.iter().map(String::as_str));
+            let column = FieldArray::from_arr("id", Array::from_categorical8(array));
+            st.push(Arc::new(Table::new("t", Some(vec![column]))));
+        }
+        st
+    }
+
+    // Batches keep their own dictionary if the values do not fit into one.
+    #[cfg(feature = "default_categorical_8")]
+    #[test]
+    fn batches_beyond_the_code_width_stay_readable() {
+        let mut st = batches_beyond_the_code_width();
+        st.insert_rows(200, batches_beyond_the_code_width()).unwrap();
+        let strings: Vec<String> = st
+            .batches
+            .iter()
+            .map(|batch| batch.cols[0].array.clone().str().cat8())
+            .flat_map(|array| array.iter_str().map(String::from).collect::<Vec<_>>())
+            .collect();
+        let expected = (0..200).chain(0..400).chain(200..400).map(|i| i.to_string());
+        assert!(strings.into_iter().eq(expected));
+    }
+
+    #[cfg(feature = "default_categorical_8")]
+    #[test]
+    #[should_panic(expected = "The categorical values exceed the 256 codes of u8")]
+    fn consolidate_panics_beyond_the_code_width() {
+        batches_beyond_the_code_width().consolidate();
+    }
+
+    #[cfg(all(feature = "default_categorical_8", feature = "views"))]
+    #[test]
+    #[should_panic(expected = "The categorical values exceed the 256 codes of u8")]
+    fn views_panic_beyond_the_code_width() {
+        batches_beyond_the_code_width().view(0, 400).consolidate();
     }
 
     // Consolidating merges the dictionaries of batches that were added by hand.

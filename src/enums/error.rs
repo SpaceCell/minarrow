@@ -166,7 +166,7 @@ impl fmt::Display for MinarrowError {
             MinarrowError::DictionaryOverflow => {
                 write!(
                     f,
-                    "Categorical dictionary overflow: new value would exceed the index type's cardinality"
+                    "Categorical dictionary overflow: new value would exceed the capacity of the dictionary"
                 )
             }
         }

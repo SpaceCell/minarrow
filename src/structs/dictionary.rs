@@ -84,19 +84,14 @@ use crate::traits::type_unions::Integer;
 /// Errors arising from mutating a `Dictionary<T>`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DictionaryError {
-    /// The new cardinality would exceed the capacity of the index type `T`
-    /// (e.g. 256 entries for `u8`). The dictionary is left unchanged and
-    /// no slot is reserved.
+    /// The dictionary is full. It is left unchanged and no slot is reserved.
     Overflow,
 }
 
 impl fmt::Display for DictionaryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Overflow => write!(
-                f,
-                "dictionary cardinality would exceed the capacity of the index type"
-            ),
+            Self::Overflow => write!(f, "the dictionary is full"),
         }
     }
 }
@@ -211,9 +206,9 @@ impl<T: Integer> Dictionary<T> {
     /// Creates an empty dictionary in a new sharing group with a fixed capacity
     /// of `cap` values.
     ///
-    /// Use this when the dictionary may exceed the default capacity of
-    /// 1 048 576 values for `u32` and `u64` codes, such as a dictionary shared
-    /// across batches containing millions of distinct values.
+    /// Consider this when the dictionary may exceed the default capacity of
+    /// 65,536 values, such as a dictionary shared across batches containing
+    /// millions of distinct values.
     ///
     /// Unlike `Vec::with_capacity`, the capacity cannot grow. `add_cat` returns
     /// `DictionaryError::Overflow` when the dictionary is full.
@@ -223,7 +218,7 @@ impl<T: Integer> Dictionary<T> {
     /// # Panics
     /// Panics if `cap` exceeds the number of codes `T` can represent.
     pub fn with_capacity(cap: usize) -> Self {
-        let codes = T::max_value().to_usize().saturating_add(1);
+        let codes = max_codes::<T>();
         assert!(
             cap <= codes,
             "Dictionary capacity {cap} exceeds the {codes} codes of {}",
@@ -246,8 +241,8 @@ impl<T: Integer> Dictionary<T> {
     /// than the capacity of `T`.
     pub fn from_values(values: impl Into<Vec64<String>>) -> Self {
         let values: Vec64<String> = values.into();
-        let d = Self::default();
-        let cap = d.values.capacity();
+        let cap = values.len().clamp(max_cap::<T>(), max_codes::<T>());
+        let d = Self::with_capacity(cap);
         for s in values {
             let index = &d.index;
             let hash = index.hash_one(&s);
@@ -346,11 +341,16 @@ impl<T: Integer> Dictionary<T> {
     ///   which keeps the cost proportional to the chunk rather than to the
     ///   size of its dictionary.
     /// - Codes under null positions are left as they are.
-    /// - When interning overflows the code width, the chunk keeps its own
-    ///   dictionary.
-    pub fn add_remap_cat(self: &Arc<Self>, cat: &mut crate::CategoricalArray<T>) {
+    /// - When this dictionary is full, the chunk keeps its own dictionary and codes.
+    ///
+    /// # Errors
+    /// Returns `DictionaryError::Overflow` if this dictionary is full.
+    pub fn add_remap_cat(
+        self: &Arc<Self>,
+        cat: &mut crate::CategoricalArray<T>,
+    ) -> Result<(), DictionaryError> {
         if cat.dictionary.shares_with(self) {
-            return;
+            return Ok(());
         }
         let incoming = cat.dictionary.values();
         let null_mask = cat.null_mask.as_ref();
@@ -364,9 +364,7 @@ impl<T: Integer> Dictionary<T> {
             if remap.contains_key(&code) {
                 continue;
             }
-            let Ok(new_code) = self.add_cat(&incoming[code]) else {
-                return;
-            };
+            let new_code = self.add_cat(&incoming[code])?;
             shifted |= new_code.to_usize() != code;
             remap.insert(code, new_code);
         }
@@ -378,6 +376,7 @@ impl<T: Integer> Dictionary<T> {
             }
         }
         cat.dictionary = self.clone();
+        Ok(())
     }
 
     /// True if `self`'s values at the moment of the call are a prefix of
@@ -500,24 +499,22 @@ impl<T: Integer, S: Into<String>> FromIterator<S> for Dictionary<T> {
     }
 }
 
-/// Practical entry cap used by `Dictionary::default()`. Narrow widths
-/// receive their natural cap; `u32`/`u64` receive a soft cap of
-/// `1 << 20` (1 048 576) entries because preallocating their natural
-/// cap would reserve ~100 GB+ of virtual address space per dictionary
-/// (allocators reject the request even with overcommit). Dictionaries
-/// that need a larger cap must be created with `Dictionary::with_capacity`.
+/// Default capacity for codes wider than `u8`, used by `Dictionary::default()`.
 ///
-/// `u8 -> 256`, `u16 -> 65 536`, `u32/u64 -> 1 048 576`.
-const DEFAULT_WIDE_CAP: usize = 1 << 20;
+/// It reserves about 1.6 MB of virtual address space in advance. Dictionaries that require
+/// a larger capacity are created with `Dictionary::with_capacity`.
+const DEFAULT_WIDE_CAP: usize = 1 << 16;
 
+/// Number of codes that `T` can represent.
 #[inline]
-fn max_cap<T: Integer>() -> usize {
-    let type_max = T::max_value().to_usize().saturating_add(1);
-    if type_max > DEFAULT_WIDE_CAP {
-        DEFAULT_WIDE_CAP
-    } else {
-        type_max
-    }
+pub(crate) fn max_codes<T: Integer>() -> usize {
+    T::max_value().to_usize().saturating_add(1)
+}
+
+/// Default capacity for codes of type `T`: 256 for `u8`, and 65,536 for wider types.
+#[inline]
+pub(crate) fn max_cap<T: Integer>() -> usize {
+    max_codes::<T>().min(DEFAULT_WIDE_CAP)
 }
 
 // =============================================================================
@@ -625,34 +622,39 @@ impl CategoryManagerT {
     /// Width mismatch is a schema error upstream and is treated as a
     /// no-op here. Arrays that already share the dictionary are not
     /// copied.
-    pub fn add_remap_cat(&self, array: &mut crate::Array) {
+    ///
+    /// # Errors
+    /// Returns `DictionaryError::Overflow` if this dictionary is full. The array then
+    /// keeps its own dictionary and codes.
+    pub fn add_remap_cat(&self, array: &mut crate::Array) -> Result<(), DictionaryError> {
         use crate::{Array, TextArray};
         match (self, array) {
             (CategoryManagerT::U32(d), Array::TextArray(TextArray::Categorical32(arc))) => {
                 if !arc.dictionary.shares_with(d) {
-                    d.add_remap_cat(Arc::make_mut(arc));
+                    d.add_remap_cat(Arc::make_mut(arc))?;
                 }
             }
             #[cfg(feature = "default_categorical_8")]
             (CategoryManagerT::U8(d), Array::TextArray(TextArray::Categorical8(arc))) => {
                 if !arc.dictionary.shares_with(d) {
-                    d.add_remap_cat(Arc::make_mut(arc));
+                    d.add_remap_cat(Arc::make_mut(arc))?;
                 }
             }
             #[cfg(feature = "extended_categorical")]
             (CategoryManagerT::U16(d), Array::TextArray(TextArray::Categorical16(arc))) => {
                 if !arc.dictionary.shares_with(d) {
-                    d.add_remap_cat(Arc::make_mut(arc));
+                    d.add_remap_cat(Arc::make_mut(arc))?;
                 }
             }
             #[cfg(feature = "extended_categorical")]
             (CategoryManagerT::U64(d), Array::TextArray(TextArray::Categorical64(arc))) => {
                 if !arc.dictionary.shares_with(d) {
-                    d.add_remap_cat(Arc::make_mut(arc));
+                    d.add_remap_cat(Arc::make_mut(arc))?;
                 }
             }
             _ => {}
         }
+        Ok(())
     }
 
     /// Merges the dictionary of `incoming` into that of the first categorical array in
@@ -660,27 +662,99 @@ impl CategoryManagerT {
     ///
     /// No changes are made if both arrays already share a dictionary, or if `arrays` does
     /// not contain a categorical array.
-    pub(crate) fn merge_into(arrays: &[crate::Array], incoming: &mut crate::Array) {
+    ///
+    /// # Errors
+    /// Returns `DictionaryError::Overflow` if the dictionary in `arrays` is full.
+    /// `incoming` then keeps its own dictionary and codes, and can still be read.
+    pub(crate) fn merge_into(
+        arrays: &[crate::Array],
+        incoming: &mut crate::Array,
+    ) -> Result<(), DictionaryError> {
         if !incoming.is_categorical_array() {
-            return;
+            return Ok(());
         }
         let Some(first) = arrays.iter().find(|array| array.is_categorical_array()) else {
-            return;
+            return Ok(());
         };
         if !Self::ptr_eq(first, incoming) {
             if let Some(manager) = Self::install_from(first) {
-                manager.add_remap_cat(incoming);
+                manager.add_remap_cat(incoming)?;
             }
         }
+        Ok(())
     }
 
     /// Merges the dictionaries of `arrays` into that of the first categorical array.
-    pub(crate) fn merge_all(arrays: &mut [crate::Array]) {
+    ///
+    /// # Errors
+    /// Returns `DictionaryError::Overflow` if that dictionary is full. Arrays that do not
+    /// fit keep their own dictionary and codes, and can still be read. The others are
+    /// merged.
+    pub(crate) fn merge_all(arrays: &mut [crate::Array]) -> Result<(), DictionaryError> {
         let Some(manager) = arrays.iter().find_map(Self::install_from) else {
-            return;
+            return Ok(());
+        };
+        let mut result = Ok(());
+        for array in arrays {
+            result = result.and(manager.add_remap_cat(array));
+        }
+        result
+    }
+
+    /// Moves `arrays` to a new dictionary with capacity for all of their values.
+    ///
+    /// Consolidation uses this when the arrays do not fit into the dictionary of the first
+    /// one. Other arrays that share the previous dictionaries are not affected.
+    ///
+    /// # Panics
+    /// Panics if the values exceed the number of codes that the code type can represent,
+    /// such as 256 for `u8`.
+    pub(crate) fn merge_new(arrays: Vec<&mut crate::Array>) {
+        let mut managers: Vec<Self> = Vec::new();
+        for array in &arrays {
+            if !managers.iter().any(|manager| manager.shares_with(array)) {
+                managers.extend(Self::install_from(array));
+            }
+        }
+        // Only values that a row refers to are added.
+        let rows = arrays.iter().map(|array| array.len()).sum();
+        let cap = managers.iter().map(Self::len).sum::<usize>().min(rows);
+        let (manager, codes, code_type) = match managers.first() {
+            #[cfg(feature = "default_categorical_8")]
+            Some(Self::U8(_)) => {
+                let codes = max_codes::<u8>();
+                let dictionary = Arc::new(Dictionary::with_capacity(cap.min(codes)));
+                (Self::U8(dictionary), codes, "u8")
+            }
+            #[cfg(feature = "extended_categorical")]
+            Some(Self::U16(_)) => {
+                let codes = max_codes::<u16>();
+                let dictionary = Arc::new(Dictionary::with_capacity(cap.min(codes)));
+                (Self::U16(dictionary), codes, "u16")
+            }
+            Some(Self::U32(_)) => {
+                let codes = max_codes::<u32>();
+                let dictionary = Arc::new(Dictionary::with_capacity(cap.min(codes)));
+                (Self::U32(dictionary), codes, "u32")
+            }
+            #[cfg(feature = "extended_categorical")]
+            Some(Self::U64(_)) => {
+                let codes = max_codes::<u64>();
+                let dictionary = Arc::new(Dictionary::with_capacity(cap.min(codes)));
+                (Self::U64(dictionary), codes, "u64")
+            }
+            None => return,
         };
         for array in arrays {
-            manager.add_remap_cat(array);
+            // SAFETY: the new dictionary has capacity for every value, unless the code type
+            // cannot represent that many. No result of this type is valid in that case, and
+            // continuing would return incorrect strings. This therefore panics.
+            if manager.add_remap_cat(array).is_err() {
+                panic!(
+                    "The categorical values exceed the {codes} codes of {code_type}. \
+                     Consider a larger code type."
+                );
+            }
         }
     }
 
@@ -701,7 +775,7 @@ impl CategoryManagerT {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Array, TextArray};
+    use crate::{Array, CategoricalArray, TextArray, vec64};
 
     #[test]
     fn empty_dictionary_starts_empty() {
@@ -888,7 +962,7 @@ mod tests {
             d.add_cat(s).unwrap();
         }
         let mut cat = categorical(&[2, 0, 1], &d);
-        d.add_remap_cat(&mut cat);
+        d.add_remap_cat(&mut cat).unwrap();
         assert_eq!(d.len(), 3);
         assert_eq!(cat.indices(), &[2, 0, 1]);
         assert!(cat.dictionary.shares_with(&d));
@@ -905,7 +979,7 @@ mod tests {
             own.add_cat(&format!("v{i}")).unwrap();
         }
         let mut cat = categorical(&[9_999, 5, 9_999], &own);
-        shared.add_remap_cat(&mut cat);
+        shared.add_remap_cat(&mut cat).unwrap();
         assert_eq!(shared.len(), 3);
         assert_eq!(cat.indices(), &[1, 2, 1]);
         assert_eq!(cat.get_str(0), Some("v9999"));
@@ -928,7 +1002,7 @@ mod tests {
         };
         let mut cat = Arc::try_unwrap(arc).expect("one reference");
         assert!(cat.data.is_shared());
-        shared.add_remap_cat(&mut cat);
+        shared.add_remap_cat(&mut cat).unwrap();
         assert_eq!(cat.indices(), &[1, 2, 1]);
         assert_eq!(cat.get_str(0), Some("z"));
         assert_eq!(cat.get_str(1), Some("y"));
@@ -947,10 +1021,43 @@ mod tests {
         let mut mask = crate::Bitmask::new_set_all(2, true);
         mask.set(1, false);
         cat.null_mask = Some(mask);
-        shared.add_remap_cat(&mut cat);
+        shared.add_remap_cat(&mut cat).unwrap();
         assert_eq!(shared.len(), 2);
         assert_eq!(cat.get_str(0), Some("y"));
         assert_eq!(cat.get_str(1), None);
+    }
+
+    // Dictionaries built from a longer list have capacity for all of it, and others have the
+    // default capacity.
+    #[test]
+    fn dictionaries_have_the_default_capacity_or_that_of_their_values() {
+        assert_eq!(Dictionary::<u8>::new().values.capacity(), 256);
+        assert_eq!(Dictionary::<u32>::new().values.capacity(), 65_536);
+        let small: Dictionary<u32> = ["Perth", "Sydney"].into_iter().collect();
+        assert_eq!(small.values.capacity(), 65_536);
+
+        let n = 65_537;
+        let values: Vec64<String> = (0..n).map(|i| i.to_string()).collect();
+        let d: Dictionary<u32> = Dictionary::from_values(values.clone());
+        assert_eq!((d.len(), d.values.capacity()), (n, n));
+        let array = CategoricalArray::<u32>::new(vec64![65_536, 0], values, None);
+        assert_eq!((array.get_str(0), array.get_str(1)), (Some("65536"), Some("0")));
+    }
+
+    #[test]
+    fn add_remap_cat_returns_an_error_when_the_dictionary_is_full() {
+        let full: Arc<Dictionary<u32>> = Arc::new(Dictionary::with_capacity(1));
+        full.add_cat("Perth").unwrap();
+        let own = Arc::new(Dictionary::from_iter(["Sydney", "Perth"]));
+        let mut cat = categorical(&[0, 1], &own);
+        assert_eq!(full.add_remap_cat(&mut cat), Err(DictionaryError::Overflow));
+        assert!(cat.dictionary.shares_with(&own));
+        assert_eq!(cat.iter_str().collect::<Vec<_>>(), ["Sydney", "Perth"]);
+
+        let mut cat = categorical(&[1, 1], &own);
+        assert_eq!(full.add_remap_cat(&mut cat), Ok(()));
+        assert!(cat.dictionary.shares_with(&full));
+        assert_eq!(cat.indices(), &[0, 0]);
     }
 
     // Dictionaries sized past the default cap holds every value, keep each
@@ -1105,7 +1212,7 @@ mod tests {
 
         // Joining an edited dictionary, before anything else searches it.
         let mut cat = categorical(&[1, 0], &Arc::new(Dictionary::from_iter(["b", "x"])));
-        d.add_remap_cat(&mut cat);
+        d.add_remap_cat(&mut cat).unwrap();
         assert_eq!(cat.indices(), &[0, 1]);
         assert_eq!(d.len(), 2);
 
@@ -1113,7 +1220,7 @@ mod tests {
         let mut own: Arc<Dictionary<u32>> = Arc::new(Dictionary::from_iter(["p", "q", "b"]));
         edit(&mut own, 1, "p");
         let mut cat = categorical(&[1, 0, 2], &own);
-        d.add_remap_cat(&mut cat);
+        d.add_remap_cat(&mut cat).unwrap();
         assert_eq!(cat.indices(), &[2, 2, 1]);
         assert_eq!(d.values(), &["x", "b", "p"]);
     }

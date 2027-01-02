@@ -186,7 +186,7 @@ impl SuperArrayV {
             use crate::ffi::arrow_dtype::ArrowType;
             use crate::structs::dictionary::CategoryManagerT;
             if matches!(dtype, ArrowType::Dictionary(_)) {
-                CategoryManagerT::merge_all(&mut arrays);
+                CategoryManagerT::merge_all(&mut arrays).ok();
             }
         }
 

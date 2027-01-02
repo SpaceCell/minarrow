@@ -245,7 +245,9 @@ impl Consolidate for SuperTableV {
     /// The result table is named "part" to indicate it's a partial/consolidated view.
     ///
     /// # Panics
-    /// Panics if the slices differ in their number of columns or column types.
+    /// Panics if the slices differ in their number of columns or column types, or if the
+    /// unique values of a categorical column exceed the number of codes that its code type
+    /// can represent, such as 256 for `u8`.
     fn consolidate(self) -> Table {
         if self.slices.is_empty() {
             return Table::default();
@@ -267,6 +269,7 @@ impl Consolidate for SuperTableV {
         // merge each differing dictionary into that of the first slice.
         {
             let mut managers: Vec<Option<CategoryManagerT>> = vec![None; n_cols];
+            let mut full = vec![false; n_cols];
             for slice in &mut slices {
                 for (i, manager) in managers.iter_mut().enumerate() {
                     let col = slice.resolve_col_index(i).unwrap();
@@ -278,11 +281,24 @@ impl Consolidate for SuperTableV {
                         Some(manager) if manager.shares_with(&window.array) => {}
                         Some(manager) => {
                             let mut array = window.to_array();
-                            manager.add_remap_cat(&mut array);
+                            full[i] |= manager.add_remap_cat(&mut array).is_err();
                             *window = ArrayV::new(array, 0, window.len());
                         }
                         None => *manager = CategoryManagerT::install_from(&window.array),
                     }
+                }
+            }
+            // Use a new dictionary for columns that do not fit into that of the first slice.
+            for i in (0..n_cols).filter(|&i| full[i]) {
+                let mut arrays: Vec<_> = slices
+                    .iter()
+                    .map(|slice| slice.cols[slice.resolve_col_index(i).unwrap()].to_array())
+                    .collect();
+                CategoryManagerT::merge_new(arrays.iter_mut().collect());
+                for (slice, array) in slices.iter_mut().zip(arrays) {
+                    let col = slice.resolve_col_index(i).unwrap();
+                    let len = array.len();
+                    slice.cols[col] = ArrayV::new(array, 0, len);
                 }
             }
         }

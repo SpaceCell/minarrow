@@ -195,7 +195,7 @@ impl SuperArray {
             field: None,
             null_counts: None,
         };
-        CategoryManagerT::merge_all(&mut sa.chunks);
+        CategoryManagerT::merge_all(&mut sa.chunks).ok();
         sa
     }
 
@@ -246,7 +246,7 @@ impl SuperArray {
             field: Some(field),
             null_counts: None,
         };
-        CategoryManagerT::merge_all(&mut sa.chunks);
+        CategoryManagerT::merge_all(&mut sa.chunks).ok();
         Ok(sa)
     }
 
@@ -283,7 +283,7 @@ impl SuperArray {
             field: None,
             null_counts: Some(null_counts.into()),
         };
-        CategoryManagerT::merge_all(&mut sa.chunks);
+        CategoryManagerT::merge_all(&mut sa.chunks).ok();
         sa
     }
 
@@ -357,7 +357,7 @@ impl SuperArray {
             field: Some(field),
             null_counts: Some(null_counts),
         };
-        CategoryManagerT::merge_all(&mut sa.chunks);
+        CategoryManagerT::merge_all(&mut sa.chunks).ok();
         Ok(sa)
     }
 
@@ -424,7 +424,7 @@ impl SuperArray {
             field: Some(field),
             null_counts: Some(null_counts),
         };
-        CategoryManagerT::merge_all(&mut sa.chunks);
+        CategoryManagerT::merge_all(&mut sa.chunks).ok();
         Ok(sa)
     }
 
@@ -588,7 +588,7 @@ impl SuperArray {
             nc.push(chunk.null_count());
         }
         let mut chunk = chunk;
-        CategoryManagerT::merge_into(&self.chunks, &mut chunk);
+        CategoryManagerT::merge_into(&self.chunks, &mut chunk).ok();
         self.chunks.push(chunk);
     }
 
@@ -619,7 +619,7 @@ impl SuperArray {
             }
         }
         let mut chunk = chunk;
-        CategoryManagerT::merge_into(&self.chunks, &mut chunk);
+        CategoryManagerT::merge_into(&self.chunks, &mut chunk).ok();
         self.chunks.push(chunk);
         self.null_counts.get_or_insert_default().push(null_count);
     }
@@ -694,7 +694,7 @@ impl SuperArray {
         }
 
         let mut array = chunk.array;
-        CategoryManagerT::merge_into(&self.chunks, &mut array);
+        CategoryManagerT::merge_into(&self.chunks, &mut array).ok();
         self.chunks.push(array);
         self.null_counts.get_or_insert_default().push(chunk.null_count);
         Ok(())
@@ -763,7 +763,7 @@ impl SuperArray {
             self.chunks = other.chunks;
             self.field = other.field;
             self.null_counts = other.null_counts;
-            CategoryManagerT::merge_all(&mut self.chunks);
+            CategoryManagerT::merge_all(&mut self.chunks).ok();
             return Ok(());
         }
 
@@ -800,7 +800,7 @@ impl SuperArray {
 
         // Move the inserted chunks onto the existing dictionary
         for chunk in other.chunks.iter_mut() {
-            CategoryManagerT::merge_into(&self.chunks, chunk);
+            CategoryManagerT::merge_into(&self.chunks, chunk).ok();
         }
 
         // Handle edge cases: prepend or append to a chunk without splitting
@@ -1164,7 +1164,7 @@ impl SuperArray {
             field,
             null_counts: None,
         };
-        CategoryManagerT::merge_all(&mut sa.chunks);
+        CategoryManagerT::merge_all(&mut sa.chunks).ok();
         sa
     }
 
@@ -1284,6 +1284,10 @@ impl Consolidate for SuperArray {
     ///
     /// A zero-chunk SuperArray consolidates to a zero-row Array of the
     /// declared field's dtype, or `Array::Null` when no field is set.
+    ///
+    /// # Panics
+    /// Panics if the unique values of a categorical array exceed the number of codes that
+    /// its code type can represent, such as 256 for `u8`.
     fn consolidate(mut self) -> Array {
         if self.chunks.is_empty() {
             return match self.field.as_ref() {
@@ -1293,7 +1297,10 @@ impl Consolidate for SuperArray {
         }
         // Merge the dictionaries first, as chunks that were added through the `chunks`
         // field can have different ones.
-        CategoryManagerT::merge_all(&mut self.chunks);
+        if CategoryManagerT::merge_all(&mut self.chunks).is_err() {
+            // The dictionary of the first chunk is full.
+            CategoryManagerT::merge_new(self.chunks.iter_mut().collect());
+        }
         #[cfg(feature = "arena")]
         {
             self.consolidate_arena()
@@ -1402,7 +1409,7 @@ impl Concatenate for SuperArray {
             },
             null_counts,
         };
-        CategoryManagerT::merge_all(&mut sa.chunks);
+        CategoryManagerT::merge_all(&mut sa.chunks).ok();
         Ok(sa)
     }
 }
@@ -2339,6 +2346,75 @@ mod tests {
             }
             _ => panic!("expected U32 dispatch"),
         }
+    }
+
+    // Each chunk has a dictionary with capacity for two values.
+    #[test]
+    fn full_dictionaries_consolidate_into_a_new_one() {
+        use crate::{CategoricalArray, Dictionary};
+
+        let all = ["Perth", "Sydney", "Hobart", "Darwin", "Cairns", "Perth"];
+        let chunk = |pair: &[&str]| {
+            let dictionary = Arc::new(Dictionary::<u32>::with_capacity(2));
+            let codes: Vec64<u32> = pair.iter().map(|s| dictionary.add_cat(s).unwrap()).collect();
+            Array::from_categorical32(CategoricalArray::new_existing_dict(codes, dictionary, None))
+        };
+        let strings = |array: Array| -> Vec<String> {
+            array.str().cat32().iter_str().map(String::from).collect()
+        };
+        let mut pushed = SuperArray::new();
+        for pair in all.chunks(2) {
+            pushed.push(chunk(pair));
+        }
+        let built = SuperArray::from_arrays(all.chunks(2).map(chunk).collect());
+        for sa in [&pushed, &built] {
+            for (array, pair) in sa.chunks.iter().zip(all.chunks(2)) {
+                assert_eq!(strings(array.clone()), pair);
+            }
+            assert_eq!(strings(sa.clone().consolidate()), all);
+        }
+        pushed.insert_rows(1, SuperArray::from_arrays(vec![chunk(&["Broome", "Albany"])])).unwrap();
+        let expected = ["Perth", "Broome", "Albany", "Sydney", "Hobart", "Darwin", "Cairns", "Perth"];
+        assert_eq!(strings(pushed.consolidate()), expected);
+        assert_eq!(strings(built.clone().concat(built).unwrap().consolidate()), [all, all].concat());
+    }
+
+    /// Two chunks with more distinct values than there are `u8` codes.
+    #[cfg(feature = "default_categorical_8")]
+    fn chunks_beyond_the_code_width() -> SuperArray {
+        use crate::CategoricalArray;
+        use std::ops::Range;
+
+        let chunk = |range: Range<usize>| {
+            let values: Vec<String> = range.map(|i| i.to_string()).collect();
+            Array::from_categorical8(CategoricalArray::from_values(values.iter().map(String::as_str)))
+        };
+        let mut sa = SuperArray::new();
+        sa.push(chunk(0..200));
+        sa.push(chunk(200..400));
+        sa
+    }
+
+    // Chunks keep their own dictionary if the values do not fit into one.
+    #[cfg(feature = "default_categorical_8")]
+    #[test]
+    fn chunks_beyond_the_code_width_stay_readable() {
+        let mut sa = chunks_beyond_the_code_width();
+        sa.insert_rows(200, chunks_beyond_the_code_width()).unwrap();
+        let strings: Vec<String> = sa
+            .chunks
+            .iter()
+            .flat_map(|chunk| chunk.clone().str().cat8().iter_str().map(String::from).collect::<Vec<_>>())
+            .collect();
+        let expected = (0..200).chain(0..400).chain(200..400).map(|i| i.to_string());
+        assert!(strings.into_iter().eq(expected));
+    }
+
+    #[cfg(feature = "default_categorical_8")]
+    #[test]
+    #[should_panic(expected = "The categorical values exceed the 256 codes of u8")]
+    fn consolidate_panics_beyond_the_code_width() {
+        chunks_beyond_the_code_width().consolidate();
     }
 
     // Consolidating merges the dictionaries of chunks that were added by hand.

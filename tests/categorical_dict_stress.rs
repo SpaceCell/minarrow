@@ -119,7 +119,9 @@ fn run_stress(threads: usize, iters: usize) {
 
     let shared_counter: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
 
-    let shared_dict: Arc<Dictionary<u32>> = Arc::new(Dictionary::new());
+    // Each iteration adds at most one string to those of the seed pool.
+    let capacity = seed_pool_size as usize + threads * iters;
+    let shared_dict: Arc<Dictionary<u32>> = Arc::new(Dictionary::with_capacity(capacity));
 
     let start = Instant::now();
     let handles: Vec<_> = (0..threads)
