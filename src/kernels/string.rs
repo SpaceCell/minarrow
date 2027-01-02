@@ -167,8 +167,8 @@ pub fn concat_dict_dict<T: Integer>(
     let (rarr, roff, rlen) = rhs;
     let len = llen.min(rlen);
 
-    let lmask = larr.null_mask.as_ref();
-    let rmask = rarr.null_mask.as_ref();
+    let lmask = larr.null_mask();
+    let rmask = rarr.null_mask();
     let mut out_mask = Bitmask::new_set_all(len, false);
     let _ = confirm_mask_capacity(larr.data.len(), lmask)?;
     let _ = confirm_mask_capacity(rarr.data.len(), rmask)?;
@@ -252,7 +252,7 @@ pub fn concat_str_dict<T: Integer, U: Integer>(
     let len = llen.min(rlen);
 
     let lmask = larr.null_mask();
-    let rmask = rarr.null_mask.as_ref();
+    let rmask = rarr.null_mask();
     let mut out_mask = Bitmask::new_set_all(len, false);
     let _ = confirm_mask_capacity(larr.len(), lmask)?;
     let _ = confirm_mask_capacity(rarr.data.len(), rmask)?;
@@ -457,7 +457,7 @@ macro_rules! str_cat_predicate {
             let len = llen.min(rlen);
 
             let lmask = larr.null_mask();
-            let rmask = rarr.null_mask.as_ref();
+            let rmask = rarr.null_mask();
             let mut out_mask = Bitmask::new_set_all(len, false);
 
             let data = binary_str_pred_loop!(
@@ -503,8 +503,8 @@ macro_rules! cat_cat_predicate {
             let (rarr, roff, rlen) = rhs;
             let len = llen.min(rlen);
 
-            let lmask = larr.null_mask.as_ref();
-            let rmask = rarr.null_mask.as_ref();
+            let lmask = larr.null_mask();
+            let rmask = rarr.null_mask();
             let mut out_mask = Bitmask::new_set_all(len, false);
 
             let data = binary_str_pred_loop!(
@@ -551,7 +551,7 @@ macro_rules! dict_str_predicate {
             let (rarr, roff, rlen) = rhs;
             let len = llen.min(rlen);
 
-            let lmask = larr.null_mask.as_ref();
+            let lmask = larr.null_mask();
             let rmask = rarr.null_mask();
             let mut out_mask = Bitmask::new_set_all(len, false);
             let _ = confirm_mask_capacity(larr.data.len(), lmask)?;
@@ -817,7 +817,7 @@ pub fn contains_dict<T: Integer>(
             arr.data.len()
         )));
     }
-    let mask = arr.null_mask.as_ref();
+    let mask = arr.null_mask();
     confirm_mask_capacity(arr.data.len(), mask)?;
 
     if pattern.is_empty() {
@@ -987,7 +987,7 @@ pub fn regex_dict_str<'a, U: Integer, T: Integer>(
     let (larr, loff, llen) = lhs;
     let (rarr, roff, rlen) = rhs;
     let len = llen.min(rlen);
-    let lmask = larr.null_mask.as_ref();
+    let lmask = larr.null_mask();
     let rmask = rarr.null_mask();
     let mut out_mask = Bitmask::new_set_all(len, false);
 
@@ -1025,7 +1025,7 @@ pub fn regex_str_dict<'a, T: Integer, U: Integer>(
     let (rarr, roff, rlen) = rhs;
     let len = llen.min(rlen);
     let lmask = larr.null_mask();
-    let rmask = rarr.null_mask.as_ref();
+    let rmask = rarr.null_mask();
     let mut out_mask = Bitmask::new_set_all(len, false);
 
     let data = regex_match_loop!(len, lmask, rmask, out_mask, larr, loff, rarr, roff);
@@ -1064,8 +1064,8 @@ pub fn regex_dict_dict<'a, T: Integer>(
     let (larr, loff, llen) = lhs;
     let (rarr, roff, rlen) = rhs;
     let len = llen.min(rlen);
-    let lmask = larr.null_mask.as_ref();
-    let rmask = rarr.null_mask.as_ref();
+    let lmask = larr.null_mask();
+    let rmask = rarr.null_mask();
     let mut out_mask = Bitmask::new_set_all(len, false);
 
     let data = regex_match_loop!(len, lmask, rmask, out_mask, larr, loff, rarr, roff);
@@ -1137,7 +1137,7 @@ pub fn len_dict<'a, T: Integer>(
     let (array, offset, len) = input;
     debug_assert!(offset + len <= array.data.len());
 
-    let mask_opt = array.null_mask.as_ref().map(|orig| {
+    let mask_opt = array.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -1240,8 +1240,7 @@ pub fn min_categorical_array<T: Integer>(window: CategoricalAVT<T>) -> Option<St
     let mut min_code: Option<T> = None;
     for i in offset..offset + len {
         if arr
-            .null_mask
-            .as_ref()
+            .null_mask()
             .map_or(true, |b| unsafe { b.get_unchecked(i) })
         {
             let code = arr.data[i];
@@ -1273,8 +1272,7 @@ pub fn max_categorical_array<T: Integer>(window: CategoricalAVT<T>) -> Option<St
     let mut max_code: Option<T> = None;
     for i in offset..offset + len {
         if arr
-            .null_mask
-            .as_ref()
+            .null_mask()
             .map_or(true, |b| unsafe { b.get_unchecked(i) })
         {
             let code = arr.data[i];
@@ -1396,7 +1394,7 @@ macro_rules! unary_dict_transform {
                 )));
             }
 
-            let mask_opt = arr.null_mask.as_ref().map(|orig| {
+            let mask_opt = arr.null_mask().map(|orig| {
                 let mut m = Bitmask::new_set_all(len, true);
                 for i in 0..len {
                     unsafe {
@@ -1561,7 +1559,7 @@ pub fn byte_length_dict<T: Integer>(
 ) -> Result<IntegerArray<T>, KernelError> {
     let (array, offset, len) = input;
 
-    let mask_opt = array.null_mask.as_ref().map(|orig| {
+    let mask_opt = array.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -1646,7 +1644,7 @@ pub fn find_dict<T: Integer>(
         )));
     }
 
-    let mask_opt = arr.null_mask.as_ref().map(|orig| {
+    let mask_opt = arr.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -1730,7 +1728,7 @@ pub fn count_match_dict<T: Integer>(
         )));
     }
 
-    let mask_opt = arr.null_mask.as_ref().map(|orig| {
+    let mask_opt = arr.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -1828,7 +1826,7 @@ pub fn substring_dict<T: Integer>(
             offset, len, arr.len()
         )));
     }
-    let mask_opt = arr.null_mask.as_ref().map(|orig| {
+    let mask_opt = arr.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -1947,7 +1945,7 @@ pub fn replace_dict<T: Integer>(
             offset, len, arr.len()
         )));
     }
-    let mask_opt = arr.null_mask.as_ref().map(|orig| {
+    let mask_opt = arr.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -2062,7 +2060,7 @@ pub fn repeat_dict<T: Integer>(
             offset, len, arr.len()
         )));
     }
-    let mask_opt = arr.null_mask.as_ref().map(|orig| {
+    let mask_opt = arr.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -2195,7 +2193,7 @@ pub fn pad_dict<T: Integer>(
             offset, len, arr.len()
         )));
     }
-    let mask_opt = arr.null_mask.as_ref().map(|orig| {
+    let mask_opt = arr.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -2307,8 +2305,7 @@ pub fn join_dict<T: Integer>(input: CategoricalAVT<T>, delimiter: &str) -> Optio
     let mut parts: Vec<&str> = Vec::with_capacity(len);
     for i in offset..offset + len {
         let valid = arr
-            .null_mask
-            .as_ref()
+            .null_mask()
             .map_or(true, |b| unsafe { b.get_unchecked(i) });
         if valid {
             parts.push(unsafe { arr.get_str_unchecked(i) });
@@ -2391,7 +2388,7 @@ pub fn regex_replace_dict<T: Integer>(
             offset, len, arr.len()
         )));
     }
-    let mask_opt = arr.null_mask.as_ref().map(|orig| {
+    let mask_opt = arr.null_mask().map(|orig| {
         let mut m = Bitmask::new_set_all(len, true);
         for i in 0..len {
             unsafe {
@@ -2608,7 +2605,7 @@ mod tests {
         let s1 = out.get(1).unwrap();
         assert!(["x1", "y2"].contains(&s0));
         assert!(["x1", "y2"].contains(&s1));
-        assert!(out.null_mask.as_ref().unwrap().all_set());
+        assert!(out.null_mask().unwrap().all_set());
     }
 
     #[test]
@@ -2620,7 +2617,7 @@ mod tests {
         let s1 = out.get(1).unwrap();
         assert!(["x1", "y2"].contains(&s0));
         assert!(["x1", "y2"].contains(&s1));
-        assert!(out.null_mask.as_ref().unwrap().all_set());
+        assert!(out.null_mask().unwrap().all_set());
     }
 
     #[test]
@@ -3009,7 +3006,7 @@ mod tests {
     #[test]
     fn test_len_dict_with_nulls() {
         let mut arr = dict_array::<u32>(&["x", "yy", "zzz"]);
-        arr.null_mask = Some(bm(&[false, true, true]));
+        arr.set_null_mask(Some(bm(&[false, true, true])));
         let len_arr = len_dict((&arr, 0, arr.len())).unwrap();
         assert_eq!(len_arr.data.as_slice(), &[0, 2, 3]);
         assert_eq!(
@@ -3021,7 +3018,7 @@ mod tests {
     #[test]
     fn test_len_dict_with_nulls_chunk() {
         let mut arr = dict_array::<u32>(&["z", "x", "yy", "zzz"]);
-        arr.null_mask = Some(bm(&[true, false, true, true]));
+        arr.set_null_mask(Some(bm(&[true, false, true, true])));
         let len_arr = len_dict((&arr, 1, 3)).unwrap();
         assert_eq!(len_arr.data.as_slice(), &[0, 2, 3]);
         assert_eq!(
@@ -3540,7 +3537,7 @@ mod tests {
         let dict = arr_cat32!("a", "b", "c").str().cat32();
         let (mut short_text, mut short_dict) = ((*text).clone(), (*dict).clone());
         short_text.set_null_mask(Some(bm(&[true, true])));
-        short_dict.null_mask = Some(bm(&[true, true]));
+        short_dict.set_null_mask(Some(bm(&[true, true])));
 
         for (offset, len) in [(0, 3), (1, 2)] {
             let full = (&*text, &*dict, offset);
@@ -3811,7 +3808,7 @@ mod tests {
     #[test]
     fn test_contains_dict_null_rows() {
         let mut a = dict_array::<u32>(&["apple", "apple", "pear", "apple"]);
-        a.null_mask = Some(bm(&[true, false, true, false]));
+        a.set_null_mask(Some(bm(&[true, false, true, false])));
         let out = contains_dict((&a, 0, a.len()), "app", false).unwrap();
         assert_eq!(bools(&out), vec![true, false, false, false]);
         assert!(out.null_mask().is_none());
@@ -3820,7 +3817,7 @@ mod tests {
     #[test]
     fn test_contains_dict_empty_pattern() {
         let mut a = dict_array::<u32>(&["a", "", "b", "c"]);
-        a.null_mask = Some(bm(&[true, true, false, true]));
+        a.set_null_mask(Some(bm(&[true, true, false, true])));
         let out = contains_dict((&a, 0, a.len()), "", false).unwrap();
         assert_eq!(bools(&out), vec![true, true, false, true]);
     }
@@ -3848,7 +3845,7 @@ mod tests {
         let refs: Vec<&str> = rows.iter().map(|s| s.as_str()).collect();
         let mut a = dict_array::<u32>(&refs);
         let nulls: Vec<bool> = (0..refs.len()).map(|i| i % 5 != 1).collect();
-        a.null_mask = Some(bm(&nulls));
+        a.set_null_mask(Some(bm(&nulls)));
         let (offset, len) = (7, refs.len() - 11);
         for pattern in ["a", "b2", "203", "éb", "Éa", "ß"] {
             for case_insensitive in [false, true] {

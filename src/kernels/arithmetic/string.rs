@@ -436,8 +436,8 @@ fn apply_dict_dict_impl<T: Integer>(
 
     // Input mask: merge only over local window
     let in_mask = merge_bitmasks_to_new(
-        lhs_array.null_mask.as_ref().map(|m| (m, lhs_offset, lhs_logical_len)),
-        rhs_array.null_mask.as_ref().map(|m| (m, rhs_offset, rhs_logical_len)),
+        lhs_array.null_mask().map(|m| (m, lhs_offset, lhs_logical_len)),
+        rhs_array.null_mask().map(|m| (m, rhs_offset, rhs_logical_len)),
     );
 
     // Build unique dictionary for the output, initially union of both inputs
@@ -836,7 +836,7 @@ where
 
     // --- Low-cardinality: interned path ---
     let out_mask = merge_bitmasks_to_new(
-        larr.null_mask.as_ref().map(|m| (m, loff, llen)),
+        larr.null_mask().map(|m| (m, loff, llen)),
         rarr.null_mask().map(|m| (m, roff, rlen)),
     );
 
@@ -1011,7 +1011,7 @@ where
 
     let out_mask = merge_bitmasks_to_new(
         larr.null_mask().map(|m| (m, loff, llen)),
-        rarr.null_mask.as_ref().map(|m| (m, roff, rlen)),
+        rarr.null_mask().map(|m| (m, roff, rlen)),
     );
 
     // --- Pre-count output rows and byte size ---
@@ -1172,7 +1172,7 @@ where
         )));
     }
 
-    let has_mask = larr.null_mask.is_some();
+    let has_mask = larr.null_mask().is_some();
     let mut out_mask = if has_mask {
         Some(Bitmask::new_set_all(llen, true))
     } else {
@@ -1191,8 +1191,7 @@ where
     for local_idx in 0..llen {
         let valid = !has_mask
             || unsafe {
-                larr.null_mask
-                    .as_ref()
+                larr.null_mask()
                     .unwrap()
                     .get_unchecked(loff + local_idx)
             };
@@ -1951,7 +1950,7 @@ mod tests {
             let dict_str = apply_dict32_str((&d, offset, len), (&s, offset, len), op).unwrap();
             for (name, out) in [("dict32_dict32", dict_dict), ("dict32_str", dict_str)] {
                 assert_eq!(out.len(), len, "{name} rows, offset {offset}");
-                assert_eq!(out.null_mask.unwrap().len(), len, "{name} mask, offset {offset}");
+                assert_eq!(out.null_mask().unwrap().len(), len, "{name} mask, offset {offset}");
             }
         }
     }

@@ -1,7 +1,7 @@
 /*
  * Categorical dictionary layout integration tests
  *
- * Reads the codes and strings of a Rust `CategoricalArray` in place.
+ * Reads the codes, strings and null mask of a Rust `CategoricalArray` in place.
  *
  * Compiled to a static archive by build.rs.
  */
@@ -35,6 +35,11 @@ typedef struct Buffer {
     size_t other[4];
 } Buffer;
 
+typedef struct Bitmask {
+    _Alignas(64) Buffer bits;
+    size_t len;
+} Bitmask;
+
 uint32_t c_categorical_code(const Buffer *codes, size_t row) {
     return ((const uint32_t *)codes->ptr)[row];
 }
@@ -54,8 +59,10 @@ typedef struct ArcDictionary {
 typedef struct Categorical {
     _Alignas(64) Buffer codes;
     const ArcDictionary *dictionary;
+    Bitmask null_mask;
 } Categorical;
 
+_Static_assert(sizeof(Categorical) == 128, "array size");
 _Static_assert(offsetof(ArcDictionary, values) == 64, "values offset");
 _Static_assert(offsetof(ArcDictionary, values.published) == 64 + 3 * sizeof(void *),
                "published offset");
@@ -68,4 +75,16 @@ size_t c_dictionary_len(const Categorical *array) {
 Text c_dictionary_get(const Categorical *array, size_t code) {
     const String *value = &array->dictionary->values.ptr[code];
     return (Text){value->ptr, value->len};
+}
+
+/* Returns 1 when the length and bits of the null mask match. The length is zero when there
+ * is no null mask. */
+int c_null_mask(const Categorical *array, const uint8_t *expected, size_t expected_len) {
+    const Bitmask *mask = &array->null_mask;
+    if (mask->len != expected_len) return 0;
+    const uint8_t *bits = mask->bits.ptr;
+    for (size_t i = 0; i < expected_len; i++) {
+        if (((bits[i / 8] >> (i % 8)) & 1) != expected[i]) return 0;
+    }
+    return 1;
 }

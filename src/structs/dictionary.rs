@@ -353,7 +353,7 @@ impl<T: Integer> Dictionary<T> {
             return Ok(());
         }
         let incoming = cat.dictionary.values();
-        let null_mask = cat.null_mask.as_ref();
+        let null_mask = Some(&cat.null_mask).filter(|m| !m.is_empty());
         let mut shifted = false;
         let mut remap: HashMap<usize, T> = HashMap::new();
         for (i, code) in cat.data.iter().enumerate() {
@@ -1020,7 +1020,7 @@ mod tests {
         let mut cat = categorical(&[0, u32::MAX], &own);
         let mut mask = crate::Bitmask::new_set_all(2, true);
         mask.set(1, false);
-        cat.null_mask = Some(mask);
+        cat.null_mask = mask;
         shared.add_remap_cat(&mut cat).unwrap();
         assert_eq!(shared.len(), 2);
         assert_eq!(cat.get_str(0), Some("y"));
