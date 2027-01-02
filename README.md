@@ -78,7 +78,7 @@ cargo add minarrow --features simd
 |---|---|
 | Linux | Preferred |
 | macOS | Supported |
-| Windows | Tested, but not recommended for performance reasons. Consider WSL |
+| Windows | Tested, but not recommended for performance reasons. Consider using WSL instead. |
 
 Minarrow prioritises the memory management capabilities of Unix-based operating systems. For example, it reserves memory in advance in certain cases, and Linux only uses physical memory once data is written. These capabilities are not tested to the same degree on Windows, and various low-level optimisations are Linux-only.
 

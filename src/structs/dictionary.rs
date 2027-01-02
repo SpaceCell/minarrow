@@ -775,7 +775,7 @@ impl CategoryManagerT {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Array, TextArray};
+    use crate::{Array, CategoricalArray, TextArray, vec64};
 
     #[test]
     fn empty_dictionary_starts_empty() {
@@ -1040,7 +1040,7 @@ mod tests {
         let values: Vec64<String> = (0..n).map(|i| i.to_string()).collect();
         let d: Dictionary<u32> = Dictionary::from_values(values.clone());
         assert_eq!((d.len(), d.values.capacity()), (n, n));
-        let array = crate::CategoricalArray::<u32>::new(crate::vec64![65_536, 0], values, None);
+        let array = CategoricalArray::<u32>::new(vec64![65_536, 0], values, None);
         assert_eq!((array.get_str(0), array.get_str(1)), (Some("65536"), Some("0")));
     }
 
