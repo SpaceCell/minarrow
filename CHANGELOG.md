@@ -11,14 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Release Summary
 
-This is a large release. It represents a large TODO-list that has been waiting for the right window of time to properly sort out. Using Minarrow across a range of applications has shown that it is most useful as a set of fast, Arrow-compatible data structures. This release concentrates on those, with improved performance, focusing on its core set of features. 
+This is a large release. It represents a TODO-list that has been waiting for the right window of time to properly sort out. Using Minarrow across a range of applications has shown that it is most useful as a set of fast, Arrow-compatible data structures. This release concentrates on those, with improved performance, focusing on its core set of features. 
 
 The TLDR is:
 1. Core types now have C ABI-compatible layouts, for use with other languages and native code. Rust performance and ergonomics have been carefully balanced through that process.
 2. An extensive top to bottom review consolidation of the library resolved memory safety, hardening and edge-case issues, and the Miri test suite passes. It is recommended for all users to upgrade.
-2. Minarrow now also builds on stable Rust 1.100 and later, supported by improvements to Vec64. 
-3. Compilation times on default features. are restored to around ~2 seconds on a modern laptop.
-
+3. Minarrow now also builds on stable Rust 1.100 and later, supported by improvements to Vec64. 
+4. Compilation times on default features. are restored to around ~2 seconds on a modern laptop.
+5. There are breaking changes. The C-ABI restructuring hit is taken now before the library is widespread and more users are impacted.
 ### Added
 
 - Minarrow now supports stable Rust 1.100 and later.
