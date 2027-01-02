@@ -1911,6 +1911,22 @@ mod tests {
     }
 
     #[test]
+    fn concat_field_array_remaps_codes_from_another_dictionary() {
+        let mut fa = fa_cat32!("city", "Perth", "Sydney");
+        fa.concat_field_array(&fa_cat32_opt!("city", Some("Hobart"), None::<&str>, Some("Sydney")));
+        let expected = [Some("Perth"), Some("Sydney"), Some("Hobart"), None, Some("Sydney")];
+        assert_eq!(fa.array.str().cat32().iter_str_opt().collect::<Vec<_>>(), expected);
+        assert_eq!(fa.null_count(), 1);
+
+        #[cfg(feature = "default_categorical_8")]
+        {
+            let mut fa = fa_cat8!("city", "Perth", "Sydney");
+            fa.concat_field_array(&fa_cat8_opt!("city", Some("Hobart"), None::<&str>, Some("Sydney")));
+            assert_eq!(fa.array.str().cat8().iter_str_opt().collect::<Vec<_>>(), expected);
+        }
+    }
+
+    #[test]
     fn test_null_count_cache_sync_with_array_mut() {
         let mut arr = IntegerArray::<i32>::default();
         arr.push(1);

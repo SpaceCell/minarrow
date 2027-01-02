@@ -67,6 +67,7 @@ While some of these improvements introduce breaking changes, making them at this
 - `consolidate` on `SuperTable`, `SuperTableV` and `SuperArray` now creates a new dictionary when the unique values of a categorical column exceed the capacity of the first one. Previously, it returned incorrect strings. It panics when the values exceed the number of codes that the code type can represent, such as 256 for `u8`.
 - View equality no longer depends on whether null counts have been computed and cached, consistent with `ArrayV`.
 - `resize` on arrays now resizes the null mask at the same time.
+- Appending categorical arrays that have different dictionaries now remaps the codes. Previously, `append_array` and `append_range` on `CategoricalArray`, `concat_array` and `concat_array_range` on `Array`, `concat_field_array` on `FieldArray`, and consolidating a `Vec<Table>` returned incorrect strings.
 
 ### Breaking changes
 
