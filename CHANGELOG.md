@@ -17,7 +17,7 @@ This release builds on that direction, strengthening the core data structures, i
 
 A significant milestone is the adoption of C ABI-compatible layouts across Minarrow's core types. This opens up opportunities for cross-language interoperability, foreign function interfaces and integration with native systems, while retaining the performance and ergonomics of the Rust API.
 
-A fully passing Miri test suite, alongside an extensive review and resolution of edge cases, further strengthens the library's reliability for production use.
+A passing Miri test suite, alongside an extensive review that resolved memory safety, correctness and edge-case issues, strengthens the library's reliability for production use. It is recommended for all users to upgrade.
 
 Minarrow now also supports stable Rust from version 1.100 onwards, enabled in part by improvements to the underlying `Vec64` library.
 
@@ -30,6 +30,7 @@ While some of these improvements introduce breaking changes, making them at this
 - Added fallible `try_new` constructors across array and view types, `Bitmask`, `XArray` and `Cube`.
 - Introduced `Utf8`, a C-compatible string type with direct `&str` access and zero-copy conversion to and from `String`.
 - Introduced `CTMap`, an ordered, C-compatible metadata map that converts to and from `BTreeMap<String, String>` without copying the underlying strings.
+- `Buffer::split_off`, `Bitmask::split_off`, `Array::split` and `Table::split` now support shared buffers, such as those from Arrow imports, instead of panicking.
 
 #### C ABI compatibility
 
@@ -46,28 +47,64 @@ While some of these improvements introduce breaking changes, making them at this
 - Accelerated nullable floating-point arithmetic for addition, subtraction, multiplication, division and fused multiply-add.
 - `Dictionary` has been optimised.
 - Improved `all_eq` performance when compiled without SIMD.
+- `SuperTableV::consolidate` now writes each window into the output without building a `Table` for every slice.
+- Zero-filled buffers in `NdArray`, `Arena`, `Bitmask` and all-null numeric arrays now use the allocator's zeroed path.
 
 ### Bug fixes
 
-- Fixed `SharedBuffer::into_vec` and `into_vec64` to return only the sliced buffer contents.
-- `FieldArray::refresh_null_count` now updates field nullability when an array acquires null values. This also applies to mutation and concatenation operations, ensuring null masks are preserved during Arrow IPC and Parquet serialisation.
+#### Memory safety and bounds
+
+- Fixed a use-after-free when importing Arrow or DLPack data that has to be copied, such as misaligned buffers.
+- Array views now reject windows where `offset + len` overflows `usize`, which release builds previously accepted.
+- `Buffer::from_memfd` and `from_memfd_remote` now return an error when the byte size overflows.
+
+#### Arrow interoperability
+
+- Corrected Arrow C Data Interface release handling for schemas, empty arrays and categorical dictionaries.
+- Arrow C exports now set the nullable flag on nullable fields. Previously, they set the dictionary-ordered flag.
+- Sliced `Utf8View` arrays are now imported from their slice offset.
+- Arrow dictionary imports now mark rows as null when they refer to a null dictionary value.
+
+#### Tables, views and chunked data
+
 - `Table::new` and `Table::n_rows` now exclude `Array::Null` columns when determining row counts.
 - `ArrayV::new` and `ArrayV::new_nc` now accept arbitrary windows over `Array::Null`.
-- Corrected Arrow C Data Interface release handling for schemas, empty arrays and categorical dictionaries.
+- `SuperTable::insert_rows` and `SuperArray::insert_rows` now join inserted batches to the existing shared dictionary.
+- `SuperTable::insert_rows` now leaves the table unchanged when a column cannot be split at the insertion point. Previously, the batch was lost.
+- View equality no longer depends on whether null counts have been computed and cached, consistent with `ArrayV`.
+- `SuperArrayV::consolidate` now returns the selected rows when slices come from different arrays of the same length.
+- `TableV::get` now returns the correct column and field under a column selection.
+- Printing a `TableV` now respects its row offset and column selection.
+
+#### Strings and categoricals
+
+- Fixed row counts in nullable dictionary string arithmetic.
+- `arithmetic::string_ops::apply_str_str` now returns null for rows where either input is null.
+- Fixed `CategoricalArray::insert_rows` to support null rows with categorical codes.
+- `Dictionary::detach_to_owned` and `CategoricalArray::values_iter_mut` now support dictionaries above the new default capacity of 65,536 values.
+- `consolidate` on `SuperTable`, `SuperTableV` and `SuperArray` now creates a new dictionary when the unique values of a categorical column exceed the capacity of the first one. Previously, it returned incorrect strings. It panics when the values exceed the number of codes that the code type can represent, such as 256 for `u8`.
+- Splitting a string array, including through `Array::split` and `Table::split`, no longer drops the last row of the first half.
+- String array append, extend, resize, concatenate and insert operations now produce correct strings when an array has unused bytes or offsets that start above zero.
+- String arithmetic now trims unused bytes from its output, which previously corrupted the next appended string.
+- Appending and concatenating categorical arrays no longer panics when null rows have codes outside the dictionary. Narrowing conversions no longer report an overflow for those rows.
+- Appending categorical arrays that have different dictionaries now remaps the codes. Previously, `append_array` and `append_range` on `CategoricalArray`, `concat_array` and `concat_array_range` on `Array`, `concat_field_array` on `FieldArray`, and consolidating a `Vec<Table>` returned incorrect strings.
+- `CategoricalArray::new` now remaps codes when the supplied values contain repeats. Previously, under the `shared_dict` feature, codes after the first repeat referred to the wrong values.
+- `cross_tabulate` now keeps every count when new column values appear part way through the input.
+- Categorical string predicates and regex kernels no longer return an error for a window that ends before its nullable array does.
+- String division now returns a null mask that matches its output rows.
+- String kernels now return an error when output exceeds the offset type, and Arrow imports reject negative string offsets.
+
+#### Arrays, buffers and null masks
+
+- Fixed `SharedBuffer::into_vec` and `into_vec64` to return only the sliced buffer contents.
+- `FieldArray::refresh_null_count` now updates field nullability when an array acquires null values. This also applies to mutation and concatenation operations, ensuring null masks are preserved during Arrow IPC and Parquet serialisation.
 - Fixed tail processing in masked arithmetic and bitwise kernels.
 - Corrected `all_eq` bitmask comparisons across all lengths.
 - Bitmask equality and resizing now ignore trailing bits beyond the logical mask length.
 - Corrected null mask offsets in windowed datetime and dictionary arithmetic.
-- Fixed row counts in nullable dictionary string arithmetic.
-- `arithmetic::string_ops::apply_str_str` now returns null for rows where either input is null.
-- Fixed `CategoricalArray::insert_rows` to support null rows with categorical codes.
-- `SuperTable::insert_rows` and `SuperArray::insert_rows` now join inserted batches to the existing shared dictionary.
-- `SuperTable::insert_rows` now leaves the table unchanged when a column cannot be split at the insertion point. Previously, the batch was lost.
-- `Dictionary::detach_to_owned` and `CategoricalArray::values_iter_mut` now support dictionaries above the default capacity.
-- `consolidate` on `SuperTable`, `SuperTableV` and `SuperArray` now creates a new dictionary when the unique values of a categorical column exceed the capacity of the first one. Previously, it returned incorrect strings. It panics when the values exceed the number of codes that the code type can represent, such as 256 for `u8`.
-- View equality no longer depends on whether null counts have been computed and cached, consistent with `ArrayV`.
 - `resize` on arrays now resizes the null mask at the same time.
-- Appending categorical arrays that have different dictionaries now remaps the codes. Previously, `append_array` and `append_range` on `CategoricalArray`, `concat_array` and `concat_array_range` on `Array`, `concat_field_array` on `FieldArray`, and consolidating a `Vec<Table>` returned incorrect strings.
+- `push_unchecked` and `push_null_unchecked` now append rows on all array types, and `CategoricalArray::push_str_unchecked` no longer panics.
+- `extend_from_slice` and `extend_from_iter_with_capacity` on numeric and decimal arrays now extend the null mask with the data.
 
 ### Breaking changes
 
@@ -85,6 +122,9 @@ While some of these improvements introduce breaking changes, making them at this
 - Reduced the default capacity of categorical dictionaries from 1,048,576 to 65,536 unique values. Use `Dictionary::with_capacity` for larger sets of categories.
 - `add_remap_cat` on `Dictionary` and `CategoryManagerT` now returns an error when the dictionary is full. Previously, the array kept its own dictionary without an error.
 - Replaced `MemfdBuffer::reopen` with `MemfdBuffer::open`, which is read-only, and `MemfdBuffer::open_mut`, which is writable. `MemfdBuffer::new` now requires a `writable` argument, which specifies whether other processes can write to the buffer. `open_mut` returns an error if they cannot. `Buffer::from_memfd` and `Buffer::from_memfd_remote` now accept numeric types only, through the `Numeric` trait.
+- Arrow C Data Interface exports (`export_to_c`, `export_view_to_c`, `export_struct_to_c` and `export_table_view_to_c`) now return a `Result`. `String32` or dictionary text above Arrow's signed 32-bit offset limit now returns an error instead of exporting offsets that Arrow reads as negative.
+- `decimal_binary` now receives `DecimalAVT` windows rather than array references. `merge_bitmasks_to_new` now receives `BitmaskVT` windows, without a separate length. This corrects those kernels consistency-wise, ensuring cohesiveness of the architectural layering.
+- Debug builds of `StringArray::new` now panic on invalid offsets or text that is not UTF-8.
 
 #### C ABI and type changes
 
@@ -94,15 +134,21 @@ While some of these improvements introduce breaking changes, making them at this
 - Standardised null mask representation to C-ABI compatible across `IntegerArray`, `FloatArray`, `DecimalArray`, `StringArray`, `DatetimeArray` and `BooleanArray`. Empty masks (i.e., `Bitmask` / `Vec64` length of `0`) now represent the exact equivalent of what `None` referred to previously (i.e. no side effects), with access and mutation provided through `null_mask()` and `set_null_mask()` respectively.
 - Moving forward `Dt::Timestamp` uses a C-compatible timezone representation.
 - `Scalar::String32` and `Scalar::String64` now use C-compatible strings. `Scalar::Decimal128` uses `I128` to constrain the enum's size. Owned `String` and `i128` values require `.into()`, and the native `i128` value can be retrieved using `get()`.
-- Names on `SuperTable`, `TableV`, `Matrix`, `NdArray`, `SuperNdArray` and `Axis` are now accessed through `name()` and modified through `set_name()`. Axis coordinates are accessed through `coords()`.
+- Names on `Table`, `Field`, `SuperTable`, `TableV`, `Matrix`, `NdArray`, `SuperNdArray` and `Axis` are now accessed through `name()` and modified through `set_name()`. Axis coordinates are accessed through `coords()`.
+- Metadata on `Field`, `Table`, `SuperTable` and `Schema` is now a `CTMap` rather than a `BTreeMap<String, String>`, including in constructors and Arrow FFI functions. This ensures C-ABI compatibility so that Minarrow remains compatible across multiple languages and compiler versions. Performance is essentially on par with `BTreeMap`. CT ≈ "C and Tree".
+- Public collection fields on the chunked, view, schema and cube types, such as `SuperTable::batches`, `SuperArray::chunks` and `TableV::cols`, are now `CVec` rather than `Vec`. `Table::cols` is now a `Vec64`, and `Cube::tables_mut` returns a slice. `CVec` is C-ABI compatible. For all intents and purposes, it provides a `Vec` off its methods and the `CVec` is for housing on the data structure for the C-ABI benefit only.
 - Named constructors now accept `&str` directly. For example, use `SuperTable::new("trades")` rather than `SuperTable::new("trades".into())`.
-- Migrated categorical dictionary storage to C ABI-compatible strings, preserving existing read access through `CategoricalArray::unique_values()` and `Dictionary::values()` as `&str`, and owned conversion through `to_vec()` as `Vec<String>`.
+- Migrated categorical dictionary storage to C ABI-compatible strings. Rust does not guarantee the layout of `String`, and this ensures that Minarrow remains compatible across multiple languages and compiler versions. `CategoricalArray::unique_values()` and `Dictionary::values()` now return `&Utf8s` rather than `&[String]`. For all intents and purposes, `Utf8s` behaves as a list of strings, with `&str` access to each value through all normal operations and `to_vec()` for an owned `Vec<String>`.
 - Mutable iteration through `CategoricalArray::values_iter_mut` and `Dictionary::try_values_iter_mut` continues to expose `String` values, and now requires a mutable binding, for example `for mut value in array.values_iter_mut()`.
 - `CategoricalArray::dictionary` is now an `Arc<Dictionary<T>>`, and `Dictionary` no longer implements `Clone`. Share it with `Arc::clone`.
 - Migrated `Cube` to a C ABI-compatible layout, with dedicated accessors for its name (`name()`, `set_name()`) and third-dimension index (`third_dim_index()`, `set_third_dim_index()`). The index accessor returns `Vec<&str>`.
 - Consolidated cube construction around `Cube::new` and `Cube::try_new`, which now accept tables rather than columns, superseding `Cube::from_tables`. Column-based construction remains supported via `Cube::new(name, vec![Table::new(name, Some(cols))], None)`. External index columns can be configured through `set_third_dim_index()`. Unnamed cubes receive a sequentially generated name.
 - Tables that are renamed or reordered by hand now resolve to the correct position.
 - Reworked shared dictionary handling, with `category_manager()` on `SuperTable` and `SuperArray` now returning `CategoryManagerT` by value. Removed `CategoryManagerT::add_remap_cats`, as merging lists of arrays is now handled internally.
+
+### Maintenance
+
+- Upgraded `vec64` to 0.6.1.
 
 ## 0.20.0 - 2026-12-20
 
