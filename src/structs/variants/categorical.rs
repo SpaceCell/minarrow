@@ -47,7 +47,7 @@ use rayon::iter::ParallelIterator;
 use crate::aliases::CategoricalAVT;
 use crate::enums::error::MinarrowError;
 use crate::enums::shape_dim::ShapeDim;
-use crate::structs::dictionary::Dictionary;
+use crate::structs::dictionary::{Dictionary, max_cap, max_codes};
 use crate::structs::utf8::{Utf8, Utf8s, Utf8sIter};
 use crate::traits::concatenate::Concatenate;
 use crate::traits::shape::Shape;
@@ -178,7 +178,8 @@ impl<T: Integer> CategoricalArray<T> {
             )));
         }
 
-        let dictionary = Arc::new(Dictionary::default());
+        let cap = unique_values.len().clamp(max_cap::<T>(), max_codes::<T>());
+        let dictionary = Arc::new(Dictionary::with_capacity(cap));
         let mut codes = Vec64::with_capacity(unique_values.len());
         for value in &unique_values {
             codes.push(dictionary.add_cat(value)?);
@@ -433,9 +434,8 @@ impl<T: Integer> CategoricalArray<T> {
     #[inline]
     pub fn push_str(&mut self, value: &str) -> T {
         let code: T = self.dictionary.add_cat(value).expect(
-            "Dictionary category interning failed: cardinality exceeded capacity \
-             of the categorical integer. Consider a CategoricalArray<T> with a \
-             greater `T` capacity.",
+            "The categorical dictionary is full. Consider a larger capacity through \
+             `Dictionary::with_capacity`.",
         );
         self.data.push(code);
         let row = self.len() - 1;
@@ -455,9 +455,8 @@ impl<T: Integer> CategoricalArray<T> {
     pub unsafe fn push_str_unchecked(&mut self, value: &str) {
         let idx = self.data.len();
         let code: T = self.dictionary.add_cat(value).expect(
-            "Dictionary category interning failed: cardinality exceeded capacity \
-             of the categorical integer. Consider a CategoricalArray<T> with a \
-             greater `T` capacity.",
+            "The categorical dictionary is full. Consider a larger capacity through \
+             `Dictionary::with_capacity`.",
         );
         // SAFETY: the caller ensures that the data has capacity for `idx`.
         unsafe { self.data.push_unchecked(code) };
@@ -498,9 +497,8 @@ impl<T: Integer> CategoricalArray<T> {
         assert!(idx < self.data.len(), "index out of bounds");
 
         let code: T = self.dictionary.add_cat(value).expect(
-            "Dictionary category interning failed: cardinality exceeded capacity \
-             of the categorical integer. Consider a CategoricalArray<T> with a \
-             greater `T` capacity.",
+            "The categorical dictionary is full. Consider a larger capacity through \
+             `Dictionary::with_capacity`.",
         );
 
         self.data.as_mut_slice()[idx] = code;
@@ -515,9 +513,8 @@ impl<T: Integer> CategoricalArray<T> {
     #[inline(always)]
     pub unsafe fn set_str_unchecked(&mut self, idx: usize, value: &str) {
         let code: T = self.dictionary.add_cat(value).expect(
-            "Dictionary category interning failed: cardinality exceeded capacity \
-             of the categorical integer. Consider a CategoricalArray<T> with a \
-             greater `T` capacity.",
+            "The categorical dictionary is full. Consider a larger capacity through \
+             `Dictionary::with_capacity`.",
         );
         let data = self.data.as_mut_slice();
         data[idx] = code;
@@ -801,9 +798,8 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
     #[inline]
     unsafe fn set_unchecked(&mut self, idx: usize, value: Self::LogicalType) {
         let code: T = self.dictionary.add_cat(&value).expect(
-            "Dictionary category interning failed: cardinality exceeded capacity \
-             of the categorical integer. Consider a CategoricalArray<T> with a \
-             greater `T` capacity.",
+            "The categorical dictionary is full. Consider a larger capacity through \
+             `Dictionary::with_capacity`.",
         );
         let data = self.data.as_mut_slice();
         data[idx] = code;
@@ -941,9 +937,8 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         let current_len = self.len();
 
         let encoded: T = self.dictionary.add_cat(&value).expect(
-            "Dictionary category interning failed: cardinality exceeded capacity \
-             of the categorical integer. Consider a CategoricalArray<T> with a \
-             greater `T` capacity.",
+            "The categorical dictionary is full. Consider a larger capacity through \
+             `Dictionary::with_capacity`.",
         );
 
         if n > current_len {
@@ -1242,9 +1237,8 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         for (i, value) in values.iter().enumerate() {
             let owned = value.to_string();
             let code: T = self.dictionary.add_cat(&owned).expect(
-                "Dictionary category interning failed: cardinality exceeded capacity \
-                 of the categorical integer. Consider a CategoricalArray<T> with a \
-                 greater `T` capacity.",
+                "The categorical dictionary is full. Consider a larger capacity through \
+                 `Dictionary::with_capacity`.",
             );
             let data = self.data.as_mut_slice();
             data[start_len + i] = code;
@@ -1269,9 +1263,8 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         for (i, value) in slice.iter().enumerate() {
             let owned = value.to_string();
             let code: T = self.dictionary.add_cat(&owned).expect(
-                "Dictionary category interning failed: cardinality exceeded capacity \
-                 of the categorical integer. Consider a CategoricalArray<T> with a \
-                 greater `T` capacity.",
+                "The categorical dictionary is full. Consider a larger capacity through \
+                 `Dictionary::with_capacity`.",
             );
             let data = self.data.as_mut_slice();
             data[start_len + i] = code;
@@ -1291,9 +1284,8 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         // Fresh array; dictionary holds one entry once we intern.
         let owned_value = value.to_string();
         let dict_index: T = array.dictionary.add_cat(&owned_value).expect(
-            "Dictionary category interning failed: cardinality exceeded capacity \
-             of the categorical integer. Consider a CategoricalArray<T> with a \
-             greater `T` capacity.",
+            "The categorical dictionary is full. Consider a larger capacity through \
+             `Dictionary::with_capacity`.",
         );
         // Now use unchecked operations since we have proper length
         for i in 0..count {
