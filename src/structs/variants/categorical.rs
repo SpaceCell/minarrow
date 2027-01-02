@@ -97,11 +97,16 @@ use ::vec64::Vec64;
 ///
 /// ```rust
 /// use std::sync::Arc;
-/// use minarrow::{CategoricalArray, Dictionary, vec64};
+/// use minarrow::{Array, CategoricalArray, Dictionary, vec64};
 ///
+/// // ## CategoricalArray
 /// let dictionary = Arc::new(Dictionary::with_capacity(2_000_000));
-/// let mut array = CategoricalArray::<u32>::new_existing_dict(vec64![], dictionary, None);
-/// array.push_str("Perth");
+/// let mut cities = CategoricalArray::<u32>::new_existing_dict(vec64![], dictionary, None);
+/// cities.push_str("Perth");
+///
+/// // ## Array
+/// let array = Array::from_categorical32(cities);
+/// assert_eq!(array.str().cat32().get_str(0), Some("Perth"));
 /// ```
 ///
 /// The capacity applies per categorical array, unless the same dictionary is supplied to
@@ -126,12 +131,21 @@ use ::vec64::Vec64;
 /// first batch's dictionary into each new batch:
 ///
 /// ```rust
-/// use minarrow::{CategoricalArray, vec64};
+/// use minarrow::{Array, CategoricalArray, arr_cat32, vec64};
 ///
+/// // ## CategoricalArray
 /// let first = CategoricalArray::<u32>::from_values(["Perth", "Sydney"]);
 /// let mut next = CategoricalArray::new_existing_dict(vec64![], first.dictionary.clone(), None);
 /// next.push_str("Sydney");
 /// assert!(next.dictionary.shares_with(&first.dictionary));
+///
+/// // ## Array
+/// let first = arr_cat32!("Perth", "Sydney");
+/// let dictionary = first.str().cat32().dictionary.clone();
+/// let mut next = CategoricalArray::new_existing_dict(vec64![], dictionary, None);
+/// next.push_str("Sydney");
+/// let next = Array::from_categorical32(next);
+/// assert!(next.str().cat32().dictionary.shares_with(&first.str().cat32().dictionary));
 /// ```
 ///
 /// If the first batch's dictionary is full, the new batch keeps its own dictionary and can
