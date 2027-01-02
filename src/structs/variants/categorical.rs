@@ -1082,6 +1082,12 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
     }
 
     /// Appends all values (and null mask if present) from `other` to `self`.
+    ///
+    /// If the arrays have different dictionaries, the codes are remapped to the dictionary
+    /// of `self`, and strings that it does not contain are added to it.
+    ///
+    /// # Panics
+    /// Panics if the strings of `other` do not fit in the dictionary of `self`.
     fn append_array(&mut self, other: &Self) {
         let orig_len = self.len();
         let other_len = other.len();
@@ -1093,6 +1099,19 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         if let Some(joined) = self.adjacent_window(other) {
             *self = joined;
             return;
+        }
+
+        if !self.dictionary.shares_with(&other.dictionary) {
+            let mut other = other.clone();
+            // SAFETY: every appended code must refer to the dictionary of `self`. Its
+            // capacity is fixed, up to the number of codes that `T` can represent. Strings
+            // beyond that capacity have no code, and continuing would return incorrect
+            // strings. This therefore panics.
+            self.dictionary.add_remap_cat(&mut other).expect(
+                "The categorical dictionary is full. Consider a larger capacity through \
+                 `Dictionary::with_capacity`.",
+            );
+            return self.append_array(&other);
         }
 
         self.data_mut().extend_from_slice(other.data());
@@ -1113,6 +1132,15 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
         }
     }
 
+    /// Appends rows `[offset..offset+len)` from `other` to `self`.
+    ///
+    /// If the arrays have different dictionaries, the codes are remapped to the dictionary
+    /// of `self`. Only strings from the requested rows are added to it.
+    ///
+    /// # Errors
+    /// - Returns `MinarrowError::IndexError` if the rows are out of bounds.
+    /// - Returns `MinarrowError::DictionaryOverflow` if the strings do not fit in the
+    ///   dictionary of `self`. No rows are appended in this case.
     fn append_range(
         &mut self,
         other: &Self,
@@ -1129,6 +1157,12 @@ impl<T: Integer> MaskedArray for CategoricalArray<T> {
                 len,
                 other.len()
             )));
+        }
+        if !self.dictionary.shares_with(&other.dictionary) {
+            let mut rows = other.slice_clone(offset, len);
+            self.dictionary.add_remap_cat(&mut rows)?;
+            self.append_array(&rows);
+            return Ok(());
         }
         let orig_len = self.len();
 
@@ -1607,7 +1641,7 @@ impl<T: Integer> Concatenate for CategoricalArray<T> {
     /// allocation join without copying.
     fn concat(
         mut self,
-        other: Self,
+        mut other: Self,
     ) -> core::result::Result<Self, crate::enums::error::MinarrowError> {
         let orig_len = self.len();
         let other_len = other.len();
@@ -1625,6 +1659,7 @@ impl<T: Integer> Concatenate for CategoricalArray<T> {
             && other.dictionary.is_prefix_of(&self.dictionary)
         {
             // `other`'s codes are already valid against the longer `self` dictionary.
+            other.dictionary = self.dictionary.clone();
             self.append_array(&other);
             return Ok(self);
         } else if self.dictionary.is_prefix_of(&other.dictionary) {
@@ -1728,7 +1763,9 @@ mod tests {
 
     use super::*;
     use crate::traits::masked_array::MaskedArray;
-    use crate::{arr_cat32, vec64};
+    use crate::{Array, arr_cat32, arr_cat32_opt, vec64};
+    #[cfg(feature = "default_categorical_8")]
+    use crate::{arr_cat8, arr_cat8_opt};
 
     fn bm(bits: &[bool]) -> Bitmask {
         let mut m = Bitmask::new_set_all(bits.len(), false);
@@ -2275,6 +2312,167 @@ mod tests {
         assert_eq!(result.indices(), &[0, 1, 3, 0]);
         assert_eq!(result.unique_values(), &["a", "b", "c", "d"]);
         assert!(result.null_mask.is_none());
+    }
+
+    // Code 9999 shows that the codes are appended as they are, because remapping looks up
+    // the string of every valid code.
+    #[test]
+    fn concat_does_not_remap_when_one_dictionary_is_the_start_of_the_other() {
+        let short = || {
+            CategoricalArray::<u32>::from_parts(
+                vec64![1u32, 9999],
+                vec64!["Perth".to_string(), "Sydney".to_string()],
+                None,
+            )
+        };
+        let long = || {
+            CategoricalArray::<u32>::from_parts(
+                vec64![2u32, 9999],
+                vec64!["Perth".to_string(), "Sydney".to_string(), "Hobart".to_string()],
+                None,
+            )
+        };
+
+        let arr = long();
+        let dictionary = arr.dictionary.clone();
+        let result = arr.concat(short()).unwrap();
+        assert_eq!(result.indices(), &[2, 9999, 1, 9999]);
+        assert!(result.dictionary.shares_with(&dictionary));
+
+        let other = long();
+        let dictionary = other.dictionary.clone();
+        let result = short().concat(other).unwrap();
+        assert_eq!(result.indices(), &[1, 9999, 2, 9999]);
+        assert!(result.dictionary.shares_with(&dictionary));
+        assert_eq!(dictionary.len(), 3);
+    }
+
+    /// Appends `other` to `arr`, for every combination of arrays with and without a null
+    /// mask, and compares the strings with those of the two arrays.
+    fn check_append<T: Integer>(
+        arrays: [CategoricalArray<T>; 2],
+        others: [CategoricalArray<T>; 2],
+        append: impl Fn(&mut CategoricalArray<T>, &CategoricalArray<T>),
+    ) {
+        for arr in &arrays {
+            for other in &others {
+                let mut result = arr.clone();
+                append(&mut result, other);
+                let expected: Vec<_> = arr.iter_str_opt().chain(other.iter_str_opt()).collect();
+                assert_eq!(result.iter_str_opt().collect::<Vec<_>>(), expected);
+                assert!(result.dictionary.shares_with(&arr.dictionary));
+            }
+        }
+    }
+
+    fn cities() -> ([CategoricalArray<u32>; 2], [CategoricalArray<u32>; 2]) {
+        let arrays = [
+            arr_cat32!("Perth", "Sydney"),
+            arr_cat32_opt!(Some("Perth"), None::<&str>, Some("Sydney")),
+        ];
+        let others = [
+            arr_cat32!("Hobart", "Sydney", "Darwin"),
+            arr_cat32_opt!(Some("Hobart"), Some("Sydney"), None::<&str>, Some("Darwin")),
+        ];
+        let array = |array: Array| Arc::unwrap_or_clone(array.str().cat32());
+        (arrays.map(array), others.map(array))
+    }
+
+    #[cfg(feature = "default_categorical_8")]
+    fn cities_u8() -> ([CategoricalArray<u8>; 2], [CategoricalArray<u8>; 2]) {
+        let arrays = [
+            arr_cat8!("Perth", "Sydney"),
+            arr_cat8_opt!(Some("Perth"), None::<&str>, Some("Sydney")),
+        ];
+        let others = [
+            arr_cat8!("Hobart", "Sydney", "Darwin"),
+            arr_cat8_opt!(Some("Hobart"), Some("Sydney"), None::<&str>, Some("Darwin")),
+        ];
+        let array = |array: Array| Arc::unwrap_or_clone(array.str().cat8());
+        (arrays.map(array), others.map(array))
+    }
+
+    #[test]
+    fn append_array_remaps_codes_from_another_dictionary() {
+        let (arrays, others) = cities();
+        check_append(arrays, others, |arr, other| arr.append_array(other));
+        #[cfg(feature = "default_categorical_8")]
+        {
+            let (arrays, others) = cities_u8();
+            check_append(arrays, others, |arr, other| arr.append_array(other));
+        }
+    }
+
+    #[test]
+    fn append_range_remaps_codes_from_another_dictionary() {
+        let (arrays, others) = cities();
+        check_append(arrays, others, |arr, other| {
+            arr.append_range(other, 0, 1).unwrap();
+            arr.append_range(other, 1, other.len() - 1).unwrap();
+        });
+        #[cfg(feature = "default_categorical_8")]
+        {
+            let (arrays, others) = cities_u8();
+            check_append(arrays, others, |arr, other| {
+                arr.append_range(other, 0, 1).unwrap();
+                arr.append_range(other, 1, other.len() - 1).unwrap();
+            });
+        }
+    }
+
+    #[test]
+    fn append_range_only_adds_strings_from_the_requested_rows() {
+        let mut arr = Arc::unwrap_or_clone(arr_cat32!("Perth", "Sydney").str().cat32());
+        let other = arr_cat32!("Hobart", "Darwin", "Sydney", "Cairns").str().cat32();
+        arr.append_range(&other, 1, 2).unwrap();
+        assert_eq!(arr.iter_str().collect::<Vec<_>>(), ["Perth", "Sydney", "Darwin", "Sydney"]);
+        assert_eq!(arr.unique_values(), &["Perth", "Sydney", "Darwin"]);
+    }
+
+    #[test]
+    fn appending_with_the_same_dictionary_keeps_the_codes() {
+        let arr = Arc::unwrap_or_clone(arr_cat32!("Perth", "Sydney", "Hobart").str().cat32());
+        let other = arr.slice_clone(1, 2);
+
+        let mut result = arr.clone();
+        result.append_array(&other);
+        assert_eq!(result.indices(), &[0, 1, 2, 1, 2]);
+        assert!(result.dictionary.shares_with(&arr.dictionary));
+
+        let mut result = arr.clone();
+        result.append_range(&other, 1, 1).unwrap();
+        assert_eq!(result.indices(), &[0, 1, 2, 2]);
+        assert!(result.dictionary.shares_with(&arr.dictionary));
+        assert_eq!(arr.unique_values().len(), 3);
+    }
+
+    /// Returns an array of "Perth" and "Sydney", with a dictionary that is full.
+    fn full_array() -> CategoricalArray<u32> {
+        let mut arr = CategoricalArray::new_existing_dict(
+            Vec64::<u32>::new(),
+            Arc::new(Dictionary::with_capacity(2)),
+            None,
+        );
+        arr.extend(["Perth", "Sydney"].into_iter());
+        arr
+    }
+
+    #[test]
+    #[should_panic(expected = "The categorical dictionary is full")]
+    fn append_array_panics_when_the_dictionary_is_full() {
+        full_array().append_array(&arr_cat32!("Sydney", "Hobart").str().cat32());
+    }
+
+    #[test]
+    fn append_range_returns_an_error_when_the_dictionary_is_full() {
+        let mut arr = full_array();
+        let other = arr_cat32!("Sydney", "Hobart").str().cat32();
+        assert_eq!(arr.append_range(&other, 0, 2), Err(MinarrowError::DictionaryOverflow));
+        assert_eq!(arr.iter_str().collect::<Vec<_>>(), ["Perth", "Sydney"]);
+
+        // Strings that the dictionary contains can still be appended.
+        arr.append_range(&other, 0, 1).unwrap();
+        assert_eq!(arr.iter_str().collect::<Vec<_>>(), ["Perth", "Sydney", "Sydney"]);
     }
 
     #[cfg(feature = "chunked")]

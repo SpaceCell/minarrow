@@ -31,6 +31,8 @@
 
 use std::fmt::{Display, Formatter};
 use std::mem::offset_of;
+#[cfg(feature = "chunked")]
+use std::slice::from_ref;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -57,6 +59,8 @@ use crate::Scalar;
 use crate::SuperTable;
 use crate::Vec64;
 use crate::enums::{error::MinarrowError, shape_dim::ShapeDim};
+#[cfg(feature = "chunked")]
+use crate::structs::dictionary::CategoryManagerT;
 use crate::structs::utf8::Utf8;
 #[cfg(feature = "chunked")]
 use crate::traits::consolidate::Consolidate;
@@ -1139,7 +1143,14 @@ impl Consolidate for Vec<Table> {
     /// are SharedBuffer-backed; mutations trigger copy-on-write.
     ///
     /// Without the `arena` feature, falls back to per-column concat.
-    fn consolidate(self) -> Table {
+    ///
+    /// Categorical columns are merged into the dictionaries of the first table, remapping
+    /// their codes. If the values of a column do not fit, that column uses a new dictionary.
+    ///
+    /// # Panics
+    /// Panics if the unique values of a categorical column exceed the number of codes that
+    /// its code type can represent, such as 256 for `u8`.
+    fn consolidate(mut self) -> Table {
         if self.is_empty() {
             return Table::new_empty();
         }
@@ -1174,6 +1185,21 @@ impl Consolidate for Vec<Table> {
                 t
             };
             return table;
+        }
+
+        // Merge the dictionaries first, as the tables can have different ones.
+        for col_idx in 0..self[0].cols.len() {
+            let (first, rest) = self.split_at_mut(1);
+            let first = from_ref(&first[0].cols[col_idx].array);
+            let merged = rest.iter_mut().try_for_each(|table| {
+                CategoryManagerT::merge_into(first, &mut table.cols[col_idx].array)
+            });
+            if merged.is_err() {
+                // The dictionary of the first table is full.
+                CategoryManagerT::merge_new(
+                    self.iter_mut().map(|table| &mut table.cols[col_idx].array).collect(),
+                );
+            }
         }
 
         #[cfg(feature = "arena")]
@@ -1496,6 +1522,12 @@ mod tests {
     #[cfg(all(feature = "views", feature = "chunked", feature = "size"))]
     use crate::{ByteSize, FloatArray, StringArray};
     use crate::{fa_bool, fa_i32, fa_i64, fa_u32};
+    #[cfg(feature = "chunked")]
+    use crate::{CategoricalArray, Dictionary, fa_cat32, fa_cat32_opt};
+    #[cfg(all(feature = "chunked", feature = "default_categorical_8"))]
+    use crate::{fa_cat8, fa_cat8_opt};
+    #[cfg(all(feature = "chunked", feature = "default_categorical_8"))]
+    use std::ops::Range;
 
     fn null_column(name: &str) -> FieldArray {
         FieldArray::new(Field::new(name, ArrowType::Null, true, None), Array::Null)
@@ -2096,6 +2128,115 @@ mod tests {
         let mut t3 = Table::new_empty();
         t3.add_col(fa_i32!("a", 1, 2));
         assert!(t3.split(10).is_err());
+    }
+
+    #[cfg(feature = "chunked")]
+    #[test]
+    fn consolidate_remaps_codes_from_other_dictionaries() {
+        let tables = vec![
+            tbl!("t", fa_i32!("id", 1, 2), fa_cat32!("city", "Perth", "Sydney")),
+            tbl!("t", fa_i32!("id", 3, 4), fa_cat32_opt!("city", Some("Hobart"), None::<&str>)),
+            tbl!("t", fa_i32!("id", 5, 6), fa_cat32!("city", "Sydney", "Hobart")),
+        ];
+        let first = CategoryManagerT::install_from(&tables[0].cols[1].array).unwrap();
+        let others = tables[1..].to_vec();
+
+        let table = tables.consolidate();
+        let expected =
+            [Some("Perth"), Some("Sydney"), Some("Hobart"), None, Some("Sydney"), Some("Hobart")];
+        let city = table.cols[1].array.str().cat32();
+        assert_eq!(city.iter_str_opt().collect::<Vec<_>>(), expected);
+        assert_eq!(table.cols[1].null_count(), 1);
+        assert_eq!(table.cols[0].array.clone().num().i32().data.as_slice(), &[1, 2, 3, 4, 5, 6]);
+        assert!(first.shares_with(&table.cols[1].array));
+
+        // Copies of the tables are not affected.
+        assert_eq!(others[0].cols[1].array.str().cat32().get_str(0), Some("Hobart"));
+        assert_eq!(others[1].cols[1].array.str().cat32().get_str(0), Some("Sydney"));
+    }
+
+    #[cfg(all(feature = "chunked", feature = "default_categorical_8"))]
+    #[test]
+    fn consolidate_remaps_u8_codes_from_other_dictionaries() {
+        let tables = vec![
+            tbl!("t", fa_cat8!("city", "Perth", "Sydney")),
+            tbl!("t", fa_cat8_opt!("city", Some("Hobart"), None::<&str>, Some("Sydney"))),
+        ];
+        let table = tables.consolidate();
+        let expected = [Some("Perth"), Some("Sydney"), Some("Hobart"), None, Some("Sydney")];
+        assert_eq!(table.cols[0].array.str().cat8().iter_str_opt().collect::<Vec<_>>(), expected);
+    }
+
+    #[cfg(feature = "chunked")]
+    #[test]
+    fn consolidate_keeps_a_dictionary_that_the_tables_share() {
+        let table = tbl!("t", fa_cat32!("city", "Perth", "Sydney", "Hobart"));
+        let source = table.cols[0].array.str().cat32();
+        let result = vec![table.clone(), table].consolidate();
+        let city = result.cols[0].array.str().cat32();
+        assert_eq!(city.indices(), &[0, 1, 2, 0, 1, 2]);
+        assert!(city.dictionary.shares_with(&source.dictionary));
+        assert_eq!(source.dictionary.len(), 3);
+    }
+
+    #[cfg(all(feature = "chunked", feature = "views"))]
+    #[test]
+    fn consolidate_joins_consecutive_categorical_windows_without_copying() {
+        let table = tbl!("t", fa_cat32!("city", "Perth", "Sydney", "Hobart", "Perth")).into_shared();
+        let source = table.cols[0].array.str().cat32();
+        let windows = vec![table.slice(0, 1).to_table(), table.slice(1, 3).to_table()];
+        let result = windows.consolidate();
+        let city = result.cols[0].array.str().cat32();
+        assert_eq!(city.iter_str().collect::<Vec<_>>(), ["Perth", "Sydney", "Hobart", "Perth"]);
+        assert_eq!(city.indices().as_ptr(), source.indices().as_ptr());
+        assert!(city.dictionary.shares_with(&source.dictionary));
+    }
+
+    // Only the column that does not fit uses a new dictionary.
+    #[cfg(feature = "chunked")]
+    #[test]
+    fn consolidate_uses_a_new_dictionary_when_the_first_is_full() {
+        let mut city = CategoricalArray::new_existing_dict(
+            Vec64::<u32>::new(),
+            Arc::new(Dictionary::with_capacity(2)),
+            None,
+        );
+        city.extend(["Perth", "Sydney"].into_iter());
+        let city = FieldArray::from_arr("city", Array::from_categorical32(city));
+        let tables = vec![
+            tbl!("t", city, fa_cat32!("state", "WA", "NSW")),
+            tbl!("t", fa_cat32!("city", "Sydney", "Hobart"), fa_cat32!("state", "NSW", "TAS")),
+            tbl!("t", fa_cat32!("city", "Darwin", "Perth"), fa_cat32!("state", "NT", "WA")),
+        ];
+        let first = tables[0].clone();
+
+        let table = tables.consolidate();
+        let cities = table.cols[0].array.str().cat32();
+        let states = table.cols[1].array.str().cat32();
+        assert_eq!(
+            cities.iter_str().collect::<Vec<_>>(),
+            ["Perth", "Sydney", "Sydney", "Hobart", "Darwin", "Perth"]
+        );
+        assert_eq!(states.iter_str().collect::<Vec<_>>(), ["WA", "NSW", "NSW", "TAS", "NT", "WA"]);
+        assert!(!CategoryManagerT::ptr_eq(&first.cols[0].array, &table.cols[0].array));
+        assert!(CategoryManagerT::ptr_eq(&first.cols[1].array, &table.cols[1].array));
+
+        // The copy of the first table is not affected.
+        let city = first.cols[0].array.str().cat32();
+        assert_eq!(city.iter_str().collect::<Vec<_>>(), ["Perth", "Sydney"]);
+        assert_eq!(city.unique_values().len(), 2);
+    }
+
+    #[cfg(all(feature = "chunked", feature = "default_categorical_8"))]
+    #[test]
+    #[should_panic(expected = "The categorical values exceed the 256 codes of u8")]
+    fn consolidate_panics_beyond_the_code_width() {
+        let table = |range: Range<usize>| {
+            let values: Vec<String> = range.map(|i| i.to_string()).collect();
+            let values: Vec64<&str> = values.iter().map(String::as_str).collect();
+            tbl!("t", fa_cat8!("id", @vec64 values))
+        };
+        vec![table(0..200), table(200..400)].consolidate();
     }
 
     #[cfg(all(feature = "views", feature = "select"))]

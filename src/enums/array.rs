@@ -7684,6 +7684,38 @@ mod concat_tests {
     }
 
     #[test]
+    fn concat_array_remaps_codes_from_another_dictionary() {
+        let mut arr = arr_cat32!("Perth", "Sydney");
+        arr.concat_array(&arr_cat32_opt!(Some("Hobart"), None::<&str>, Some("Sydney")));
+        let expected = [Some("Perth"), Some("Sydney"), Some("Hobart"), None, Some("Sydney")];
+        assert_eq!(arr.str().cat32().iter_str_opt().collect::<Vec<_>>(), expected);
+
+        #[cfg(feature = "default_categorical_8")]
+        {
+            let mut arr = arr_cat8!("Perth", "Sydney");
+            arr.concat_array(&arr_cat8_opt!(Some("Hobart"), None::<&str>, Some("Sydney")));
+            assert_eq!(arr.str().cat8().iter_str_opt().collect::<Vec<_>>(), expected);
+        }
+    }
+
+    #[test]
+    fn concat_array_range_remaps_codes_from_another_dictionary() {
+        let mut arr = arr_cat32!("Perth", "Sydney");
+        let other = arr_cat32_opt!(Some("Hobart"), None::<&str>, Some("Sydney"), Some("Darwin"));
+        arr.concat_array_range(&other, 1, 3).unwrap();
+        let expected = [Some("Perth"), Some("Sydney"), None, Some("Sydney"), Some("Darwin")];
+        assert_eq!(arr.str().cat32().iter_str_opt().collect::<Vec<_>>(), expected);
+
+        #[cfg(feature = "default_categorical_8")]
+        {
+            let mut arr = arr_cat8!("Perth", "Sydney");
+            let other = arr_cat8_opt!(Some("Hobart"), None::<&str>, Some("Sydney"), Some("Darwin"));
+            arr.concat_array_range(&other, 1, 3).unwrap();
+            assert_eq!(arr.str().cat8().iter_str_opt().collect::<Vec<_>>(), expected);
+        }
+    }
+
+    #[test]
     fn test_array_concat_boolean() {
         let arr1 = Array::from_bool(BooleanArray::from_slice(&[true, false, true]));
         let arr2 = Array::from_bool(BooleanArray::from_slice(&[false, true]));
